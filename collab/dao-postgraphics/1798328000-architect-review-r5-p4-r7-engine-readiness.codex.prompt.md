@@ -1,0 +1,14 @@
+Round-5 Lead System Architect read-only review of `feat/p4-r7-engine-readiness` in `/Users/sto/workspace/datomworld-p4-r7-readiness` against `f9a2075de`.
+Do NOT edit any files.
+
+Your Round-4 review (`collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.findings.md`) returned REJECT with 2 P1s. Both have been fixed:
+
+1. P1-A — A CPU-only open grants GPU access to tick 0: `make-custody` no longer unconditionally sets A's `:gpu-resident? true`; a CPU-only open (e.g. `{:wgpu-available? false}`) now starts without GPU residency, so `register-submitted-reader` refuses and an exact switch + dispatch refuses until confirmation; CPU leases preserved. The existing pin test's positive fixture (engine_test.cljc:558-563) now opens as a `:wgpu` stage (`{:wgpu-available? true :exact-f32-parity? true}`) to establish residency explicitly. New regression `r7-regression-cpu-only-open-grants-no-gpu-access` (:1740) covers the unavailable-device probe (GPU reader refused, CPU lease preserved, exact switch + dispatch refused until confirm).
+
+2. P1-B — Optional evidence still permitted a stale retry: the terminal-failure branch (engine.cljc:972-1000) now resolves a `:wgpu` failure ONLY when BOTH `:compute-submitted?` and `:write-failed?` are present. Omitted/partial evidence -> `quarantine-write-buffer ... :failed-write` + `:halted-quarantine` (no stale/unreadable reuse). Full evidence: `write-failed?` -> quarantine; else release, advancing the revision iff `compute-submitted?`. `:cpu` failures always free unchanged (retryable). The keyword-based defaults were removed. `release-write-buffer` simplified to `[custody write-id backend compute-submitted?]`; the four rejection branches pass `... true`; `apply-result-fact` docstring describes the quarantine-on-ambiguity contract. The regression test was extended with omitted-evidence (ambiguous readback refusal -> quarantine, no stale retry, epoch-recovery completes), partial-evidence (one flag -> quarantine), and CPU-retryable (no evidence -> free + retry) blocks.
+
+Orchestrator verification:
+- `clojure -M:test -n dao.engine-test`: 29 tests, 663 assertions, 0 failures, 0 errors (was 28/628 at R4).
+- `clj-kondo` both files: errors 0, warnings 0. `cljstyle check` both files: exit 0. `git diff --check`: exit 0. `git diff --exit-code f9a2075de -- native/jolt-wgpu/`: exit 0.
+
+Please inspect the diff vs f9a2075de (src/cljc/dao/engine.cljc, src/cljc/yang/postgraphics/wgpu/compute.cljc, test/dao/engine_test.cljc), independently verify both P1s are resolved with zero regressions (run your own adversarial probes), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md` (allowed; read-only otherwise).

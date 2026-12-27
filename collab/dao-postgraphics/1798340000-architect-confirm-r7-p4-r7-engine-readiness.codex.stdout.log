@@ -1,0 +1,797 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-p4-r7-readiness
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2b3ab-5b8a-7d33-949a-018495b7e7f7
+--------
+user
+Round-7 Lead System Architect read-only CONFIRM of `feat/p4-r7-engine-readiness` in `/Users/sto/workspace/datomworld-p4-r7-readiness` against `f9a2075de`.
+Do NOT edit any files.
+
+Your Round-6 review (`collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.findings.md`) gave `COMMIT SIGN-OFF: APPROVE` — P1-A closed, P1-B closed, 30 tests / 916 assertions.
+
+Since R6, one test-only change landed from the tri-host verification (`collab/dao-postgraphics/1798336000-verify-track4-trihost.gemini-4-neon-high.findings.md`): the Dart (CLJD) lane failed 2 of 30 tests because the 8 exception-matching reader conditionals in test/dao/engine_test.cljc used `:cljd Exception`, which does not match ClojureDart's `cljd.core/ExceptionInfo` (ex-info returns ExceptionInfo which extends Object, not dart:core/Exception). Fix: `:cljd Exception` -> `:cljd cljd.core/ExceptionInfo` at test/dao/engine_test.cljc lines 867, 869, 1567, 1569, 1571, 1585, 1600, 1602 (other branches untouched; :cljd-first order preserved). No production code changed after R6 (engine.cljc 18ff3b5e... and compute.cljc 64d386ce... hashes unchanged per the tri-host verifier; the R12 worker confirmed reverting the 8 sites reproduces the pre-edit test hash).
+
+Tri-host results after the fix: JVM `dao.engine-test` 30 tests / 916 assertions / 0 failures; Node 30/916; Dart `bb src/dev/cljd_agg.clj --only dao.engine-test` -> +30 All tests passed (was +28 -2). Orchestrator re-verified JVM 30/916, kondo 0/0, cljstyle 0, ABI 0.
+
+Please confirm: (1) the R12 delta is exactly the 8 reader-conditional matcher changes, test-only, no production change; (2) nothing about the R6 approval is invalidated by it; (3) conclude `COMMIT SIGN-OFF: APPROVE` (or REJECT with findings). Write findings to `collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.findings.md` (allowed; read-only otherwise).
+codex
+I’ll check the branch against `f9a2075de`, verify the R6 and tri-host evidence, and write only the requested findings file.
+exec
+/bin/zsh -lc "pwd; git --no-optional-locks status --short --branch; git log -3 --oneline; git diff --stat f9a2075de; rg -n 'architect|Architect|review|delegat|sign-off' docs/design/datom.world.md | head -45; cat collab/dao-postgraphics/179833{3000-architect-review-r6-p4-r7-engine-readiness.codex,6000-verify-track4-trihost.gemini-4-neon-high}.findings.md" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 12194ms:
+/Users/sto/workspace/datomworld-p4-r7-readiness
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-x6VkfXpx' (errno=Operation not permitted)
+2026-12-27 01:44:55.253 xcodebuild[17816:52042890]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:44:55.712 xcodebuild[17816:52042888] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-D9Ar26m1' (errno=Operation not permitted)
+2026-12-27 01:44:56.792 xcodebuild[17852:52043012]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:44:57.085 xcodebuild[17852:52043010] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/p4-r7-engine-readiness
+ M src/cljc/dao/engine.cljc
+ M src/cljc/yang/postgraphics/wgpu/compute.cljc
+ M test/dao/engine_test.cljc
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.session
+?? collab/dao-postgraphics/1798267000-fix-r2-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798267000-fix-r2-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.stderr.log
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.session
+?? collab/dao-postgraphics/1798269800-fix-r4-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798269800-fix-r4-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270200-fix-r5-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270200-fix-r5-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270400-fix-r6-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270400-fix-r6-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.stderr.log
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798306500-fix-r3-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798310000-fix-r4-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798312000-fix-r5-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798314000-fix-r6-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798319000-fix-r7-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798320000-fix-r8-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798322000-fix-r9-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798325000-fix-r10-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798329000-reviewer-second-opinion-track4.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798331000-fix-r11-p4-r7-engine-readiness.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798336000-verify-track4-trihost.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798336000-verify-track4-trihost.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798338000-fix-r12-p4-r7-engine-readiness.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.stdout.log
+?? node_modules
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-2EGj9etf' (errno=Operation not permitted)
+2026-12-27 01:44:59.157 xcodebuild[17867:52043236]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:44:59.444 xcodebuild[17867:52043198] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-jTkBNiEM' (errno=Operation not permitted)
+2026-12-27 01:45:00.384 xcodebuild[17873:52043277]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:45:00.675 xcodebuild[17873:52043275] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+f9a2075de bench(postgraphics): archive P0 pacing-ruling capture rounds (round A/B)
+d127b06c8 chore: remove stale r3-fix-wt gitlink
+e6686ab60 docs(orchestrator-log): archive Earth/Moon and Phase 4 v11 closeout session logs
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-NrdKVLkZ' (errno=Operation not permitted)
+2026-12-27 01:45:02.683 xcodebuild[17883:52043374]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:45:03.061 xcodebuild[17883:52043373] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-lDySE29w' (errno=Operation not permitted)
+2026-12-27 01:45:03.943 xcodebuild[17887:52043407]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:45:04.157 xcodebuild[17887:52043402] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ src/cljc/dao/engine.cljc                     |  407 ++++++--
+ src/cljc/yang/postgraphics/wgpu/compute.cljc |   50 +-
+ test/dao/engine_test.cljc                    | 1412 +++++++++++++++++++++++++-
+ 3 files changed, 1757 insertions(+), 112 deletions(-)
+2:description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+59:becomes architecture: one stream, many interpretations, none of them
+66:See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+73:## Architectural Commitments
+125:- When uncertain, ask at the architectural level, not the implementation level.
+130:  leaves to review.
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+# Round 6 Lead System Architect review
+
+Reviewed the working tree of `feat/p4-r7-engine-readiness` against `f9a2075de` across [engine](../../src/cljc/dao/engine.cljc), [compute scheduler](../../src/cljc/yang/postgraphics/wgpu/compute.cljc) and [engine tests](../../test/dao/engine_test.cljc). No blocking findings or regressions observed.
+
+## P1-B closed — Unknown evidence prevents reuse
+
+[apply-result-fact](../../src/cljc/dao/engine.cljc#L974) checks both evidence values with `boolean?` before releasing a WGPU target. Only explicit false for `:write-failed?` and a boolean submission flag permit release. The pending backend determines whether these checks apply. [Regression coverage](../../test/dao/engine_test.cljc#L2087) exercises both refusal and execution failure.
+
+I independently forwarded the epoch 1 mock’s actual terminal status with the pending engine correlation. All four prior counterexamples cleared the pending step, kept publication unchanged and halted with B quarantined for `:failed-write` at [1 0]. Same-epoch reset, retry and late corrected evidence left the state unchanged.
+
+| Failing request | Submitted / write failed supplied | Observed terminal | Control with mock-derived flags |
+|---|---|---|---|
+| Readback [7 0] validation-failed | nil / false | refused | true / false, retry from [2 0] published |
+| Readback [7 0] reject | nil / false | execution-failed | true / false, retry from [2 0] published |
+| Compute [6 0] reject | false / nil | execution-failed | false / true, quarantined |
+| Compute [6 0] validation-failed | :unknown / false | refused | false / false, retry from [1 0] published |
+
+For each failure I checked 98 quarantine combinations drawn from omitted, nil, :unknown, "false", 0, 1, [], {}, true and false, excluding the two releasable pairs. All 392 checks passed. A foreign request ID left each pending step intact. All four original cases blocked dispatch after epoch 2 recovery until restore confirmation, then published tick 1 without a stale refusal. The three safe controls reused their respective post-failure mocks. All 100 CPU flag combinations retried through publication.
+
+## P1-A remains closed
+
+With exact parity withheld, explicit CPU and requested WGPU each selected CPU with device availability both true and false. All four refused a tick-zero GPU reader without mutation and granted a CPU buffer lease. With that lease held, switching to exact WGPU blocked dispatch until restore confirmation, then allowed reader registration and dispatch.
+
+## Verification
+
+- JVM `dao.engine-test` passed 30 tests and 916 assertions with zero failures or errors.
+- clj-kondo reported zero errors and warnings. cljstyle passed on all three files.
+- `git diff --check f9a2075de` passed. The native Jolt-WGPU diff was empty.
+- Probes used the deterministic JVM mock and supplied reference readback bytes. Jolt and physical GPU execution remain unverified.
+
+COMMIT SIGN-OFF: APPROVE
+# Tri-Host Verification Findings — Track 4 `feat/p4-r7-engine-readiness`
+
+- **Verifier:** Verification Engineer (`gemini-4-neon-high`)
+- **Date:** 2026-12-27 (Asia/Ho_Chi_Minh)
+- **Worktree:** `/Users/sto/workspace/datomworld-p4-r7-readiness`
+- **Branch / Baseline:** `feat/p4-r7-engine-readiness` @ `f9a2075de`
+- **Modified working files verified (SHA-256 unchanged from start to end):**
+  - `src/cljc/dao/engine.cljc` (`18ff3b5e4e8bf96f4dc5310af254974210512bfd0fe621b8837d18e7104c51fd`)
+  - `src/cljc/yang/postgraphics/wgpu/compute.cljc` (`64d386cec2e58104d445769891e2108dd818ca17c928e70b7aa8d2745701d9f3`)
+  - `test/dao/engine_test.cljc` (`232f754a3e6e876226975884b54f6f85c7243d0883c54186c538f3639b7476b1`)
+
+## Overall Verdict: **FAIL (Tri-Host Gate Blocked on Dart/CLJD — 2 Test Failures in `dao.engine-test`)**
+
+- **Node (CLJS) lane:** **PASS** — all 4 affected namespaces compile cleanly with 0 warnings and pass (**60 tests / 1,065 assertions, 0 failures, 0 errors**; full compiled `target/node-tests.js` including transitively required `dao.jing.cbor-test`: **80 tests / 1,614 assertions, 0 failures, 0 errors**). `dao.engine-test` matches JVM parity exactly (**30 tests / 916 assertions, 0 failures, 0 errors**). `bb check:node-discovery` passes.
+- **Dart (CLJD) lane:** **FAIL** — all 4 affected test namespaces and both modified production namespaces (`dao.engine`, `yang.postgraphics.wgpu.compute`) compile cleanly to Dart (`Compilation succeeded - All clear!`, 0 warnings/errors in any modified file), and **3 of 4** namespaces pass completely (**+30 tests passed, 0 failures**). However, **`dao.engine-test` fails 2 of 30 tests** (**+28 passed, -2 failed**; overall 4-namespace combined run: **+58 passed, -2 failed**, exit 1).
+- **Root cause (test-only bug, production code behaved correctly):** Unlike Track 3, there are **zero** bare `#?(:clj ...)` reader conditionals in any of the 3 modified files. Instead, all 8 exception-matching reader conditionals in `test/dao/engine_test.cljc` specify `:cljd Exception`, whereas ClojureDart's `ex-info` returns `cljd.core/ExceptionInfo`, which extends `dart:core/Object` and does **not** implement Dart's `Exception` interface. In both failing tests, `yang.postgraphics.wgpu.compute` threw the exact expected `ExceptionInfo`, but `thrown? Exception` rejected it on Dart.
+
+---
+
+## Per-Namespace Summary Matrix
+
+| Test Namespace | File | Node (CLJS) | Dart (CLJD) | Notes |
+|---|---|---|---|---|
+| `dao.engine-test` | `test/dao/engine_test.cljc` | **PASS** (30 tests, 916 assertions, 0 fail/err) | **FAIL** (+28 passed, -2 failed, exit 1) | Compiles cleanly to Dart; 2 `deftest`s fail at runtime due to `#?(:cljd Exception ...)` not matching `cljd.core/ExceptionInfo`. |
+| `dao.jing.cbor-conformance-test` | `test/dao/jing/cbor_conformance_test.cljc` | **PASS** (11 tests, 17 assertions, 0 fail/err) | **PASS** (+11 passed, 0 failed, exit 0) | Full parity across Node and Dart (canonical digest `8268b4d3...`, refusal digest `915515bc...`). |
+| `dao.jing.hash-registry-contract-test` | `test/dao/jing/hash_registry_contract_test.cljc` | **PASS** (14 tests, 83 assertions, 0 fail/err) | **PASS** (+14 passed, 0 failed, exit 0) | Full parity across Node and Dart. |
+| `yang.postgraphics.catalog-test` | `test/yang/postgraphics/catalog_test.cljc` | **PASS** (5 tests, 49 assertions, 0 fail/err) | **PASS** (+5 passed, 0 failed, exit 0) | Full parity across Node and Dart. |
+| **Subtotal (4 affected namespaces)** | — | **PASS: 60 tests, 1,065 assertions, 0 fail/err** | **FAIL: +58 passed, -2 failed (3/4 ns pass, 1/4 ns fail)** | — |
+| `dao.jing.cbor-test` *(transitive in CLJS bundle)* | `test/dao/jing/cbor_test.cljc` | **PASS** (20 tests, 549 assertions, 0 fail/err) | — | Loaded transitively by `dao.jing.cbor-conformance-test` in `target/node-tests.js`. |
+| **Full compiled `target/node-tests.js`** | — | **PASS: 80 tests, 1,614 assertions, 0 fail/err** | — | — |
+
+---
+
+## Reader-Conditional Audit (`#?(:clj ...)` Check)
+
+Scanned all 3 modified `.cljc` files with `rg -n "#\?\("`:
+- `src/cljc/dao/engine.cljc`: **0 bare `#?(:clj ...)`** (8 reader conditionals total: lines 13, 32, 44 are `:jolt`-only; line 14 is `:cljd`-only; lines 25, 57, 79, 92 all put `:cljd` before `:clj`).
+- `src/cljc/yang/postgraphics/wgpu/compute.cljc`: **0 reader conditionals**.
+- `test/dao/engine_test.cljc`: **0 bare `#?(:clj ...)`** (all 8 reader conditionals at lines 867, 869, 1567, 1569, 1571, 1585, 1600, 1602 place `:cljd` first — but use `:cljd Exception`, which does not match `cljd.core/ExceptionInfo`).
+
+---
+
+## Exact Commands Run & Raw Totals
+
+### 0. Toolchain & Affected-List Preflight
+
+Toolchain resolved via `/opt/homebrew/bin/mise`:
+- `bb`: `babashka v1.13.225`
+- `clojure`: `Clojure CLI version 1.12.4.1602`
+- `java`: `openjdk version "21.0.2" 2024-01-16`
+- `node`: `v26.12.1`
+- `flutter`: `Flutter 3.52.0-0.2.pre • channel beta` (`Dart 3.15.0 (build 3.15.0-235.1.beta)`)
+- `diff -q /Users/sto/workspace/datomworld/package-lock.json package-lock.json`: exit 0 (identical lockfiles).
+
+Commands:
+```sh
+/opt/homebrew/bin/mise exec -- bb test:changed:list
+/opt/homebrew/bin/mise exec -- bb check:node-discovery
+```
+Raw output (exit 0):
+```text
+clj: 8 namespaces
+   dao.engine-test
+   dao.jing.cbor-conformance-test
+   dao.jing.hash-registry-contract-test
+   dao.nao.wgpu.dependency-test
+   dao.postgraphics.constructed-audit-test
+   yang.postgraphics.catalog-test
+   yang.postgraphics.dependency-test
+   yin.vm.store-write-audit-test
+cljs: 4 namespaces
+   dao.engine-test
+   dao.jing.cbor-conformance-test
+   dao.jing.hash-registry-contract-test
+   yang.postgraphics.catalog-test
+cljd: 4 namespaces
+   dao.engine-test
+   dao.jing.cbor-conformance-test
+   dao.jing.hash-registry-contract-test
+   yang.postgraphics.catalog-test
+Selected 8 of 471 test namespaces.
+Node discovery OK: 381 source files outside test/; ns-regexp "-test$"
+```
+
+---
+
+### 1. Node (CLJS) Lane — **PASS**
+
+#### 1a. Symlink `node_modules` & Scoped `shadow-cljs` Compile
+Command:
+```sh
+ln -sf /Users/sto/workspace/datomworld/node_modules node_modules && /opt/homebrew/bin/mise exec -- clojure -M:cljs -m shadow.cljs.devtools.cli compile test --config-merge '{:ns-regexp "^(dao\\.engine-test|dao\\.jing\\.cbor-conformance-test|dao\\.jing\\.hash-registry-contract-test|yang\\.postgraphics\\.catalog-test)$"}'
+```
+Raw output (exit 0, 29s):
+```text
+Loading initial Timbre config from: :default
+[:test] Compiling ...
+========= Running Tests =======================
+
+Testing dao.engine-test
+
+Testing dao.jing.cbor-conformance-test
+CONFORMANCE node cases=372 run=366 skipped=["coll/map-both-slash-keywords" "coll/map-nan-payload-duplicate" "coll/set-nan-payload-duplicate" "coll/set-vector-list-collapse" "host/character" "host/nested-in-vector"]
+CONFORMANCE-DIGEST node canonical n=208 8268b4d38ae11743dc6fc9f36191c7e68077c84f4abcbc2a7392aabff6c9c299
+CONFORMANCE-DIGEST node refusal n=154 915515bce151be0dd0123834f4f2772ad17a15dcea98964084a938357ff22daa
+
+Testing dao.jing.cbor-test
+SKIP node coll/map-both-slash-keywords: ClojureScript keyword equality compares the joined name, so (keyword nil "a/b") and (keyword "a" "b") are one map key: the host cannot hold this value (reported as a J1 finding)
+SKIP node coll/set-vector-list-collapse: host constructor merged the members (N/A; cbor-v1.errata.md E1)
+SKIP node coll/set-nan-payload-duplicate: host constructor merged the members (N/A; cbor-v1.errata.md E1)
+SKIP node coll/map-nan-payload-duplicate: host constructor merged the members (N/A; cbor-v1.errata.md E1)
+SKIP node host/character: ClojureScript has no character type: a char literal is a string
+SKIP node host/nested-in-vector: its unsupported member is a character; ClojureScript has none
+
+Testing dao.jing.hash-registry-contract-test
+
+Testing yang.postgraphics.catalog-test
+
+Ran 80 tests containing 1614 assertions.
+0 failures, 0 errors.
+===============================================
+[:test] Build completed. (108 files, 107 compiled, 0 warnings, 15.23s)
+```
+
+#### 1b. Per-Namespace & Combined `node target/node-tests.js` Runs
+Command:
+```sh
+for ns in dao.engine-test dao.jing.cbor-conformance-test dao.jing.hash-registry-contract-test yang.postgraphics.catalog-test; do echo "=== $ns ==="; /opt/homebrew/bin/mise exec -- node target/node-tests.js --test="$ns"; done; echo "=== 4 affected CLJS namespaces combined ==="; /opt/homebrew/bin/mise exec -- node target/node-tests.js --test=dao.engine-test --test=dao.jing.cbor-conformance-test --test=dao.jing.hash-registry-contract-test --test=yang.postgraphics.catalog-test; echo "=== full compiled target/node-tests.js ==="; /opt/homebrew/bin/mise exec -- node target/node-tests.js
+```
+Raw totals (exit 0):
+- `dao.engine-test`: `Ran 30 tests containing 916 assertions. 0 failures, 0 errors.`
+- `dao.jing.cbor-conformance-test`: `Ran 11 tests containing 17 assertions. 0 failures, 0 errors.`
+- `dao.jing.hash-registry-contract-test`: `Ran 14 tests containing 83 assertions. 0 failures, 0 errors.`
+- `yang.postgraphics.catalog-test`: `Ran 5 tests containing 49 assertions. 0 failures, 0 errors.`
+- `4 affected CLJS namespaces combined`: `Ran 60 tests containing 1065 assertions. 0 failures, 0 errors.`
+- `full compiled target/node-tests.js`: `Ran 80 tests containing 1614 assertions. 0 failures, 0 errors.`
+
+---
+
+### 2. Dart (CLJD) Lane — **FAIL (2 Test Failures in `dao.engine-test`)**
+
+#### 2a. Generate Missing ANTLR Parser Sources
+The fresh worktree had no `lib/antlr/` or `build/antlr/` directories. Running `/opt/homebrew/bin/mise exec -- bb gen:antlr` inside the restricted sandbox failed with `UnresolvedAddressException` while fetching pinned grammar bases; running outside the sandbox succeeded cleanly (exit 0, 22s), generating:
+- `lib/antlr/python3` (4 Dart files)
+- `build/antlr/php/{java,js}`
+- `build/antlr/python3/{cpp,java,js}`
+- `build/antlr/typescript/java`
+
+#### 2b. Combined `cljd_agg.clj` Compile + Sharded Run
+Command:
+```sh
+/opt/homebrew/bin/mise exec -- bb src/dev/cljd_agg.clj --only dao.engine-test,dao.jing.cbor-conformance-test,dao.jing.hash-registry-contract-test,yang.postgraphics.catalog-test
+```
+Compilation result (exit 0 for `cljd compile`; exit 1 overall from `flutter test`, 46s):
+```text
+Compiling cljd.core to Dart 3
+
+Compiling to Dart... @01:35:46
+  dao.engine-test
+  dao.jing.cbor-conformance-test
+  dao.jing.hash-registry-contract-test
+  yang.postgraphics.catalog-test
+DYNAMIC WARNING: can't resolve member []= on target type dynamic of library dart:core  at line: 311, column: 12, file: dao/jing/cbor_test.cljc
+DYNAMIC WARNING: can't resolve member [] on target type dynamic of library dart:core  at line: 346, column: 46, file: dao/jing/cbor_test.cljc
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  (no source location)
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  at line: 1092, column: 1, file: dao/postgraphics/profile.cljc
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  (no source location)
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  (no source location)
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  (no source location)
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  at line: 55, column: 1, file: yang/postgraphics/wgpu/ui.cljc
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  at line: 56, column: 1, file: yang/postgraphics/wgpu/ui.cljc
+🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  at line: 57, column: 1, file: yang/postgraphics/wgpu/ui.cljc
+Compilation succeeded - All clear! 👌 @01:35:55
+Running 4 test files in 4 shards
+...
+00:01 +58 -2: Some tests failed.
+
+Failing tests:
+  /Users/sto/workspace/datomworld-p4-r7-readiness/build/cljd-agg/shard_0_test.dart: null dao.engine-test/independent-compute-compiler-and-fair-single-writer-scheduling
+  /Users/sto/workspace/datomworld-p4-r7-readiness/build/cljd-agg/shard_0_test.dart: null dao.engine-test/r7-regression-scheduler-enqueue-validation-and-epoch-fence
+```
+Both production Dart libraries were emitted with zero warnings/errors:
+- `lib/cljd-out/dao/engine.dart` (322,080 bytes)
+- `lib/cljd-out/yang/postgraphics/wgpu/compute.dart` (61,741 bytes)
+
+#### 2c. Per-Namespace `flutter test` Verification
+Command:
+```sh
+for f in test/cljd-out/dao/engine-test_test.dart test/cljd-out/dao/jing/cbor-conformance-test_test.dart test/cljd-out/dao/jing/hash-registry-contract-test_test.dart test/cljd-out/yang/postgraphics/catalog-test_test.dart; do echo "=== $f ==="; /opt/homebrew/bin/mise exec -- flutter test --reporter expanded "$f"; echo "EXIT=$?"; done
+```
+Raw totals (17s total):
+- `test/cljd-out/dao/engine-test_test.dart`: `00:01 +28 -2: Some tests failed.` (`EXIT=1`)
+- `test/cljd-out/dao/jing/cbor-conformance-test_test.dart`: `00:00 +11: All tests passed!` (`EXIT=0`)
+  - `CONFORMANCE dart cases=372 run=367 skipped=["coll/set-signed-zero-collapse" "coll/set-vector-list-collapse" "host/character" "host/nested-in-vector" "num/js-unsafe-integer"]`
+  - `CONFORMANCE-DIGEST dart refusal n=154 915515bce151be0dd0123834f4f2772ad17a15dcea98964084a938357ff22daa`
+  - `CONFORMANCE-DIGEST dart canonical n=208 8268b4d38ae11743dc6fc9f36191c7e68077c84f4abcbc2a7392aabff6c9c299`
+- `test/cljd-out/dao/jing/hash-registry-contract-test_test.dart`: `00:00 +14: All tests passed!` (`EXIT=0`)
+- `test/cljd-out/yang/postgraphics/catalog-test_test.dart`: `00:00 +5: All tests passed!` (`EXIT=0`)
+
+#### 2d. Verbatim Failure Output (`dao.engine-test` on Dart)
+
+Failure 1 (`dao.engine-test/r7-regression-scheduler-enqueue-validation-and-epoch-fence`):
+```text
+00:00 +2 -1: null dao.engine-test/r7-regression-scheduler-enqueue-validation-and-epoch-fence [E]
+  Expected: (thrown? Exception (compute/enqueue s0 :compute :not-a-map))
+    Actual: Result:<has thrown #error {:message "Invalid scheduler command", :data {:reason :invalid, :command :not-a-map}}>
+     Which: #error {:message "Invalid scheduler command", :data {:reason :invalid, :command :not-a-map}}
+            #0      enqueue (file:///Users/sto/workspace/datomworld-p4-r7-readiness/lib/cljd-out/yang/postgraphics/wgpu/compute.dart:680:1)
+            #1      r7_regression_scheduler_enqueue_validation_and_epoch_fence.thunk$13535_$AUTO_$1.maybe_f$4.maybe_f$1 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:44162:25)
+            #2      _runZoned (dart:async/zone_api.dart:162:18)
+            #3      runZoned (dart:async/zone_api.dart:91:10)
+            #4      r7_regression_scheduler_enqueue_validation_and_epoch_fence.thunk$13535_$AUTO_$1.maybe_f$4 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:44590:5)
+            #5      _runZoned (dart:async/zone_api.dart:162:18)
+            #6      runZoned (dart:async/zone_api.dart:91:10)
+            #7      r7_regression_scheduler_enqueue_validation_and_epoch_fence.thunk$13535_$AUTO_$1 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:45802:11)
+            #8      r7_regression_scheduler_enqueue_validation_and_epoch_fence.<anonymous closure>.<anonymous closure>.maybe_f$5 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:45810:8)
+            #9      _runZoned (dart:async/zone_api.dart:162:18)
+            #10     runZoned (dart:async/zone_api.dart:91:10)
+            #11     r7_regression_scheduler_enqueue_validation_and_epoch_fence.<anonymous closure>.<anonymous closure> (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:45843:11)
+            #12     Declarer.test.<anonymous closure>.<anonymous closure> (package:test_api/src/backend/declarer.dart:253:25)
+            <asynchronous suspension>
+            #13     Declarer.test.<anonymous closure> (package:test_api/src/backend/declarer.dart:250:11)
+            <asynchronous suspension>
+            #14     Invoker._waitForOutstandingCallbacks.<anonymous closure> (package:test_api/src/backend/invoker.dart:319:9)
+            <asynchronous suspension>
+            
+            occured in: 
+            enqueue rejects non-map entries at admission instead of stalling every later turn
+            dao.engine-test/r7-regression-scheduler-enqueue-validation-and-epoch-fence
+            
+  
+  package:matcher                                   expect
+  test/cljd-out/dao/engine-test_test.dart 44207:9   r7_regression_scheduler_enqueue_validation_and_epoch_fence.thunk$13535_$AUTO_$1.maybe_f$4.maybe_f$1
+  dart:async                                        runZoned
+  test/cljd-out/dao/engine-test_test.dart 44590:5   r7_regression_scheduler_enqueue_validation_and_epoch_fence.thunk$13535_$AUTO_$1.maybe_f$4
+  dart:async                                        runZoned
+  test/cljd-out/dao/engine-test_test.dart 45802:11  r7_regression_scheduler_enqueue_validation_and_epoch_fence.thunk$13535_$AUTO_$1
+  test/cljd-out/dao/engine-test_test.dart 45810:8   r7_regression_scheduler_enqueue_validation_and_epoch_fence.<fn>.<fn>.maybe_f$5
+  dart:async                                        runZoned
+  test/cljd-out/dao/engine-test_test.dart 45843:11  r7_regression_scheduler_enqueue_validation_and_epoch_fence.<fn>.<fn>
+```
+
+Failure 2 (`dao.engine-test/independent-compute-compiler-and-fair-single-writer-scheduling`):
+```text
+00:00 +4 -2: null dao.engine-test/independent-compute-compiler-and-fair-single-writer-scheduling [E]
+  Expected: (thrown? Exception (compute/open-scheduler {:total-budget 4, :compute-reserve 4, :epoch 1}))
+    Actual: Result:<has thrown #error {:message "Invalid compute scheduler configuration", :data {:total-budget 4, :compute-reserve 4, :reason :invalid, :epoch 1}}>
+     Which: #error {:message "Invalid compute scheduler configuration", :data {:total-budget 4, :compute-reserve 4, :reason :invalid, :epoch 1}}
+            #0      open_scheduler (file:///Users/sto/workspace/datomworld-p4-r7-readiness/lib/cljd-out/yang/postgraphics/wgpu/compute.dart:908:1)
+            #1      independent_compute_compiler_and_fair_single_writer_scheduling.thunk$13535_$AUTO_$1.maybe_f$4.maybe_f$2 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:12867:37)
+            #2      _runZoned (dart:async/zone_api.dart:162:18)
+            #3      runZoned (dart:async/zone_api.dart:91:10)
+            #4      independent_compute_compiler_and_fair_single_writer_scheduling.thunk$13535_$AUTO_$1.maybe_f$4 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:13379:5)
+            #5      _runZoned (dart:async/zone_api.dart:162:18)
+            #6      runZoned (dart:async/zone_api.dart:91:10)
+            #7      independent_compute_compiler_and_fair_single_writer_scheduling.thunk$13535_$AUTO_$1 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:14252:11)
+            #8      independent_compute_compiler_and_fair_single_writer_scheduling.<anonymous closure>.<anonymous closure>.maybe_f$5 (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:14260:8)
+            #9      _runZoned (dart:async/zone_api.dart:162:18)
+            #10     runZoned (dart:async/zone_api.dart:91:10)
+            #11     independent_compute_compiler_and_fair_single_writer_scheduling.<anonymous closure>.<anonymous closure> (file:///Users/sto/workspace/datomworld-p4-r7-readiness/test/cljd-out/dao/engine-test_test.dart:14293:11)
+            #12     Declarer.test.<anonymous closure>.<anonymous closure> (package:test_api/src/backend/declarer.dart:253:25)
+            <asynchronous suspension>
+            #13     Declarer.test.<anonymous closure> (package:test_api/src/backend/declarer.dart:250:11)
+            <asynchronous suspension>
+            #14     Invoker._waitForOutstandingCallbacks.<anonymous closure> (package:test_api/src/backend/invoker.dart:319:9)
+            <asynchronous suspension>
+            
+            occured in: 
+            P2-2: Fair scheduler rejects compute-reserve >= total-budget and prevents display starvation
+            dao.engine-test/independent-compute-compiler-and-fair-single-writer-scheduling
+            
+  
+  package:matcher                                   expect
+  test/cljd-out/dao/engine-test_test.dart 12917:9   independent_compute_compiler_and_fair_single_writer_scheduling.thunk$13535_$AUTO_$1.maybe_f$4.maybe_f$2
+  dart:async                                        runZoned
+  test/cljd-out/dao/engine-test_test.dart 13379:5   independent_compute_compiler_and_fair_single_writer_scheduling.thunk$13535_$AUTO_$1.maybe_f$4
+  dart:async                                        runZoned
+  test/cljd-out/dao/engine-test_test.dart 14252:11  independent_compute_compiler_and_fair_single_writer_scheduling.thunk$13535_$AUTO_$1
+  test/cljd-out/dao/engine-test_test.dart 14260:8   independent_compute_compiler_and_fair_single_writer_scheduling.<fn>.<fn>.maybe_f$5
+  dart:async                                        runZoned
+  test/cljd-out/dao/engine-test_test.dart 14293:11  independent_compute_compiler_and_fair_single_writer_scheduling.<fn>.<fn>
+```
+
+---
+
+## Root Cause Analysis & Exact Fix Scope
+
+In ClojureDart's generated runtime (`lib/cljd-out/cljd/core.dart:5973`), `ex-info` constructs:
+```dart
+class ExceptionInfo extends dc.Object with lcoc_core.ToStringMixin implements lcoc_core.IExceptionInfo$iface, lcoc_core.IExMessage$iface, lcoc_core.IPrint$iface
+```
+Because `cljd.core/ExceptionInfo` extends `dart:core/Object` and does **not** implement `dart:core/Exception`, `(thrown? Exception ...)` and `(catch Exception e ...)` do **not** match `ex-info` exceptions on Dart.
+
+All 8 affected sites in `test/dao/engine_test.cljc` (2 in `independent-compute-compiler-and-fair-single-writer-scheduling`, 6 in `r7-regression-scheduler-enqueue-validation-and-epoch-fence`):
+1. `test/dao/engine_test.cljc:867`: `(is (thrown? #?(:cljd Exception ...) (compute/open-scheduler {:epoch 1 :total-budget 4 :compute-reserve 4})))`
+2. `test/dao/engine_test.cljc:869`: `(is (thrown? #?(:cljd Exception ...) (compute/open-scheduler {:epoch 1 :total-budget 4 :compute-reserve 5})))`
+3. `test/dao/engine_test.cljc:1567`: `(is (thrown? #?(:cljd Exception ...) (compute/enqueue s0 :compute :not-a-map)))`
+4. `test/dao/engine_test.cljc:1569`: `(is (thrown? #?(:cljd Exception ...) (compute/enqueue s0 :compute nil)))`
+5. `test/dao/engine_test.cljc:1571`: `(is (thrown? #?(:cljd Exception ...) (compute/enqueue s0 :display [1 2 3])))`
+6. `test/dao/engine_test.cljc:1585`: `(catch #?(:cljd Exception ...) e ...)`
+7. `test/dao/engine_test.cljc:1600`: `(is (thrown? #?(:cljd Exception ...) (compute/advance-epoch s1 1)))`
+8. `test/dao/engine_test.cljc:1602`: `(is (thrown? #?(:cljd Exception ...) (compute/advance-epoch s1 0)))`
+
+Replacing `:cljd Exception` with `:cljd cljd.core/ExceptionInfo` at all 8 sites matches existing repo convention (e.g., `test/dao/data/btree_test.cljc:145`, `test/dao/data/btree_transients_test.cljc:105`, `test/dao/data/btree_async_test.cljc:28`, `test/yang/python/antlr/float_text_test.cljc:34`) and preserves exact `ExceptionInfo` specificity across JVM and Dart.
+
+---
+
+## Environmental Notes & Blockers
+
+1. **No host toolchain blockers:** `bb`, `clojure`, `java 21`, `node`, `flutter`, and `dart` are all available via `/opt/homebrew/bin/mise` (not on default non-interactive `PATH`, resolved with `/opt/homebrew/bin/mise exec -- ...`).
+2. **`node_modules` symlink:** The worktree had no `node_modules`. Created `ln -sf /Users/sto/workspace/datomworld/node_modules node_modules` (identical `package-lock.json`). Appears as `?? node_modules` in `git status`.
+3. **Sandbox constraints for `bb gen:antlr` and Dart/Flutter:** Running `bb gen:antlr` inside the restricted sandbox failed with `UnresolvedAddressException` (grammar fetch), and running `flutter` / `cljd_agg.clj` inside the sandbox failed on write access to `/Users/sto/.config/flutter`. Re-running those commands outside the sandbox succeeded cleanly; all Node/CLJS commands ran inside the sandbox.
+4. **Auto-generated `.flutter-plugins-dependencies`:** `flutter` touched the tracked `.flutter-plugins-dependencies` file during the Dart run; it was restored via `git checkout -- .flutter-plugins-dependencies` so no tracked files were modified by this verification round.
+
+exec
+/bin/zsh -lc "cat collab/dao-postgraphics/1798338000*findings.md; shasum -a 256 src/cljc/dao/engine.cljc src/cljc/yang/postgraphics/wgpu/compute.cljc test/dao/engine_test.cljc; rg -n ':cljd (cljd.core/ExceptionInfo|Exception)' test/dao/engine_test.cljc; sed 's/:cljd cljd.core\\/ExceptionInfo/:cljd Exception/g' test/dao/engine_test.cljc | shasum -a 256" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+Completed-GMT: 2026-12-26 18:42:34 GMT
+Completed-Local: 2026-12-27 01:42:34 +07
+Coding-Agent: ZCode (Engineer delegate, Graphics/Systems Engineer role, Start Plan lane)
+Model: account:zai-start-plan/GLM-5.4
+
+# Fix round 12 — Dart lane: `:cljd Exception` does not match `ex-info` on ClojureDart
+
+Worktree `datomworld-p4-r7-readiness`, branch `feat/p4-r7-engine-readiness`, HEAD
+`f9a2075de` (unmoved). **Not committed, merged or pushed.** No production code
+touched; `native/jolt-wgpu/` untouched (diff vs baseline empty).
+
+Follow-up to Track 4 tri-host verification
+(`1798336000-verify-track4-trihost.gemini-4-neon-high.findings.md`), which found
+`dao.engine-test` failing 2 of 30 on the Dart lane (`+28 -2`) while JVM and Node
+passed. The agy diagnosis is correct and the prescribed fix closes it: **all three
+hosts now pass `dao.engine-test` at 30 tests / 0 failures.**
+
+## Root cause (confirmed)
+
+All 8 exception-matching reader conditionals in `test/dao/engine_test.cljc` used
+`#?(:cljd Exception …)`. ClojureDart's `ex-info` returns `cljd.core/ExceptionInfo`,
+which extends `dart:core/Object` and does **not** implement `dart:core/Exception`,
+so `thrown?`/`catch Exception` never match it on Dart. Both failing `deftest`s
+expected an `ExceptionInfo` that production code did throw — `thrown?` simply
+rejected the type. Test-only bug; production behaved correctly throughout.
+
+## Changes
+
+### `test/dao/engine_test.cljc` — exactly 8 in-line substitutions, nothing else
+
+`:cljd Exception` → `:cljd cljd.core/ExceptionInfo` at lines **867, 869** (in
+`independent-compute-compiler-and-fair-single-writer-scheduling`) and **1567,
+1569, 1571, 1585, 1600, 1602** (in
+`r7-regression-scheduler-enqueue-validation-and-epoch-fence`).
+
+Every site had the identical form; the `:jolt`, `:clj` and `:cljs` branches are
+untouched and the `:cljd`-first branch order is preserved (load-bearing for the
+cljd host-eval pass, per the trap documented in `.cljstyle`):
+
+```clojure
+#?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+```
+
+- Matches existing repo convention: `test/dao/data/btree_test.cljc:145`,
+  `test/dao/data/btree_transients_test.cljc:105`,
+  `test/dao/data/btree_async_test.cljc:28`,
+  `test/yang/python/antlr/float_text_test.cljc:34` (all four verified present).
+- No `:require` change needed: ClojureDart provides `cljd.core` implicitly, as in
+  the four convention files, none of which require it explicitly.
+- Line lengths grow from 99–101 to 110–112 columns, inside cljstyle's 120 default
+  (the repo `.cljstyle` does not lower it).
+
+### Integrity proof of the delta
+
+The agy findings recorded the pre-edit SHA-256 of the test file. Reversing my
+substitution on the current file reproduces it byte-for-byte, so the edit is
+precisely the 8-site change and the starting state was exactly the agy-verified one:
+
+| File | agy-verified hash | After this round |
+|---|---|---|
+| `test/dao/engine_test.cljc` | `232f754a…7476b1` | **`3f81a84d…90976cb`** (changed — the 8 sites) |
+| `src/cljc/dao/engine.cljc` | `18ff3b5e…4c51fd` | `18ff3b5e…4c51fd` (unchanged) |
+| `src/cljc/yang/postgraphics/wgpu/compute.cljc` | `64d386ce…0d9f3` | `64d386ce…0d9f3` (unchanged) |
+
+Occurrence counts: new form 8 (at exactly the 8 expected lines), `:cljd Exception`
+remaining 0.
+
+## Verification (exact totals)
+
+### JVM and static gates
+
+| Gate | Result |
+|---|---|
+| `clojure -M:test -n dao.engine-test` | `Ran 30 tests containing 916 assertions.` `0 failures, 0 errors.` |
+| `clojure -M:kondo --lint src/cljc/dao/engine.cljc test/dao/engine_test.cljc` | `errors: 0, warnings: 0`, exit 0 |
+| `mise exec -- cljstyle check src/cljc/dao/engine.cljc test/dao/engine_test.cljc` | no output, exit 0 |
+| `git diff --check` | exit 0 (re-run after the Dart lane and the restore) |
+| `git diff --exit-code f9a2075de -- native/jolt-wgpu/` | exit 0 |
+
+JVM totals are unchanged from round 11, as expected: the `:clj` branch was not
+touched.
+
+### Dart (CLJD) lane — the target of this fix
+
+`mise exec -- bb src/dev/cljd_agg.clj --only dao.engine-test` → **exit 0**.
+
+- Compile: `Compilation succeeded - All clear!` **0 diagnostics in any of the
+  three modified files**.
+- Run: **`00:01 +30: All tests passed!`** (was `+28 -2`).
+- Both previously-failing tests are in the passing run:
+  `r7-regression-scheduler-enqueue-validation-and-epoch-fence` (at +2) and
+  `independent-compute-compiler-and-fair-single-writer-scheduling` (at +5).
+  0 `[E]` lines.
+- The fix reached the generated output: `cljd.core/ExceptionInfo` is present in
+  the generated `test/cljd-out/dao/engine-test_test.dart`.
+
+### Node (CLJS) lane — re-run for a complete tri-host result (not requested)
+
+`mise exec -- clojure -M:cljs -m shadow.cljs.devtools.cli compile test
+--config-merge '{:ns-regexp "^(dao\\.engine-test)$"}'` → exit 0:
+`[:test] Build completed. (73 files, 2 compiled, 0 warnings, 4.46s)` and
+`Ran 30 tests containing 916 assertions. 0 failures, 0 errors.`
+
+`mise exec -- node target/node-tests.js --test=dao.engine-test` → exit 0:
+`Ran 30 tests containing 916 assertions. 0 failures, 0 errors.`
+
+No `cljd.core` reference leaked into the CLJS bundle (0 occurrences).
+
+### Tri-host summary for `dao.engine-test`
+
+| Host | Result |
+|---|---|
+| JVM | 30 tests / 916 assertions / 0 failures / 0 errors |
+| Node (CLJS) | 30 tests / 916 assertions / 0 failures / 0 errors |
+| Dart (CLJD) | +30 passed / 0 failed |
+
+## Worktree hygiene
+
+- The Dart run touched exactly one tracked file, `.flutter-plugins-dependencies`
+  (`b2ba8c29…` → `81a6d952…`), as the coordinator warned. Restored with
+  `git checkout -- .flutter-plugins-dependencies`; verified back at the HEAD hash
+  `b2ba8c29…`.
+- Tracked state after the run and restore is **identical** to the pre-run
+  snapshot (only the 3 modified source files). The three source hashes are
+  unchanged by the Dart and Node runs.
+- All Dart/Node outputs are gitignored (`build/cljd-agg`, `lib/cljd-out`,
+  `test/cljd-out`, `.dart_tool`, `target`, `.shadow-cljs`).
+- Pre-existing, not mine, left in place: the `node_modules` symlink the agy run
+  created, and its ANTLR sources (`lib/antlr/python3`, `build/antlr/*`) and cljd
+  outputs, which the Dart lane depends on.
+- The Dart lane ran inside the normal sandbox this time; no sandbox override was
+  needed (the agy run had needed one for `~/.config/flutter` write access).
+
+## Not verified
+
+- The `:jolt` branch is untouched and was not exercised (no jolt lane in this
+  round, same as Track 4).
+- Only `dao.engine-test` was re-run on Dart and Node. The other three Track 4
+  namespaces were not touched by this change and were not re-run.
+- Scratch logs are outside the worktree (`/tmp/p1b-logs/r12-*.log`) and may not
+  persist.
+
+## Observations (no action taken)
+
+- **Latent production candidate, same defect class — NOT fixed (out of scope,
+  production code).** A repo-wide search for a remaining `:cljd Exception`
+  exception-matching branch finds exactly **one** site:
+  `src/cljc/dao/gui/runtime.cljc:64–68`.
+
+  ```clojure
+  (catch #?(:clj Throwable
+            :cljs :default
+            :cljd Exception)
+         e
+    {:error e})
+  ```
+
+  The intent is clearly "catch everything" (`Throwable` on `:clj`, `:default` on
+  `:cljs`), but on Dart `Exception` does not match `ex-info`/`ExceptionInfo`, so
+  a thrown guard violation (built with `ex-info` at line 83 of the same file) or
+  any `ex-info` from `compile-world` would escape this guard on the Dart host
+  instead of being routed through the `on-error` path at lines 75–77. The file is
+  unchanged vs baseline `f9a2075de` (not part of this branch's change, so Track 4
+  did not run it); `test/dao/gui/runtime_test.clj` covers the namespace. Which
+  replacement is right (`cljd.core/ExceptionInfo`, or `Object` to keep
+  catch-everything semantics) is an owner/architect call, so I left it alone.
+- **Latent, not failing:** `test/dao/data/btree_test.cljc:442` uses
+  `(catch #?(:cljd Object :clj Exception :cljs js/Error) …)`. `Object` matches
+  everything on Dart, so it passes but is looser than the `ExceptionInfo`
+  convention.
+- **Pattern worth a lint rule.** This is the second tri-host round where a
+  `:cljd` exception branch was wrong in a way only the Dart runtime catches —
+  kondo and cljstyle are clean on both the old and new forms. After this round
+  the repo stands at 15 sites on the `cljd.core/ExceptionInfo` convention and the
+  one production site above still on `Exception`.
+18ff3b5e4e8bf96f4dc5310af254974210512bfd0fe621b8837d18e7104c51fd  src/cljc/dao/engine.cljc
+64d386cec2e58104d445769891e2108dd818ca17c928e70b7aa8d2745701d9f3  src/cljc/yang/postgraphics/wgpu/compute.cljc
+3f81a84df6e931162a529af27f1c31a2d8d050bb64383b3af528e40e190976cb  test/dao/engine_test.cljc
+867:    (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+869:    (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+1567:      (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+1569:      (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+1571:      (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+1585:        (catch #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error) e
+1600:      (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+1602:      (is (thrown? #?(:cljd cljd.core/ExceptionInfo :jolt Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+232f754a3e6e876226975884b54f6f85c7243d0883c54186c538f3639b7476b1  -
+
+exec
+/bin/zsh -lc "cat collab/dao-postgraphics/1798333000*findings.md; rg '18ff3b|64d386|232f75' collab/dao-postgraphics/1798336000*findings.md; rg -n 'Lead System Architect|sign-off|collab/' docs/design/datom.world.md | head -12; rg '"'^class ExceptionInfo '"' lib/cljd-out/cljd/core.dart | cut -c1-220; ls /tmp/p1b-logs/r12* | head -20; date -u" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+# Round 6 Lead System Architect review
+
+Reviewed the working tree of `feat/p4-r7-engine-readiness` against `f9a2075de` across [engine](../../src/cljc/dao/engine.cljc), [compute scheduler](../../src/cljc/yang/postgraphics/wgpu/compute.cljc) and [engine tests](../../test/dao/engine_test.cljc). No blocking findings or regressions observed.
+
+## P1-B closed — Unknown evidence prevents reuse
+
+[apply-result-fact](../../src/cljc/dao/engine.cljc#L974) checks both evidence values with `boolean?` before releasing a WGPU target. Only explicit false for `:write-failed?` and a boolean submission flag permit release. The pending backend determines whether these checks apply. [Regression coverage](../../test/dao/engine_test.cljc#L2087) exercises both refusal and execution failure.
+
+I independently forwarded the epoch 1 mock’s actual terminal status with the pending engine correlation. All four prior counterexamples cleared the pending step, kept publication unchanged and halted with B quarantined for `:failed-write` at [1 0]. Same-epoch reset, retry and late corrected evidence left the state unchanged.
+
+| Failing request | Submitted / write failed supplied | Observed terminal | Control with mock-derived flags |
+|---|---|---|---|
+| Readback [7 0] validation-failed | nil / false | refused | true / false, retry from [2 0] published |
+| Readback [7 0] reject | nil / false | execution-failed | true / false, retry from [2 0] published |
+| Compute [6 0] reject | false / nil | execution-failed | false / true, quarantined |
+| Compute [6 0] validation-failed | :unknown / false | refused | false / false, retry from [1 0] published |
+
+For each failure I checked 98 quarantine combinations drawn from omitted, nil, :unknown, "false", 0, 1, [], {}, true and false, excluding the two releasable pairs. All 392 checks passed. A foreign request ID left each pending step intact. All four original cases blocked dispatch after epoch 2 recovery until restore confirmation, then published tick 1 without a stale refusal. The three safe controls reused their respective post-failure mocks. All 100 CPU flag combinations retried through publication.
+
+## P1-A remains closed
+
+With exact parity withheld, explicit CPU and requested WGPU each selected CPU with device availability both true and false. All four refused a tick-zero GPU reader without mutation and granted a CPU buffer lease. With that lease held, switching to exact WGPU blocked dispatch until restore confirmation, then allowed reader registration and dispatch.
+
+## Verification
+
+- JVM `dao.engine-test` passed 30 tests and 916 assertions with zero failures or errors.
+- clj-kondo reported zero errors and warnings. cljstyle passed on all three files.
+- `git diff --check f9a2075de` passed. The native Jolt-WGPU diff was empty.
+- Probes used the deterministic JVM mock and supplied reference readback bytes. Jolt and physical GPU execution remain unverified.
+
+COMMIT SIGN-OFF: APPROVE
+  - `src/cljc/dao/engine.cljc` (`18ff3b5e4e8bf96f4dc5310af254974210512bfd0fe621b8837d18e7104c51fd`)
+  - `src/cljc/yang/postgraphics/wgpu/compute.cljc` (`64d386cec2e58104d445769891e2108dd818ca17c928e70b7aa8d2745701d9f3`)
+  - `test/dao/engine_test.cljc` (`232f754a3e6e876226975884b54f6f85c7243d0883c54186c538f3639b7476b1`)
+class ExceptionInfo extends dc.Object with lcoc_core.ToStringMixin implements lcoc_core.IExceptionInfo$iface, lcoc_core.IExMessage$iface, lcoc_core.IPrint$iface {
+/tmp/p1b-logs/r12-dart.log
+/tmp/p1b-logs/r12-hashes-after.txt
+/tmp/p1b-logs/r12-hashes-before.txt
+/tmp/p1b-logs/r12-jvm.log
+/tmp/p1b-logs/r12-node-compile.log
+/tmp/p1b-logs/r12-node-run.log
+/tmp/p1b-logs/r12-tracked-after.txt
+/tmp/p1b-logs/r12-tracked-before.txt
+/tmp/p1b-logs/r12-tracked-final.txt
+/tmp/p1b-logs/r12-tracked-restored.txt
+Sat Dec 26 18:45:13 UTC 2026
+
+exec
+/bin/zsh -lc 'head -20 docs/design/datom.world.md; tail -4 /tmp/p1b-logs/r12-{jvm,node-run}.log; tail -c 220 /tmp/p1b-logs/r12-dart.log; cat /tmp/p1b-logs/r12-hashes-before.txt | head -5; /Applications/Xcode.app/Contents/Developer/usr/bin/git diff --check f9a2075de; echo $?' in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+==> /tmp/p1b-logs/r12-jvm.log <==
+Testing dao.engine-test
+
+Ran 30 tests containing 916 assertions.
+0 failures, 0 errors.
+
+==> /tmp/p1b-logs/r12-node-run.log <==
+Testing dao.engine-test
+
+Ran 30 tests containing 916 assertions.
+0 failures, 0 errors.
+y-reference-cannot-be-bypassed
+00:01 +28: null dao.engine-test/r7-regression-lease-pins-are-keyed-by-revision
+00:01 +29: null dao.engine-test/r2-regression-explicit-source-retention-required
+00:01 +30: All tests passed!
+18ff3b5e4e8bf96f4dc5310af254974210512bfd0fe621b8837d18e7104c51fd  src/cljc/dao/engine.cljc
+64d386cec2e58104d445769891e2108dd818ca17c928e70b7aa8d2745701d9f3  src/cljc/yang/postgraphics/wgpu/compute.cljc
+3f81a84df6e931162a529af27f1c31a2d8d050bb64383b3af528e40e190976cb  test/dao/engine_test.cljc
+b2ba8c29d93d8e2b9e99a3e509726f9edbd37b64a9665e7ac9192f4d850e7b98  .flutter-plugins-dependencies
+0
+
+exec
+/bin/zsh -lc "set -C
+cat > collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.findings.md <<'EOF'
+# Round 7 Lead System Architect confirmation
+
+No findings. The [Round 6 approval](1798333000-architect-review-r6-p4-r7-engine-readiness.codex.findings.md) stands. P1-A and P1-B remain closed.
+
+## Scope and integrity
+
+The working tree of "'`feat/p4-r7-engine-readiness` has three tracked changes against HEAD `f9a2075de`. Both production files match the full SHA-256 values in the [pre-R12 verification](1798336000-verify-track4-trihost.gemini-4-neon-high.findings.md). R12 changed only [engine_test.cljc](../../test/dao/engine_test.cljc#L867).
+
+- At lines 867, 869, 1567, 1569, 1571, 1585, 1600 and 1602, seven `thrown?` forms and one `catch` now use `:cljd cljd.core/ExceptionInfo` in place of `:cljd Exception`.
+- Reversing those eight substitutions in a read-only stream reproduced the recorded pre-edit SHA-256 `232f754a3e6e876226975884b54f6f85c7243d0883c54186c538f3639b7476b1`. This confirms the other branches, CLJD-first order, test inputs and assertion bodies are unchanged.
+- The generated Dart runtime declares `ExceptionInfo` as extending `dc.Object` without implementing `dc.Exception`. The matcher now targets the actual type thrown by `ex-info`. The scheduler checks retain their specificity. Neither CPU fallback and lease handling nor WGPU quarantine and recovery changed.
+
+## Verification
+
+I checked the [R12 report](1798338000-fix-r12-p4-r7-engine-readiness.glm-5.4.findings.md) against its saved run logs. JVM and Node each passed 30 tests with 916 assertions, zero failures and zero errors. Dart passed all 30 tests, up from 28. I independently ran `git diff --check f9a2075de` successfully. This read-only confirmation used existing test logs without rerunning the suites. Jolt and physical GPU execution remain unverified.
+
+COMMIT SIGN-OFF: APPROVE
+EOF
+tail -1 collab/dao-postgraphics/1798340000*findings.md' in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+COMMIT SIGN-OFF: APPROVE
+
+codex
+**COMMIT SIGN-OFF: APPROVE**
+
+- R12 contains exactly eight test-only matcher substitutions, independently confirmed by SHA-256 reversal.
+- Both production hashes are unchanged. R6 approval stands, with P1-A and P1-B closed.
+- Saved verification logs confirm JVM and Node passed 30/916 each, and Dart passed 30/30.
+
+No findings. [Round-7 confirmation written](collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.findings.md).
+
+No other files edited. Test suites were not rerun during this read-only confirmation.
+tokens used
+15,481
+**COMMIT SIGN-OFF: APPROVE**
+
+- R12 contains exactly eight test-only matcher substitutions, independently confirmed by SHA-256 reversal.
+- Both production hashes are unchanged. R6 approval stands, with P1-A and P1-B closed.
+- Saved verification logs confirm JVM and Node passed 30/916 each, and Dart passed 30/30.
+
+No findings. [Round-7 confirmation written](collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.findings.md).
+
+No other files edited. Test suites were not rerun during this read-only confirmation.

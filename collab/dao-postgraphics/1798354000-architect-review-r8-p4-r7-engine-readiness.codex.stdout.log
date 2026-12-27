@@ -1,0 +1,2455 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-p4-r7-readiness
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2b3ce-a98c-7003-a8b9-a5c8e3c6f437
+--------
+user
+Round-8 Lead System Architect read-only review of `feat/p4-r7-engine-readiness` in `/Users/sto/workspace/datomworld-p4-r7-readiness` against `f9a2075de`.
+Do NOT edit any files.
+
+History: your R6 review + R7 confirm APPROVED. Then the agy second-opinion review (resumed) returned ISSUES: 0 P0 · 3 P1 · 2 P2 · 1 P3 (`collab/dao-postgraphics/1798341000-reviewer-second-opinion-track4-r2.gemini-4-neon-high.findings.md`). The GLM-5.4 R13 fix reports all six fixed:
+
+- P1-1 (submitted-reader pins not revision-keyed): custody :submitted-readers now hold [revision reader-id] pairs (mirroring :pins); a stale retirement for an older revision no longer unpins a newer reader; regression added.
+- P1-2 (recover-device leaves prior-epoch :submitted-readers in :published): new-epoch recovery clears :submitted-readers on every published entry; CPU leases survive; regression added.
+- P1-3 (physical vs logical revision divergence across :wgpu -> :cpu -> :wgpu same-epoch switches): DESIGN CHOICE — decoupled physical GPU revision from logical content revision. Each custody buffer now carries :revision (logical content revision advanced by every commit, CPU or WGPU; leases/readers match against it, semantics unchanged) and :gpu-revision (physical WGPU boundary revision advanced only by a WGPU commit, a confirmed WGPU submission, or a confirmed restore). Compiled passes must name :gpu-revision. confirm-restore gained an optional arg: (confirm-restore state) assumes the simple protocol (unobserved buffer materialized fresh at [1 0]; observed at r advances to r+1); (confirm-restore state {:restored-revision r}) lets the host report what it did; malformed value refused :invalid-restored-revision; restore-confirmed event reports recorded :gpu-revision; mismatch fails closed (boundary refuses next dispatch :stale -> quarantine). The exact-mode-switch regression now compiles the pass from :gpu-revision and executes it against the mock for 1, 2 and 3 CPU ticks; a negative control shows the logical revision is refused :stale. The fix round chose decoupling over epoch fencing (no non-loss epoch transition exists; fencing would change exact-mode switch semantics).
+- P2-1 (:lost unhandled): :lost and :dao.nao.wgpu/lost in :status or :acceptance quarantine the write buffer with reason :device-lost and halt the stage; correlation checked first.
+- P2-2 (switch-backend visual-mode capability gap / exact switch while quarantined): switch-backend refuses :wgpu with :gpu-unavailable in both modes unless :wgpu-available? is declared (omitted counts unavailable, as in open-stage); :exact switch refused :quarantine-requires-epoch-recovery while quarantined.
+- P3-1: vacuous :leases assertion now reads :pins.
+- Tests: 4 new deftests (one each P1-1, P1-2, P2-1, P2-2) + extended P1-3 regression; helper advect-command-batch gained optional :read-buffer/:write-buffer roles. Red-baseline on unfixed engine: 98 failures. Green: JVM 34 tests / 1,153 assertions; Dart +34 passed; Node 34/1,153.
+
+Orchestrator verification:
+- JVM: 34 tests, 1,153 assertions, 0 failures, 0 errors (R12 was 30/916).
+- clj-kondo 0/0; cljstyle exit 0; git diff --check exit 0; git diff --exit-code f9a2075de -- native/jolt-wgpu/ exit 0.
+- Worker ran Dart (bb src/dev/cljd_agg.clj --only dao.engine-test -> +34 All tests passed) and Node (30/916 -> 34/1,153) too.
+
+Please inspect the diff vs f9a2075de (src/cljc/dao/engine.cljc, test/dao/engine_test.cljc), independently verify all six second-opinion findings are resolved with zero regressions (run your own adversarial probes, including the P1-1 stale-retire probe, the P1-2 recover-device probe, the P1-3 CPU-switch mock pass, :lost, switch-backend cases), judge the P1-3 design choice (decoupled :gpu-revision + optional restored-revision) and the worker-added liveness probe in stream-descriptor (earth-moon file? no — this is engine; ignore), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md` (allowed; read-only otherwise).
+codex
+I’ll check the diff and the original findings, then run independent probes against the engine and mock boundary. I’ll write only the requested review file.
+exec
+/bin/zsh -lc "git status --short --branch; git diff --stat f9a2075de | head -40; rg -n 'Architect|review|testing|delegat' docs/design/datom.world.md | head -30; cat collab/dao-postgraphics/1798341000*findings.md; rg -n '"'^'"\\(def' src/cljc/dao/engine.cljc" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 9184ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-qWMCkrCN' (errno=Operation not permitted)
+2026-12-27 02:23:25.903 xcodebuild[32121:52137037]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:26.919 xcodebuild[32121:52137035] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-Z8XCP4WS' (errno=Operation not permitted)
+2026-12-27 02:23:28.713 xcodebuild[32197:52137400]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:28.974 xcodebuild[32197:52137394] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/p4-r7-engine-readiness
+ M src/cljc/dao/engine.cljc
+ M src/cljc/yang/postgraphics/wgpu/compute.cljc
+ M test/dao/engine_test.cljc
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.session
+?? collab/dao-postgraphics/1798267000-fix-r2-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798267000-fix-r2-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.stderr.log
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.session
+?? collab/dao-postgraphics/1798269800-fix-r4-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798269800-fix-r4-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270200-fix-r5-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270200-fix-r5-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270400-fix-r6-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270400-fix-r6-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.stderr.log
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798306500-fix-r3-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798310000-fix-r4-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798312000-fix-r5-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798314000-fix-r6-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798319000-fix-r7-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798320000-fix-r8-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798322000-fix-r9-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798325000-fix-r10-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798329000-reviewer-second-opinion-track4.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798331000-fix-r11-p4-r7-engine-readiness.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798333000-architect-review-r6-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798336000-verify-track4-trihost.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798336000-verify-track4-trihost.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798338000-fix-r12-p4-r7-engine-readiness.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798340000-architect-confirm-r7-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798341000-reviewer-second-opinion-track4-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798341000-reviewer-second-opinion-track4-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798343000-fix-r13-p4-r7-engine-readiness.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.stdout.log
+?? node_modules
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-X5v3555V' (errno=Operation not permitted)
+2026-12-27 02:23:31.095 xcodebuild[32245:52137623]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:31.301 xcodebuild[32245:52137618] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-6uJJvQWD' (errno=Operation not permitted)
+2026-12-27 02:23:32.114 xcodebuild[32250:52137651]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:32.332 xcodebuild[32250:52137648] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ src/cljc/dao/engine.cljc                     |  528 ++++++--
+ src/cljc/yang/postgraphics/wgpu/compute.cljc |   50 +-
+ test/dao/engine_test.cljc                    | 1835 +++++++++++++++++++++++++-
+ 3 files changed, 2288 insertions(+), 125 deletions(-)
+73:## Architectural Commitments
+109:See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+130:  leaves to review.
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+# Independent Second-Opinion Adversarial Review (R2) — Track 4 `feat/p4-r7-engine-readiness`
+
+**Reviewer:** Gemini Neon High (independent cross-family second opinion)
+**Worktree / Branch:** `/Users/sto/workspace/datomworld-p4-r7-readiness` (`feat/p4-r7-engine-readiness` vs `f9a2075de`)
+**Scope:** Working diff across [`src/cljc/dao/engine.cljc`](../../src/cljc/dao/engine.cljc), [`src/cljc/yang/postgraphics/wgpu/compute.cljc`](../../src/cljc/yang/postgraphics/wgpu/compute.cljc), and [`test/dao/engine_test.cljc`](../../test/dao/engine_test.cljc) (post-R11 + R12, following Codex R6/R7 sign-off).
+
+---
+
+## Summary of Prior Fixes Verified Clean
+
+Before listing newly discovered gaps, the following areas were independently re-verified against the post-R12 working tree:
+
+1. **R10 P1-A (CPU-only open residency):** Verified closed. `make-custody` initializes `:buf/a` `:gpu-resident?` to `(boolean gpu?)` (`(= :wgpu backend)`), so CPU-only opens refuse GPU reader registration (`:buffer-reused`, `:observed-gpu-resident? false`, custody unchanged) and flag `:buf/a` `:needs-restore` on exact switch to `:wgpu` until `confirm-restore`.
+2. **R11 P1-B (strict boolean failure evidence):** Verified closed. [`apply-result-fact`](../../src/cljc/dao/engine.cljc#L974-L1005) checks `(and (boolean? compute-submitted?) (boolean? write-failed?))` and drops masking `(boolean ...)` wrappers; omitted, `nil`, or non-boolean flags quarantine `:buf/b` (`:failed-write`) and halt `:halted-quarantine`, while definite `:cpu` failures stay retryable.
+3. **`yang.postgraphics.wgpu.compute`:** Clean. `enqueue` validates lane, map shape, and epoch match; `advance-epoch` enforces strictly increasing `u32` epochs and drops stale queued work; `pop-lane` double-checks epoch before stamping monotone requests; `schedule-turn` enforces `compute-reserve < total-budget` and prevents display starvation. No reader conditionals or OS branches in `compute.cljc`.
+4. **Portability / R12 Dart fix:** Clean. All reader conditionals across `dao/engine.cljc` and `dao/engine_test.cljc` place `:cljd` before `:clj` (and R12's 8 `:cljd cljd.core/ExceptionInfo` matchers target `ex-info` directly). Zero OS branches. `native/jolt-wgpu/` diff against `f9a2075de` is empty.
+
+---
+
+## Findings (Severity-Ranked)
+
+### P1-1 — `retire-submitted-reader` unpins and prematurely frees a reused buffer while a newer revision's GPU reader is still in flight
+
+**Locations:** [`register-submitted-reader`](../../src/cljc/dao/engine.cljc#L597-L625) · [`retire-submitted-reader`](../../src/cljc/dao/engine.cljc#L628-L641)
+
+In R7, buffer lease `:pins` were keyed by `[revision lease-id]` (`r7-regression-lease-pins-are-keyed-by-revision`) so releasing a lease on an older revision cannot unpin a newer revision on the same physical buffer. The sibling submitted-GPU-reader tracking was **not** updated:
+
+- `register-submitted-reader` stores bare `reader-id` (not `[revision reader-id]`) in `[:custody :buffers buf-id :submitted-readers]` (line 609).
+- `retire-submitted-reader` checks only `(contains? (get-in state [:custody :buffers buf-id :submitted-readers]) reader-id)` (line 633) — it neither scopes by `revision` nor verifies that `reader-id` is even registered on `(:submitted-readers entry)`.
+
+**Reproduced in-memory probe (JVM, post-R12):**
+1. Open an `:exact` `:wgpu` stage (`:buffer-budget 2`). Complete tick 1 (`:buf/b`) and tick 2 (`:buf/a`).
+2. Call `(register-submitted-reader s2 [:field/dust 2] :gpu/display)` -> pins `:gpu/display` on `:buf/a`.
+3. Complete tick 3 (`:buf/b`). `(can-reuse-buffer? s4 :buf/a)` is `false`.
+4. Deliver a stale/duplicate `(retire-submitted-reader s4 [:field/dust 0] :gpu/display)` (tick 0 also records `:buffer :buf/a`).
+5. Result: `retire-submitted-reader` returns `{:status :ok :revision [:field/dust 0] :buffer :buf/a :reader :gpu/display}`, clears `[:custody :buffers :buf/a :submitted-readers]` to `#{}`, and calls `maybe-free-buffer` -> `(can-reuse-buffer? s5 :buf/a)` flips `false -> true` while `[:published [:field/dust 2] :submitted-readers]` still holds `#{:gpu/display}`!
+6. `(submit-tick s5 (ti 4))` immediately emits `:dao.engine/step-dispatched` with `:write-buffer :buf/a`, overwriting `:buf/a` while tick 2's submitted GPU reader is still in flight.
+
+**Required fix:** Key buffer custody `:submitted-readers` by `[revision reader-id]` (mirroring `:pins` `[revision lease-id]`), check `contains?` against that pair in `retire-submitted-reader`, and add a regression test mirroring `r7-regression-lease-pins-are-keyed-by-revision`.
+
+---
+
+### P1-2 — `recover-device` leaves fenced prior-epoch `:submitted-readers` in `:published`, permanently blocking post-recovery reset/switch and checkpoint pruning
+
+**Locations:** [`has-active-readers?`](../../src/cljc/dao/engine.cljc#L514-L520) · [`verify-checkpoint`](../../src/cljc/dao/engine.cljc#L1154-L1161) · [`reset-to-checkpoint`](../../src/cljc/dao/engine.cljc#L1217-L1278)
+
+When `recover-device` invokes `(reset-to-checkpoint state new-epoch)` with `new-epoch > old-epoch`, it replaces `:custody` with fresh buffers (`:submitted-readers #{}`), fencing out all prior-epoch GPU readers. However, `:published` entries (including `existing-cp-rev` at line 1254) retain their old-epoch `:submitted-readers` sets intact.
+
+**Reproduced in-memory probe (JVM, post-R12):**
+1. Open a `:visual` `:wgpu` stage at epoch 1. Call `(register-submitted-reader s0 [:field/dust 0] :gpu/old-epoch1)`.
+2. Submit tick 1 -> `:acceptance-unknown` -> `:halted-quarantine`.
+3. Call `(recover-device s3 2)` then `(confirm-restore s4)`.
+4. `[:published [:field/dust 0] :submitted-readers]` still contains `#{:gpu/old-epoch1}` from fenced epoch 1.
+5. In epoch 2, both `(reset-to-checkpoint s5)` and `(switch-backend s5 :cpu caps)` fail with `:active-readers-present` because `has-active-readers?` scans `(vals (:published state))` for `(seq (:submitted-readers %))`.
+6. After advancing tick 1 and calling `(verify-checkpoint s6 1)`, `[:field/dust 0]` is never pruned from `:published` (permanently consuming `:max-published` budget), and any late retirement of `:gpu/old-epoch1` compounds with P1-1.
+
+**Required fix:** On new-epoch recovery (`(> new-epoch old-epoch)` in `reset-to-checkpoint`), clear `:submitted-readers #{}` across all entries in `:published` (GPU readers are strictly epoch-scoped; retained immutable CPU `:leases` remain intact).
+
+---
+
+### P1-3 — Physical buffer revisions diverge from the WGPU boundary across CPU execution in same-epoch backend switches (`:wgpu -> :cpu -> :wgpu`)
+
+**Locations:** [`commit-write-buffer`](../../src/cljc/dao/engine.cljc#L468-L479) · [`confirm-restore`](../../src/cljc/dao/engine.cljc#L1285-L1314) · [`switch-backend`](../../src/cljc/dao/engine.cljc#L1396-L1406)
+
+`commit-write-buffer` unconditionally increments `[:buffers write-id :revision]` on `:cpu` ticks (used by `buffer-matches-revision?` to invalidate prior CPU leases), even though `:cpu` execution never touches the WGPU boundary. Meanwhile, custody `:revision` is treated as the physical WGPU revision when compiling passes (`expected-revision` / `next-revision`).
+
+Because `:exact` `switch-backend` stays in the same epoch and `confirm-restore` only flips `:state` / `:gpu-resident?` on `:active-read`, running CPU ticks between `:wgpu -> :cpu -> :wgpu` desynchronizes engine custody revisions from the physical WGPU boundary:
+
+**Reproduced in-memory probe against `dao.nao.wgpu.mock` (JVM, post-R12):**
+1. Open `:exact` `:wgpu` at epoch 1 and initialize mock buffers at epoch 1 (`:buf/a [1 0]`, `:buf/b [1 0]`).
+2. Switch to `:cpu` (exact mode, epoch 1). Run 2 CPU ticks: tick 1 bumps engine `:buf/b` to `[2 0]`; tick 2 bumps engine `:buf/a` to `[2 0]`. Mock buffers stay at `[1 0]` / `[1 0]`.
+3. Switch back to `:wgpu`. Host restores `:buf/a` on mock via `:patch` (`expected [1 0] -> next [2 0]`, which succeeds `:dispatched :submitted :completed`, advancing mock `:buf/a` to `[2 0]`) and calls `confirm-restore`.
+4. Submit tick 3 on `:wgpu` -> dispatches read `:buf/a` (`[2 0]`), write `:buf/b` (custody rev `[2 0]`).
+5. Compile compute pass from custody (`:buf/b expected-revision [2 0] -> next-revision [3 0]`) and execute against mock -> **refused `{:dao.nao.wgpu/event :dao.nao.wgpu/refused, :dao.nao.wgpu/reason :stale}`** because mock `:buf/b` is still at `[1 0]`.
+6. With 3 CPU ticks (`:buf/b` active-read at custody `[3 0]` vs mock `[1 0]`), even restoring `:buf/b` via a single `:patch` cannot bridge `[1 0] -> [3 0]` (boundary enforces `next = expected + 1`). The same occurs from a CPU-only open after 1 CPU tick (`:buf/b [2 0]` vs fresh WGPU `:put` requiring `[1 0]`).
+
+Note: `r7-regression-exact-mode-switch-requires-gpu-residency` only checks that `submit-tick` returns `:dao.engine/step-dispatched` without executing the compiled pass against `mock/execute`, which is why the suite did not catch this.
+
+**Required fix:** Either decouple physical GPU revision from logical CPU lease revision (only advancing physical GPU revision on `:wgpu` commits, confirmed GPU submissions, and confirmed GPU restores), or require explicit epoch fencing / physical revision reconciliation on `:cpu -> :wgpu` transitions.
+
+---
+
+### P2-1 — `:lost` / `:dao.nao.wgpu/lost` is rejected as `:invalid-completion-status`, leaving an in-flight step wedged and stage `:running`
+
+**Location:** [`apply-result-fact`](../../src/cljc/dao/engine.cljc#L943-L1018)
+
+`dao.nao.wgpu.boundary` emits `:dao.nao.wgpu/lost` on device loss (e.g., atlas failure or facts gap). However, `apply-result-fact` does not recognize `:lost` or `:dao.nao.wgpu/lost` in either the quarantine branch or the definite-failure branch.
+
+**Reproduced in-memory probe (JVM, post-R12):**
+- Feeding `{:tick 1 :field-id :field/dust :generation 1 :request-id [1 0] :status :dao.nao.wgpu/lost}` while tick 1 is in flight returns `{:event :dao.engine/refused :reason :invalid-completion-status :status :dao.nao.wgpu/lost}`.
+- The stage remains `:status :running` with `:pending-step` non-nil and `:buf/b` still `:writing` (not `:quarantined` / `:halted-quarantine`). Calling `recover-device` directly with `new-epoch > old-epoch` still clears `:pending-step`, keeping this P2 rather than P1, but the continuation fails to halt or quarantine on device loss.
+
+**Required fix:** Handle `:lost` and `:dao.nao.wgpu/lost` (in `:status` or `:acceptance`) in the quarantine branch alongside `:acceptance-unknown` (quarantine write buffer, clear `:pending-step`, halt `:halted-quarantine` with reason `:device-lost`).
+
+---
+
+### P2-2 — `switch-backend` in `:visual` mode ignores `(:wgpu-available? capabilities)` (and `:exact` mode permits switching while `:halted-quarantine`)
+
+**Location:** [`switch-backend`](../../src/cljc/dao/engine.cljc#L1378-L1431)
+
+1. `switch-backend` checks `(:wgpu-available? capabilities)` only inside `(and (= :exact (:mode state)) (= :wgpu new-backend) ...)` (line 1391). In `:visual` mode, switching to `:wgpu` never checks `(:wgpu-available? capabilities)`.
+   - **Reproduced probe:** Open a `:visual` stage with `{:wgpu-available? false}` (correctly selects `:cpu`). Calling `(switch-backend s0 :wgpu {:wgpu-available? false})` succeeds, emits `:checkpoint-restored` + `:generation-started`, and switches `:backend` to `:wgpu` with no GPU available.
+2. In `:exact` mode (line 1396), `switch-backend` does not check `(has-quarantined-buffer? state)` (whereas `:visual` mode delegates to `reset-to-checkpoint` and refuses `:quarantine-requires-epoch-recovery`).
+   - **Reproduced probe:** Calling `(switch-backend s2 :cpu caps)` on a `:halted-quarantine` `:exact` stage emits `:dao.engine/backend-switched` and flips `:backend` to `:cpu` (while `:status` remains `:halted-quarantine`, so dispatch stays blocked).
+
+**Required fix:** Gate `(= :wgpu new-backend)` on `(not (:wgpu-available? capabilities))` across both modes (refusing `:gpu-unavailable`), and refuse `:exact` `switch-backend` when `(has-quarantined-buffer? state)` (`:quarantine-requires-epoch-recovery`).
+
+---
+
+### P3-1 — Vacuous assertion in `ab-ping-pong-custody-immutable-reads-and-fenced-recovery` & hardcoded failure flags in R4 table
+
+**Locations:** [`test/dao/engine_test.cljc:619`](../../test/dao/engine_test.cljc#L619) · [`test/dao/engine_test.cljc:1858-2108`](../../test/dao/engine_test.cljc#L1858-L2108)
+
+1. **Vacuous assertion (line 619):** `(is (empty? (get-in s3 [:custody :buffers :buf/a :leases])))` still checks the pre-R7 key `:leases`, which was renamed to `:pins` on custody buffers. `(get-in s3 [:custody :buffers :buf/a :leases])` is unconditionally `nil`, making `(empty? nil)` always `true`. Change `:leases` to `:pins`.
+2. **R4 four-case & R11 table coverage:** All four failure cases (`compute validation-failed`, `readback validation-failed`, `readback reject`, `compute reject`) plus the omitted/partial/non-boolean cases genuinely execute the mock, forward the actual terminal event, and verify post-failure/post-recovery retries with non-vacuous assertions. Minor hardening: the positive cases pass literal `:compute-submitted?` / `:write-failed?` booleans rather than deriving them from `pass-req`'s facts in `traces` via `mock-fact` (deriving them would catch future mock/engine drift).
+
+---
+
+## Independent Verification Log
+
+- `clojure -M:test -n dao.engine-test` -> **30 tests, 916 assertions, 0 failures, 0 errors**.
+- `git diff --check f9a2075de` -> exit 0 (no whitespace errors).
+- `git diff --stat f9a2075de -- native/jolt-wgpu/` -> empty (0 native ABI changes).
+- Reader conditional audit (`git grep -n "#?"` across all three modified files) -> all `:cljd` branches precede `:clj`; 8/8 `ExceptionInfo` sites in `engine_test.cljc` use `:cljd cljd.core/ExceptionInfo`.
+- Independent JVM in-memory probes against `dao.engine`, `yang.postgraphics.wgpu.compute`, and `dao.nao.wgpu.mock` reproduced P1-1, P1-2, P1-3, P2-1, and P2-2 and confirmed R11 closed the `nil`/non-boolean evidence bypass. (Jolt and physical GPU execution not run.)
+
+**Verdict: 0 P0 · 3 P1 · 2 P2 · 1 P3**
+
+SECOND OPINION: ISSUES
+21:(defn finite-f32?
+53:(defn f32-bits
+75:(defn bits->f32
+89:(defn f32
+100:(defn f32+
+106:(defn f32-
+112:(defn f32*
+118:(defn f32div
+124:(defn- f32-ordered-int
+132:(defn ulp-distance
+142:(defn check-finite-field
+157:(def visual-max-ulp 2)
+158:(def visual-near-zero-threshold 1.0e-5)
+159:(def visual-near-zero-abs-tol 1.0e-6)
+162:(defn verify-parity
+212:(defn fixed-reduction-sum
+235:(defn- wrap-f32
+249:(defn advect-step-cpu
+283:(defn field-digest
+296:(defn- positive-int?
+301:(defn- step-rational?
+306:(def default-history-budget
+312:(defn validate-stage
+350:(defn- gpu-descriptor-supported?
+360:(defn select-backend
+399:(defn- make-custody
+425:(defn- gpu-revision-written
+434:(defn can-reuse-buffer?
+448:(defn- maybe-free-buffer
+460:(defn- acquire-write-buffer
+488:(defn- commit-write-buffer
+506:(defn- release-write-buffer
+525:(defn- quarantine-write-buffer
+532:(defn- has-quarantined-buffer?
+540:(defn- has-active-readers?
+549:(defn- buffer-matches-revision?
+564:(defn acquire-reader-lease
+603:(defn release-reader-lease
+625:(defn register-submitted-reader
+657:(defn retire-submitted-reader
+684:(defn open-stage
+759:(defn current-values
+765:(defn- default-reference-step
+775:(defn- compute-reference-values
+781:(defn submit-tick
+938:(defn apply-result-fact
+1166:(defn verify-checkpoint
+1228:(defn reset-to-checkpoint
+1346:(defn confirm-restore
+1402:(defn replay-from-checkpoint
+1446:(defn switch-backend
+1533:(defn handle-external-event
+1544:(defn recover-device
+1557:(defn bind-interpolation-samples
+
+exec
+/bin/zsh -lc "rg -n 'Architect|review|testing|delegat' docs/design/datom.world.md | head -18; cat collab/dao-postgraphics/1798340000*findings.md; sed -n '399,529p;625,682p;1228,1401p;1446,1556p' src/cljc/dao/engine.cljc; rg -n 'defn-|deftest' test/dao/engine_test.cljc; which clojure; ls /opt/homebrew/bin/git" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ exited 1 in 0ms:
+73:## Architectural Commitments
+109:See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+130:  leaves to review.
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+# Round 7 Lead System Architect confirmation
+
+No findings. The [Round 6 approval](1798333000-architect-review-r6-p4-r7-engine-readiness.codex.findings.md) stands. P1-A and P1-B remain closed.
+
+## Scope and integrity
+
+The working tree of `feat/p4-r7-engine-readiness` has three tracked changes against HEAD `f9a2075de`. Both production files match the full SHA-256 values in the [pre-R12 verification](1798336000-verify-track4-trihost.gemini-4-neon-high.findings.md). R12 changed only [engine_test.cljc](../../test/dao/engine_test.cljc#L867).
+
+- At lines 867, 869, 1567, 1569, 1571, 1585, 1600 and 1602, seven `thrown?` forms and one `catch` now use `:cljd cljd.core/ExceptionInfo` in place of `:cljd Exception`.
+- Reversing those eight substitutions in a read-only stream reproduced the recorded pre-edit SHA-256 `232f754a3e6e876226975884b54f6f85c7243d0883c54186c538f3639b7476b1`. This confirms the other branches, CLJD-first order, test inputs and assertion bodies are unchanged.
+- The generated Dart runtime declares `ExceptionInfo` as extending `dc.Object` without implementing `dc.Exception`. The matcher now targets the actual type thrown by `ex-info`. The scheduler checks retain their specificity. Neither CPU fallback and lease handling nor WGPU quarantine and recovery changed.
+
+## Verification
+
+I checked the [R12 report](1798338000-fix-r12-p4-r7-engine-readiness.glm-5.4.findings.md) against its saved run logs. JVM and Node each passed 30 tests with 916 assertions, zero failures and zero errors. Dart passed all 30 tests, up from 28. I independently ran `git diff --check f9a2075de` successfully. This read-only confirmation used existing test logs without rerunning the suites. Jolt and physical GPU execution remain unverified.
+
+COMMIT SIGN-OFF: APPROVE
+(defn- make-custody
+  "Initial A/B custody. :buf/a is GPU-resident only when the host opens a :wgpu
+   stage and seeds the initial field onto the device; a CPU-only open establishes
+   no GPU residency, so GPU readers and dispatch require an explicit restore.
+   Each buffer carries two revisions. :revision is the LOGICAL content revision:
+   every commit advances it, CPU or WGPU, and it is what leases and submitted
+   readers match against. :gpu-revision is the PHYSICAL WGPU boundary revision and
+   advances only when an operation actually reaches the device (a WGPU commit, a
+   confirmed WGPU submission or a confirmed restore); compiled passes name it,
+   never :revision, so CPU execution between same-epoch backend switches can never
+   desynchronize custody from the device. nil means the engine has not observed
+   the buffer on the device in this epoch: the first boundary command that
+   materializes it does so at [1 0]."
+  [epoch budget gpu?]
+  {:epoch epoch
+   :budget (max 2 (or budget 2))
+   :active-read :buf/a
+   :next-alloc-idx 2
+   :buffers {:buf/a {:id :buf/a :state :readable :revision word/one :tick 0
+                     :gpu-revision (when gpu? word/one)
+                     :gpu-resident? (boolean gpu?) :pins #{} :submitted-readers #{}}
+             :buf/b {:id :buf/b :state :free :revision word/one :tick nil
+                     :gpu-revision nil
+                     :gpu-resident? false :pins #{} :submitted-readers #{}}}})
+
+
+(defn- gpu-revision-written
+  "The physical boundary revision after the device wrote buf-id. A buffer the
+   engine has not yet observed is materialized fresh at [1 0] and the write lands
+   on that, so nil -> [2 0]; an observed buffer at r advances to r + 1."
+  [custody buf-id]
+  (update-in custody [:buffers buf-id :gpu-revision]
+             (fn [r] (word/add (or r word/one) word/one))))
+
+
+(defn can-reuse-buffer?
+  "True only when buffer is free: not active-read, not writing, not quarantined,
+   and all reader lease pins and submitted readers have retired."
+  [state buf-id]
+  (let [custody (:custody state)
+        buf (get-in custody [:buffers buf-id])]
+    (boolean
+      (and buf
+           (= :free (:state buf))
+           (not= buf-id (:active-read custody))
+           (empty? (:pins buf))
+           (empty? (:submitted-readers buf))))))
+
+
+(defn- maybe-free-buffer
+  [custody buf-id]
+  (let [buf (get-in custody [:buffers buf-id])]
+    (if (and buf
+             (#{:readable :needs-restore} (:state buf))
+             (not= buf-id (:active-read custody))
+             (empty? (:pins buf))
+             (empty? (:submitted-readers buf)))
+      (assoc-in custody [:buffers buf-id :state] :free)
+      custody)))
+
+
+(defn- acquire-write-buffer
+  [custody]
+  (let [active (:active-read custody)
+        free-id (first (keep (fn [[id buf]]
+                               (when (and (not= id active)
+                                          (= :free (:state buf))
+                                          (empty? (:pins buf))
+                                          (empty? (:submitted-readers buf)))
+                                 id))
+                             (sort-by key (:buffers custody))))]
+    (cond
+      free-id
+      [(assoc-in custody [:buffers free-id :state] :writing) free-id]
+
+      (< (count (:buffers custody)) (:budget custody))
+      (let [idx (:next-alloc-idx custody)
+            new-id (keyword "buf" (str "extra-" idx))
+            custody' (-> custody
+                         (update :next-alloc-idx inc)
+                         (assoc-in [:buffers new-id]
+                                   {:id new-id :state :writing :revision word/one
+                                    :tick nil :gpu-revision nil :gpu-resident? false :pins #{} :submitted-readers #{}}))]
+        [custody' new-id])
+
+      :else
+      [custody nil])))
+
+
+(defn- commit-write-buffer
+  "Publish write-id as the active read buffer at tick. The logical :revision
+   always advances (every commit is new content). The physical :gpu-revision
+   advances only for a WGPU commit: a CPU write never reaches the device."
+  [custody write-id tick gpu?]
+  (let [old-read (:active-read custody)
+        next-rev (word/add (get-in custody [:buffers write-id :revision] word/one) word/one)
+        custody' (-> custody
+                     (assoc :active-read write-id)
+                     (assoc-in [:buffers write-id :state] :readable)
+                     (assoc-in [:buffers write-id :tick] tick)
+                     (assoc-in [:buffers write-id :revision] next-rev)
+                     (assoc-in [:buffers write-id :gpu-resident?] (boolean gpu?))
+                     (assoc-in [:buffers write-id :unreadable?] false)
+                     (cond-> gpu? (gpu-revision-written write-id)))]
+    (maybe-free-buffer custody' old-read)))
+
+
+(defn- release-write-buffer
+  "Free the in-flight write buffer after a RESOLVED terminal failure or publication
+   rejection. compute-submitted? advances the custody revision to match the
+   boundary's physical revision (a confirmed submission advances it whether or not
+   the result qualifies for publication); a pre-submission refusal leaves it. Both
+   revisions advance together here: a device write is new content as well as a new
+   physical revision. The in-flight :unreadable? mark is cleared. :cpu writes have
+   no physical GPU revision to reconcile. Failed-write and ambiguous-failure
+   quarantine are handled by the caller via quarantine-write-buffer, never by
+   freeing the target here."
+  [custody write-id backend compute-submitted?]
+  (cond-> (-> custody
+              (assoc-in [:buffers write-id :state] :free)
+              (assoc-in [:buffers write-id :unreadable?] false))
+    (and (= :wgpu backend) compute-submitted?)
+    (-> (update-in [:buffers write-id :revision] word/add word/one)
+        (gpu-revision-written write-id))))
+
+
+(defn- quarantine-write-buffer
+  [custody write-id reason]
+  (-> custody
+      (assoc-in [:buffers write-id :state] :quarantined)
+      (assoc-in [:buffers write-id :quarantine-reason] reason)))
+(defn register-submitted-reader
+  "Record a submitted GPU reader on revision's physical buffer until completion
+   retires it. The custody registration is the [revision reader-id] pair, mirroring
+   lease :pins, so the same reader-id on another revision naming the same buffer
+   keeps its own registration. Refuses (leaving custody unchanged) if the physical
+   buffer no longer holds this revision or is not GPU-resident: a GPU reader must
+   never bind a CPU-only buffer whose bytes were never physically uploaded."
+  [state revision reader-id]
+  (if-let [entry (get-in state [:published revision])]
+    (if (buffer-matches-revision? state entry true)
+      (let [buf-id (:buffer entry)]
+        [(-> state
+             (update-in [:published revision :submitted-readers] (fnil conj #{}) reader-id)
+             (update-in [:custody :buffers buf-id :submitted-readers] conj [revision reader-id]))
+         {:status :ok
+          :revision revision
+          :buffer buf-id
+          :buffer-epoch (:buffer-epoch entry)
+          :buffer-revision (:buffer-revision entry)
+          :reader reader-id}])
+      [state {:status :refused
+              :reason :buffer-reused
+              :revision revision
+              :buffer (:buffer entry)
+              :expected-buffer-epoch (:buffer-epoch entry)
+              :expected-buffer-revision (:buffer-revision entry)
+              :observed-buffer-epoch (get-in state [:custody :epoch])
+              :observed-buffer-revision (get-in state [:custody :buffers (:buffer entry) :revision])
+              :observed-gpu-resident? (boolean (get-in state [:custody :buffers (:buffer entry) :gpu-resident?]))}])
+    [state {:status :refused :reason :unknown-revision :revision revision}]))
+
+
+(defn retire-submitted-reader
+  "Retire a submitted GPU reader on completion. Removes only the [revision
+   reader-id] custody registration, so a stale or duplicate retirement naming an
+   older revision never unpins a newer revision's reader on the same physical
+   buffer (the published entry of that older revision simply holds no such
+   reader). Frees buffer when eligible."
+  [state revision reader-id]
+  (if-let [entry (get-in state [:published revision])]
+    (let [buf-id (:buffer entry)
+          registered [revision reader-id]
+          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :submitted-readers]) registered)
+          state' (-> state
+                     (update-in [:published revision :submitted-readers] disj reader-id)
+                     (cond-> pinned-buf?
+                       (-> (update-in [:custody :buffers buf-id :submitted-readers] disj registered)
+                           (update :custody maybe-free-buffer buf-id))))]
+      [state' {:status :ok
+               :revision revision
+               :buffer (when pinned-buf? buf-id)
+               :reader reader-id}])
+    [state {:status :refused :reason :unknown-revision :revision revision}]))
+
+
+;; =============================================================================
+;; Pure Simulation Stage Continuation
+;; =============================================================================
+(defn reset-to-checkpoint
+  "Reset execution cursor to the latest verified checkpoint (used for gap
+   recovery, backend generation switch, or fenced device recovery).
+   - Same-epoch reset refuses if any buffer is quarantined or any active
+     readers remain unretired, and preserves monotonic buffer revisions.
+   - Strictly newer epoch recovery fences out prior epoch custody and clears
+     quarantine, and retires every published :submitted-readers registration
+     (GPU readers are epoch-scoped). :leases are not epoch-scoped and survive
+     on the retained immutable content.
+   - Marks :buf/a :needs-restore, never :readable: no write has produced the
+     checkpoint bytes on the physical buffer yet. Leases resolve to retained
+     immutable content and submitted GPU readers are refused until the host
+     physically uploads the checkpoint and calls confirm-restore.
+   - Preserves D6 authoritative :retained-ticks and :published history until
+     a successor checkpoint is verified."
+  ([state] (reset-to-checkpoint state (get-in state [:custody :epoch])))
+  ([state new-epoch]
+   (let [old-epoch (get-in state [:custody :epoch])]
+     (cond
+       (not (and (integer? new-epoch) (>= new-epoch old-epoch)))
+       [state [{:event :dao.engine/refused :reason :stale-recovery-epoch
+                :old-epoch old-epoch :new-epoch new-epoch}]]
+
+       (and (= new-epoch old-epoch) (has-quarantined-buffer? state))
+       [state [{:event :dao.engine/refused :reason :quarantine-requires-epoch-recovery
+                :epoch old-epoch}]]
+
+       (and (= new-epoch old-epoch) (has-active-readers? state))
+       [state [{:event :dao.engine/refused :reason :active-readers-present
+                :epoch old-epoch}]]
+
+       (and (= new-epoch old-epoch) (some? (:pending-step state)))
+       [state [{:event :dao.engine/refused :reason :step-in-flight
+                :epoch old-epoch}]]
+
+       :else
+       (let [cp (:verified-checkpoint state)
+             cp-tick (:tick cp)
+             field-id (:field-id state)
+             cp-rev-key [field-id cp-tick]
+             custody' (if (> new-epoch old-epoch)
+                        (-> (make-custody new-epoch (get-in state [:custody :budget]) false)
+                            (assoc-in [:buffers :buf/a :tick] cp-tick)
+                            (assoc-in [:buffers :buf/a :state] :needs-restore)
+                            (assoc-in [:buffers :buf/a :gpu-resident?] false))
+                        (let [c (:custody state)
+                              next-rev (word/add (get-in c [:buffers :buf/a :revision] word/one) word/one)
+                              reset-bufs (into {}
+                                               (map (fn [[id buf]]
+                                                      (if (= id :buf/a)
+                                                        [id (assoc buf
+                                                                   :state :needs-restore
+                                                                   :tick cp-tick
+                                                                   :revision next-rev
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})]
+                                                        [id (assoc buf
+                                                                   :state :free
+                                                                   :tick nil
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})])))
+                                               (:buffers c))]
+                          (-> c
+                              (assoc :active-read :buf/a)
+                              (assoc :buffers reset-bufs))))
+             buf-rev (get-in custody' [:buffers :buf/a :revision])
+             existing-cp-rev (get-in state [:published cp-rev-key])
+             cp-rev (assoc (or existing-cp-rev
+                               {:revision cp-rev-key
+                                :field-id field-id
+                                :tick cp-tick
+                                :generation (:generation cp)
+                                :source-generation (:source-generation cp)
+                                :backend (:backend cp)
+                                :values (:values cp)
+                                :digest (:digest cp)
+                                :leases #{}
+                                :submitted-readers #{}})
+                           :buffer :buf/a
+                           :buffer-epoch new-epoch
+                           :buffer-revision buf-rev)
+             state' (-> state
+                        (assoc :status :running)
+                        (assoc :gap nil)
+                        (assoc :pending-step nil)
+                        (assoc :last-tick cp-tick)
+                        (assoc :next-expected-tick (inc cp-tick))
+                        (assoc :source-generation (:source-generation cp))
+                        (update :seen-source-generations
+                                (fn [seen]
+                                  (cond-> (or seen #{})
+                                    (some? (:source-generation cp))
+                                    (conj (:source-generation cp)))))
+                        (assoc-in [:published cp-rev-key] cp-rev)
+                        (assoc :custody custody')
+                        (cond-> (> new-epoch old-epoch)
+                          ;; GPU readers are strictly epoch-scoped: the fresh custody
+                          ;; has fenced them out, so their published registrations
+                          ;; must go too or they block every later same-epoch reset,
+                          ;; backend switch and checkpoint prune. Applied last so it
+                          ;; also covers the rebuilt checkpoint revision. :leases stay.
+                          (update :published
+                                  (fn [published]
+                                    (into {} (map (fn [[k rev]]
+                                                    [k (assoc rev :submitted-readers #{})]))
+                                          published)))))]
+         [state' [{:event :dao.engine/checkpoint-restored
+                   :tick cp-tick
+                   :generation (:generation state)
+                   :epoch new-epoch
+                   :needs-restore true
+                   :digest (:digest cp)}]])))))
+
+
+(defn confirm-restore
+  "Confirm the host has physically uploaded bytes into the active read buffer,
+   clearing its :needs-restore custody state to :readable and establishing GPU
+   residency. Covers reset-to-checkpoint / recover-device (which restore into
+   :buf/a) and an exact-mode switch to :wgpu over a CPU-written buffer. Refuses
+   while a step is in flight or when no restore is pending. Until confirmed,
+   leases on the checkpoint revision resolve to retained immutable content and
+   submitted GPU readers are refused.
+   Physical revision contract: the engine cannot see host-side uploads, so it
+   records the revision the restore left on the device and reports it as
+   :gpu-revision. The one-argument form assumes the simple protocol: a buffer the
+   engine has not observed on the device in this epoch (:gpu-revision nil) is
+   (re)materialized fresh at [1 0] — always the case after epoch recovery or a
+   CPU-only open, when the device truly holds nothing — while an observed buffer
+   at r is patched or replaced exactly once, to r + 1. A host that restored
+   differently, for example by patching a buffer it had allocated without the
+   engine observing it, passes {:restored-revision r} so custody matches the
+   device. A custody/device mismatch fails closed: the boundary refuses the next
+   dispatch :stale, which quarantines."
+  ([state] (confirm-restore state {}))
+  ([state {:keys [restored-revision]}]
+   (let [read-id (get-in state [:custody :active-read])
+         buf (get-in state [:custody :buffers read-id])]
+     (cond
+       (some? (:pending-step state))
+       [state [{:event :dao.engine/refused :reason :step-in-flight
+                :tick (get-in state [:pending-step :tick])}]]
+
+       (not= :needs-restore (:state buf))
+       [state [{:event :dao.engine/refused :reason :no-restore-pending
+                :buffer-state (:state buf)}]]
+
+       (and (some? restored-revision)
+            (not (and (word/pair? restored-revision) (not (word/zero? restored-revision)))))
+       [state [{:event :dao.engine/refused :reason :invalid-restored-revision
+                :buffer read-id :restored-revision restored-revision}]]
+
+       :else
+       (let [observed (:gpu-revision buf)
+             gpu-rev (cond
+                       (some? restored-revision) restored-revision
+                       (nil? observed) word/one
+                       :else (word/add observed word/one))
+             custody' (-> (:custody state)
+                          (assoc-in [:buffers read-id :state] :readable)
+                          (assoc-in [:buffers read-id :gpu-resident?] true)
+                          (assoc-in [:buffers read-id :gpu-revision] gpu-rev))]
+         [(assoc state :custody custody')
+          [{:event :dao.engine/restore-confirmed
+            :buffer read-id
+            :tick (:tick buf)
+            :buffer-epoch (get-in state [:custody :epoch])
+            :buffer-revision (:revision buf)
+            :gpu-revision gpu-rev}]])))))
+
+
+(defn switch-backend
+  "Switch execution backend.
+   - Refuses :wgpu in either mode unless capabilities declare :wgpu-available?
+     (an omitted capability means unavailable, exactly as in open-stage).
+   - In :exact mode, refuses :wgpu unless capabilities prove :exact-f32-parity?
+     and stage descriptor is GPU-supported, and refuses every switch while a
+     buffer is quarantined (:quarantine-requires-epoch-recovery), as the
+     :visual reset path already does.
+   - Outside :exact mode (:visual), starts a new field generation from the latest
+     verified checkpoint (V:212) with reconstructed checkpoint identity & digest
+     so different bytes are never silently substituted under an existing
+     generation/revision and interpolation across the checkpoint succeeds.
+     The reset's :needs-restore obligation is preserved until an explicit host
+     confirm-restore; the new generation restarts from authoritative published
+     checkpoint content, and :wgpu dispatch refuses until the restore is confirmed."
+  [state new-backend capabilities]
+  (cond
+    (not (#{:cpu :wgpu} new-backend))
+    [state [{:event :dao.engine/refused :reason :invalid-backend :backend new-backend}]]
+
+    (some? (:pending-step state))
+    [state [{:event :dao.engine/refused :reason :step-in-flight}]]
+
+    (= new-backend (:backend state))
+    [state [{:event :dao.engine/backend-unchanged :backend new-backend}]]
+
+    (and (= :wgpu new-backend) (not (gpu-descriptor-supported? (:stage state))))
+    [state [{:event :dao.engine/refused :reason :unsupported-gpu-descriptor}]]
+
+    (and (= :wgpu new-backend) (not (boolean (:wgpu-available? capabilities))))
+    [state [{:event :dao.engine/refused :reason :gpu-unavailable :backend new-backend}]]
+
+    (and (= :exact (:mode state)) (= :wgpu new-backend)
+         (not (:exact-f32-parity? capabilities)))
+    [state [{:event :dao.engine/refused :reason :exact-mode-gpu-unsupported}]]
+
+    (and (= :exact (:mode state)) (has-quarantined-buffer? state))
+    ;; A same-epoch exact switch preserves custody, so it cannot leave a
+    ;; quarantined buffer behind the way a fenced reset would; only epoch
+    ;; recovery replaces custody.
+    [state [{:event :dao.engine/refused :reason :quarantine-requires-epoch-recovery
+             :epoch (get-in state [:custody :epoch])}]]
+
+    (= :exact (:mode state))
+    ;; Exact mode preserves generation and custody, but a buffer last written by
+    ;; the CPU has no physical GPU residency. Switching to :wgpu must not dispatch
+    ;; against it until the host physically uploads and confirms the restore.
+    (let [read-id (get-in state [:custody :active-read])
+          resident? (get-in state [:custody :buffers read-id :gpu-resident?])
+          state' (cond-> (assoc state :backend new-backend)
+                   (and (= :wgpu new-backend) (not resident?))
+                   (assoc-in [:custody :buffers read-id :state] :needs-restore))]
+      [state' [{:event :dao.engine/backend-switched :backend new-backend
+                :generation (:generation state) :mode :exact}]])
+
+    :else
+    ;; Outside :exact mode: require fenced reset before starting new generation
+    (let [[s1 restore-ev] (reset-to-checkpoint state)]
+      (if (not= :dao.engine/checkpoint-restored (:event (first restore-ev)))
+        [s1 restore-ev]
+        (let [new-gen (inc (:generation state))
+              cp (:verified-checkpoint s1)
+              cp-tick (:tick cp)
+              field-id (:field-id s1)
+              cp-rev-key [field-id cp-tick]
+              new-digest (field-digest field-id cp-tick new-gen (:values cp))
+              new-cp (assoc cp
+                            :generation new-gen
+                            :backend new-backend
+                            :digest new-digest)
+              s2 (-> s1
+                     (assoc :generation new-gen)
+                     (assoc :backend new-backend)
+                     (assoc :verified-checkpoint new-cp)
+                     (update-in [:published cp-rev-key]
+                                assoc
+                                :generation new-gen
+                                :backend new-backend
+                                :digest new-digest))]
+          [s2 (into restore-ev
+                    [{:event :dao.engine/generation-started
+                      :generation new-gen
+                      :backend new-backend
+                      :checkpoint-tick cp-tick
+                      :digest new-digest}])])))))
+
+
+(defn handle-external-event
+  "Display deadlines, dropped display frames and stalled media have zero vote
+   on simulation tick advancement (V:204)."
+  [state {:keys [kind] :as event}]
+  [(update state :external-events-ignored inc)
+   [{:event :dao.engine/external-event-ignored
+     :kind kind
+     :tick (:last-tick state)
+     :detail event}]])
+
+
+(defn recover-device
+  "Recover from device loss or quarantined buffer state under a new fenced epoch.
+   Restores from the latest verified checkpoint with fresh A/B buffer custody.
+   :buf/a starts :needs-restore; the host must physically upload the checkpoint
+   and call confirm-restore before it is :readable for GPU readers."
+  [state new-epoch]
+  (let [old-epoch (get-in state [:custody :epoch])]
+    (if (not (and (integer? new-epoch) (> new-epoch old-epoch)))
+      [state [{:event :dao.engine/refused :reason :stale-recovery-epoch
+               :old-epoch old-epoch :new-epoch new-epoch}]]
+      (reset-to-checkpoint state new-epoch))))
+
+
+3:            [clojure.test :refer [deftest is testing]]
+39:(defn- tick-input
+49:(defn- run-cpu-tick
+76:(defn- f32-values->readback-b64
+91:(defn- readback-b64->f32-values
+101:(defn- advect-command-batch
+143:(defn- mock-execute-commands
+155:(defn- mock-fact
+169:(defn- run-batch-to-failure
+185:(defn- gpu-revision
+193:(defn- mock-buffer-revision
+199:(defn- patch-buffer-command
+218:(defn- eval-advect-wgsl-semantics
+263:(deftest stage-validation-and-upfront-backend-selection
+306:(deftest continuation-advances-only-on-correlated-result-facts
+427:(deftest explicit-complete-source-generation-provenance-and-rotation
+488:(deftest physics-decoupled-from-display-and-media
+523:(deftest gap-halt-checkpoint-replay-and-d6-retention-pruning
+596:(deftest ab-ping-pong-custody-immutable-reads-and-fenced-recovery
+724:(deftest exact-and-visual-parity-and-backend-generation-switch
+791:(deftest wgsl-and-cpu-kernel-parity-on-boundary-crossing-and-per-particle-wind
+843:(deftest independent-compute-compiler-and-fair-single-writer-scheduling
+952:(deftest r2-regression-independent-parity-reference-cannot-be-bypassed
+1008:(deftest r2-regression-failed-replay-discards-provisional-publication-events
+1034:(deftest r2-regression-checkpoint-eligibility-cursor-and-generation
+1064:(deftest r2-regression-seen-source-generations-preserved-across-reset
+1121:(deftest r2-regression-explicit-source-retention-required
+1132:(deftest r3-regression-replay-provenance-must-match-retained-history
+1216:(deftest r7-regression-lease-pins-are-keyed-by-revision
+1257:(deftest r7-regression-definite-refusals-terminate-in-flight-steps
+1321:(deftest r7-regression-reset-marks-needs-restore-until-confirmed
+1378:(deftest r7-regression-replay-inputs-must-match-across-generations
+1441:(deftest r7-regression-wgpu-dispatch-requires-readable-custody
+1515:(deftest r7-regression-finite-default-history-budgets
+1545:(deftest r7-regression-history-budget-backpressures-without-skipping
+1603:(deftest r7-regression-scheduler-enqueue-validation-and-epoch-fence
+1658:(deftest r7-regression-exact-mode-switch-requires-gpu-residency
+1903:(deftest r7-regression-parity-rejection-reconciles-physical-revision
+1961:(deftest r7-regression-cpu-only-open-grants-no-gpu-access
+1995:(deftest r7-regression-gpu-readers-require-residency
+2059:(deftest r7-regression-terminal-failure-tracks-compute-submission
+2308:(deftest r7-regression-non-boolean-failure-evidence-quarantines
+2526:(deftest r7-regression-submitted-readers-are-keyed-by-revision
+2572:(deftest r7-regression-epoch-recovery-fences-published-gpu-readers
+2615:(deftest r7-regression-device-lost-quarantines-in-flight-step
+2672:(deftest r7-regression-switch-backend-honors-availability-and-quarantine
+2726:(deftest r7-integration-compile-enqueue-schedule-turn-mock-execution
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clojure
+ls: /opt/homebrew/bin/git: No such file or directory
+
+exec
+/bin/zsh -lc "sed -n '1256,1308p;962,1044p;1100,1158p' src/cljc/dao/engine.cljc; sed -n '1,73p;1715,1828p;2572,2614p' test/dao/engine_test.cljc; ls .cpcache | head; cat collab/dao-postgraphics/1798341000*findings.md | head -42" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+   - :status :ok/:completed/:dao.nao.wgpu/completed -> validates finiteness, expected
+     field length, parity against independently computed stage reference, and
+     D6 retained digest continuity before publishing and swapping custody.
+   The correlated compute evidence is independent of the readback outcome:
+   :compute-submitted? (the compute pass advanced the physical revision) and
+   :write-failed? (the boundary marked the write unreadable). The terminal keyword
+   alone cannot establish either, so ambiguous :wgpu failures quarantine."
+  [state {:keys [tick field-id generation request-id status acceptance result
+                 compute-submitted? write-failed?]}]
+  (let [pending (:pending-step state)
+        lost? (boolean (or (#{:lost :dao.nao.wgpu/lost} acceptance)
+                           (#{:lost :dao.nao.wgpu/lost} status)))
+        acceptance-unknown? (boolean (or (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} acceptance)
+                                         (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} status)))]
+    (cond
+      (nil? pending)
+      [state [{:event :dao.engine/uncorrelated-fact :reason :no-pending-step
+               :tick tick :field-id field-id :generation generation}]]
+
+      (nil? request-id)
+      [state [{:event :dao.engine/uncorrelated-fact :reason :missing-request-id
+               :expected (select-keys pending [:tick :field-id :generation :request-id])
+               :observed {:tick tick :field-id field-id :generation generation}}]]
+
+      (or (not= tick (:tick pending))
+          (not= field-id (:field-id pending))
+          (not= generation (:generation pending))
+          (not= request-id (:request-id pending)))
+      [state [{:event :dao.engine/uncorrelated-fact :reason :correlation-mismatch
+               :expected (select-keys pending [:tick :field-id :generation :request-id])
+               :observed {:tick tick :field-id field-id :generation generation :request-id request-id}}]]
+
+      ;; Device loss and unknown acceptance are both unresolvable for the in-flight
+      ;; write: its physical state cannot be known, so it is quarantined, never freed.
+      ;; Correlation is checked first, so a lost fact never touches a foreign step.
+      (or lost? acceptance-unknown?)
+      (let [write-buf (:write-buffer pending)
+            reason (if lost? :device-lost :acceptance-unknown)
+            custody' (quarantine-write-buffer (:custody state) write-buf reason)
+            state' (-> state
+                       (assoc :custody custody')
+                       (assoc :pending-step nil)
+                       (assoc :status :halted-quarantine))]
+        [state' [{:event :dao.engine/buffer-quarantined
+                  :buffer write-buf
+                  :tick tick
+                  :generation generation
+                  :reason reason}]])
+
+      (or (#{:execution-failed :refused :readback-failed
+             :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
+             :dao.nao.wgpu/readback-failed} acceptance)
+          (boolean (#{:execution-failed :failed :error :refused :readback-failed
+                      :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
+                      :dao.nao.wgpu/readback-failed} status)))
+      (let [write-buf (:write-buffer pending)
+            gpu? (= :wgpu (:backend pending))
+            ;; Compute submission and failed-write validity are independent of the
+            ;; readback outcome and cannot be inferred from the terminal keyword:
+            ;; both compute and readback validation failures emit :refused, and a
+            ;; readback :execution-failed leaves a valid write. A :wgpu failure is
+            ;; only resolved when BOTH correlated compute flags are present AND
+            ;; booleans: a missing key, a present-but-nil key and every other
+            ;; non-boolean value are unknown evidence, never a definite negative
+            ;; or positive. Unresolved or failed-write targets are quarantined in
+            ;; a safe state until epoch recovery, never freed for a
+            ;; possibly-stale/unreadable reuse. Definite :cpu failures stay
+            ;; retryable (freed unchanged; no physical revision to reconcile).
+            resolved? (or (not gpu?)
+                          (and (boolean? compute-submitted?)
+                               (boolean? write-failed?)))
+            quarantine? (and gpu? (or (not resolved?) write-failed?))
+            custody' (if quarantine?
+                       (quarantine-write-buffer (:custody state) write-buf :failed-write)
+                       (release-write-buffer (:custody state) write-buf
+                                             (:backend pending) (and gpu? compute-submitted?)))
+            state' (cond-> (-> state
+                               (assoc :custody custody')
+                               (assoc :pending-step nil))
+                     quarantine? (assoc :status :halted-quarantine))]
+        [state' [(cond-> {:event :dao.engine/step-failed
+                          :tick tick
+                          :generation generation
+                                       {:reason :replay-digest-mismatch
+                                        :expected-digest (:digest retained)
+                                        :observed-digest digest}
+
+                                       (and same-gen-retained? (not= (:inputs pending) (:inputs retained)))
+                                       {:reason :replay-inputs-mismatch
+                                        :expected-inputs (:inputs retained)
+                                        :observed-inputs (:inputs pending)})]
+                (if replay-rejection
+                  (let [write-buf (:write-buffer pending)
+                        custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
+                        state' (-> state
+                                   (assoc :custody custody')
+                                   (assoc :pending-step nil))]
+                    [state' [(merge {:event :dao.engine/step-rejected :tick tick} replay-rejection)]])
+                  (let [write-buf (:write-buffer pending)
+                        custody' (commit-write-buffer (:custody state) write-buf tick
+                                                      (= :wgpu (:backend pending)))
+                        buf-epoch (:epoch custody')
+                        buf-rev (get-in custody' [:buffers write-buf :revision])
+                        rev-key [field-id tick]
+                        revision {:revision rev-key
+                                  :field-id field-id
+                                  :tick tick
+                                  :generation generation
+                                  :source-generation (:source-generation pending)
+                                  :backend (:backend pending)
+                                  :values values
+                                  :digest digest
+                                  :buffer write-buf
+                                  :buffer-epoch buf-epoch
+                                  :buffer-revision buf-rev
+                                  :leases #{}
+                                  :submitted-readers #{}}
+                        retained-entry (cond-> {:tick tick
+                                                :generation generation
+                                                :source-retention :complete
+                                                :source-generation (:source-generation pending)
+                                                :inputs (:inputs pending)
+                                                :revision rev-key
+                                                :digest digest}
+                                         (some? (:prev-source-generation pending))
+                                         (assoc :prev-source-generation (:prev-source-generation pending)
+                                                :rotation-handoff-tick (:rotation-handoff-tick pending)))
+                        state' (-> state
+                                   (assoc :custody custody')
+                                   (assoc :pending-step nil)
+                                   (assoc :last-tick tick)
+                                   (assoc :next-expected-tick (inc tick))
+                                   (assoc :source-generation (:source-generation pending))
+                                   (update :seen-source-generations (fnil conj #{}) (:source-generation pending))
+                                   (assoc-in [:published rev-key] revision)
+                                   (assoc-in [:retained-ticks tick] retained-entry))]
+                    [state' [{:event :dao.engine/revision-published
+                              :revision rev-key
+                              :field-id field-id
+                              :tick tick
+                              :generation generation
+                              :source-generation (:source-generation pending)
+       [state [{:event :dao.engine/refused :reason :active-readers-present
+                :epoch old-epoch}]]
+
+       (and (= new-epoch old-epoch) (some? (:pending-step state)))
+       [state [{:event :dao.engine/refused :reason :step-in-flight
+                :epoch old-epoch}]]
+
+       :else
+       (let [cp (:verified-checkpoint state)
+             cp-tick (:tick cp)
+             field-id (:field-id state)
+             cp-rev-key [field-id cp-tick]
+             custody' (if (> new-epoch old-epoch)
+                        (-> (make-custody new-epoch (get-in state [:custody :budget]) false)
+                            (assoc-in [:buffers :buf/a :tick] cp-tick)
+                            (assoc-in [:buffers :buf/a :state] :needs-restore)
+                            (assoc-in [:buffers :buf/a :gpu-resident?] false))
+                        (let [c (:custody state)
+                              next-rev (word/add (get-in c [:buffers :buf/a :revision] word/one) word/one)
+                              reset-bufs (into {}
+                                               (map (fn [[id buf]]
+                                                      (if (= id :buf/a)
+                                                        [id (assoc buf
+                                                                   :state :needs-restore
+                                                                   :tick cp-tick
+                                                                   :revision next-rev
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})]
+                                                        [id (assoc buf
+                                                                   :state :free
+                                                                   :tick nil
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})])))
+                                               (:buffers c))]
+                          (-> c
+                              (assoc :active-read :buf/a)
+                              (assoc :buffers reset-bufs))))
+             buf-rev (get-in custody' [:buffers :buf/a :revision])
+             existing-cp-rev (get-in state [:published cp-rev-key])
+             cp-rev (assoc (or existing-cp-rev
+                               {:revision cp-rev-key
+                                :field-id field-id
+                                :tick cp-tick
+                                :generation (:generation cp)
+                                :source-generation (:source-generation cp)
+                                :backend (:backend cp)
+                                :values (:values cp)
+                                :digest (:digest cp)
+                                :leases #{}
+(ns dao.engine-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [dao.engine :as engine]
+            [dao.host.bytes :as bytes]
+            [dao.nao.wgpu.command :as command]
+            [dao.nao.wgpu.mock :as mock]
+            [dao.nao.wgpu.word :as word]
+            [dao.stream.base64 :as base64]
+            [yang.postgraphics.wgpu.compute :as compute]))
+
+
+(def base-stage
+  {:dao.engine.simulation/stage :sim/evolve
+   :input :stream/physics
+   :clock :clock/physics
+   :retention :complete
+   :source-generation 1
+   :step [1 120]
+   :initial :field/seeded
+   :seed 17
+   :domain [:particles 4]
+   :boundary :wrap
+   :precision :f32
+   :kernel {:definition :hash/advect :parameters {:drag 0.03}}
+   :inputs {:wind :field/wind}
+   :output :field/dust
+   :mode :exact
+   :backend :cpu})
+
+
+(def initial-particles
+  ;; 4 particles: [pos0 vel0 pos1 vel1 pos2 vel2 pos3 vel3]
+  ;; Note: particle 2 (99.9, +20.0) wraps past 100.0 and particle 3 (0.05, -15.0)
+  ;; wraps below 0.0 on the very first tick at dt = 1/120.
+  [1.0 12.0 25.5 -4.0 99.9 20.0 0.05 -15.0])
+
+
+(defn- tick-input
+  "Build a valid :complete tick submission map."
+  ([tick wind] (tick-input tick wind 1))
+  ([tick wind source-gen]
+   {:tick tick
+    :source-retention :complete
+    :source-generation source-gen
+    :inputs {:wind wind}}))
+
+
+(defn- run-cpu-tick
+  "Submit one tick and immediately feed back its correlated CPU result fact."
+  ([state tick wind] (run-cpu-tick state tick wind (or (:source-generation state) 1)))
+  ([state tick wind source-gen]
+   (let [[s1 dispatch-events] (engine/submit-tick state (tick-input tick wind source-gen))
+         pending (:pending-step s1)]
+     (if (nil? pending)
+       [s1 dispatch-events]
+       (let [prev (engine/current-values s1)
+             next-vals (engine/advect-step-cpu
+                         prev
+                         {:step (get-in s1 [:stage :step])
+                          :drag (get-in s1 [:stage :kernel :parameters :drag])
+                          :wind wind
+                          :boundary (get-in s1 [:stage :boundary])})
+             [s2 fact-events] (engine/apply-result-fact
+                                s1
+                                {:tick (:tick pending)
+                                 :field-id (:field-id pending)
+                                 :generation (:generation pending)
+                                 :request-id (:request-id pending)
+                                 :status :completed
+                                 :acceptance :accepted
+                                 :result next-vals})]
+         [s2 (into dispatch-events fact-events)])))))
+          _ (is (= :readable (get-in s4 [:custody :buffers :buf/b :state])))
+          [s5 ev-ok] (engine/submit-tick s4 (tick-input 2 1.0))]
+      (is (= :dao.engine/step-dispatched (:event (first ev-ok))))
+      (is (some? (:pending-step s5)))))
+
+  (testing "Physical GPU revision stays in step with the device across a same-epoch :wgpu -> :cpu -> :wgpu round trip: the compiled pass executes, never :stale"
+    (doseq [cpu-ticks [1 2 3]]
+      (testing (str cpu-ticks " CPU tick(s) between the switches")
+        (let [exact-stage (assoc base-stage :mode :exact :backend :wgpu)
+              caps {:epoch 1 :wgpu-available? true :exact-f32-parity? true}
+              s0 (:state (engine/open-stage exact-stage initial-particles caps))
+              ;; Epoch 1: the host materializes the program and both field buffers on
+              ;; the device, each at [1 0].
+              seed (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                          :expected-revision [1 0] :next-revision [2 0]
+                                          :domain-count 4 :byte-size [32 0]})
+              [m1 seed-traces] (mock-execute-commands (mock/open 1) (subvec seed 0 5) {})
+              _ (is (= 5 (count (filter #(= :dao.nao.wgpu/completed (:dao.nao.wgpu/event %))
+                                        (mapcat :facts (apply concat seed-traces))))))
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/a)))
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/b)))
+              ;; CPU execution rewrites custody logically but never touches the device.
+              [s1 _] (engine/switch-backend s0 :cpu caps)
+              s2 (reduce (fn [s t] (first (run-cpu-tick s t 1.0))) s1 (range 1 (inc cpu-ticks)))
+              read-id (get-in s2 [:custody :active-read])
+              write-id (if (= :buf/a read-id) :buf/b :buf/a)
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/a)))
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/b)))
+              ;; The physical expectation of BOTH buffers is untouched by CPU ticks.
+              _ (is (= [1 0] (gpu-revision s2 :buf/a)))
+              _ (is (= [1 0] (gpu-revision s2 :buf/b)))
+              [s3 _] (engine/switch-backend s2 :wgpu caps)
+              _ (is (= :needs-restore (get-in s3 [:custody :buffers read-id :state])))
+              ;; The host restores the CPU-written active buffer with one physical patch.
+              read-expected (gpu-revision s3 read-id)
+              patch (patch-buffer-command {:epoch 1 :request [6 0] :id read-id
+                                           :generation (if (= :buf/a read-id) 1 2)
+                                           :expected-revision read-expected
+                                           :next-revision (word/add read-expected word/one)
+                                           :size [32 0]})
+              [m2 patch-traces] (mock-execute-commands m1 [patch] {})
+              _ (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                                    (mapcat :facts (apply concat patch-traces)))))
+              _ (is (= [2 0] (mock-buffer-revision m2 read-id)))
+              ;; The host patched a buffer it had allocated itself, so it reports
+              ;; the revision the restore left on the device.
+              [s4 ev-confirm] (engine/confirm-restore
+                                s3 {:restored-revision (word/add read-expected word/one)})
+              _ (is (= :dao.engine/restore-confirmed (:event (first ev-confirm))))
+              _ (is (= [2 0] (:gpu-revision (first ev-confirm))))
+              ;; Custody's physical revision now matches the device exactly.
+              _ (is (= (mock-buffer-revision m2 read-id) (gpu-revision s4 read-id)))
+              _ (is (= (mock-buffer-revision m2 write-id) (gpu-revision s4 write-id)))
+              [s5 ev-dispatch] (engine/submit-tick s4 (tick-input (inc cpu-ticks) 1.0))
+              _ (is (= :dao.engine/step-dispatched (:event (first ev-dispatch))))
+              _ (is (= read-id (:read-buffer (first ev-dispatch))))
+              _ (is (= write-id (:write-buffer (first ev-dispatch))))
+              ;; Compile the pass from custody's PHYSICAL revisions and execute it
+              ;; against the same post-restore mock.
+              cpu-ref (engine/advect-step-cpu (engine/current-values s5)
+                                              {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+              read-rev (gpu-revision s5 read-id)
+              write-expected (gpu-revision s5 write-id)
+              write-next (word/add write-expected word/one)
+              pass (advect-command-batch {:epoch 1 :start-request [2 0] :read-revision read-rev
+                                          :expected-revision write-expected :next-revision write-next
+                                          :read-buffer read-id :write-buffer write-id
+                                          :domain-count 4 :byte-size [32 0]})
+              rb-req (:dao.nao.wgpu/request (nth pass 6))
+              [m3 pass-traces] (mock-execute-commands m2 [(nth pass 5) (nth pass 6)]
+                                                      {rb-req {:readback-data (f32-values->readback-b64 cpu-ref)}})
+              events (mapcat :facts (apply concat pass-traces))]
+          (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) events))
+          (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) events)))
+          (is (some #(= :dao.nao.wgpu/completed (:dao.nao.wgpu/event %)) events))
+          (is (= write-next (mock-buffer-revision m3 write-id)))
+          (let [pending (:pending-step s5)
+                rb-fact (mock-fact pass-traces :dao.nao.wgpu/readback-ready rb-req 1)
+                _ (is (some? rb-fact))
+                result (some-> rb-fact :dao.nao.wgpu/data readback-b64->f32-values)
+                [s6 ev-ok] (engine/apply-result-fact
+                             s5 {:tick (:tick pending) :field-id (:field-id pending)
+                                 :generation (:generation pending) :request-id (:request-id pending)
+                                 :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+            (is (= :dao.engine/revision-published (:event (first ev-ok))))
+            (is (= (inc cpu-ticks) (:last-tick s6)))
+            ;; The commit advances the physical revision exactly as the device did.
+            (is (= (mock-buffer-revision m3 write-id) (gpu-revision s6 write-id))))))))
+
+  (testing "Compiling the pass from the LOGICAL custody revision after CPU execution is refused :stale (the divergence the physical revision removes)"
+    (let [exact-stage (assoc base-stage :mode :exact :backend :wgpu)
+          caps {:epoch 1 :wgpu-available? true :exact-f32-parity? true}
+          s0 (:state (engine/open-stage exact-stage initial-particles caps))
+          seed (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                      :expected-revision [1 0] :next-revision [2 0]
+                                      :domain-count 4 :byte-size [32 0]})
+          [m1 _] (mock-execute-commands (mock/open 1) (subvec seed 0 5) {})
+          [s1 _] (engine/switch-backend s0 :cpu caps)
+          s2 (reduce (fn [s t] (first (run-cpu-tick s t 1.0))) s1 [1 2])
+          _ (is (= [2 0] (get-in s2 [:custody :buffers :buf/a :revision])))
+          _ (is (= [2 0] (get-in s2 [:custody :buffers :buf/b :revision])))
+          _ (is (= [1 0] (mock-buffer-revision m1 :buf/a)))
+          _ (is (= [1 0] (mock-buffer-revision m1 :buf/b)))
+          [s3 _] (engine/switch-backend s2 :wgpu caps)
+          [m2 _] (mock-execute-commands m1 [(patch-buffer-command {:epoch 1 :request [6 0] :id :buf/a
+                                                                   :generation 1
+                                                                   :expected-revision [1 0]
+                                                                   :next-revision [2 0] :size [32 0]})] {})
+          [s4 ev-confirm] (engine/confirm-restore s3)
+          _ (is (= :dao.engine/restore-confirmed (:event (first ev-confirm))))
+          ;; Default rule for a buffer the engine observed at [1 0]: one patch.
+          _ (is (= [2 0] (:gpu-revision (first ev-confirm))))
+          [s5 _] (engine/submit-tick s4 (tick-input 3 1.0))
+          ;; The pre-R13 host contract compiled from the logical custody :revision.
+(deftest r7-regression-epoch-recovery-fences-published-gpu-readers
+  (testing "GPU readers are epoch-scoped: recovery clears their published registrations while CPU leases survive"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 gpu] (engine/register-submitted-reader s0 [:field/dust 0] :gpu/old-epoch1)
+          _ (is (= :ok (:status gpu)))
+          [s2 lease] (engine/acquire-reader-lease s1 [:field/dust 0] :lease/cpu-0)
+          _ (is (= :ok (:status lease)))
+          [s3 _] (engine/submit-tick s2 (tick-input 1 1.0))
+          p (:pending-step s3)
+          [s4 _] (engine/apply-result-fact
+                   s3 {:tick 1 :field-id :field/dust :generation 1 :request-id (:request-id p)
+                       :status :dao.nao.wgpu/acceptance-unknown})
+          _ (is (= :halted-quarantine (:status s4)))
+          [s5 _] (engine/recover-device s4 2)
+          [s6 _] (engine/confirm-restore s5)
+          _ (is (= 2 (get-in s6 [:custody :epoch])))
+          ;; The fenced epoch-1 GPU reader is gone from every published entry...
+          _ (is (= #{} (get-in s6 [:published [:field/dust 0] :submitted-readers])))
+          _ (is (every? #(empty? (:submitted-readers %)) (vals (:published s6))))
+          ;; ...while the retained immutable CPU lease is intact.
+          _ (is (= #{:lease/cpu-0} (get-in s6 [:published [:field/dust 0] :leases])))
+          ;; A late retirement of the fenced reader is inert.
+          [s7 late] (engine/retire-submitted-reader s6 [:field/dust 0] :gpu/old-epoch1)
+          _ (is (= s6 s7))
+          _ (is (nil? (:buffer late)))
+          ;; Leases legitimately block a same-epoch reset until released.
+          _ (is (= :active-readers-present
+                   (:reason (first (second (engine/reset-to-checkpoint s6))))))
+          [s8 _] (engine/release-reader-lease s6 [:field/dust 0] :lease/cpu-0)
+          [_ ev-reset] (engine/reset-to-checkpoint s8)
+          _ (is (= :dao.engine/checkpoint-restored (:event (first ev-reset))))
+          [s9 ev-switch] (engine/switch-backend s8 :cpu {:epoch 2 :wgpu-available? false})
+          _ (is (some #(= :dao.engine/generation-started (:event %)) ev-switch))
+          _ (is (= :cpu (:backend s9)))
+          ;; With no readers left, checkpoint verification reclaims tick 0.
+          [s10 _] (run-cpu-tick s9 1 1.0)
+          [s11 ev-verify] (engine/verify-checkpoint s10 1)]
+      (is (= :dao.engine/checkpoint-verified (:event (first ev-verify))))
+      (is (not (contains? (:published s11) [:field/dust 0])))
+      (is (every? #(empty? (:submitted-readers %)) (vals (:published s11)))))))
+
+
+2276128749.basis
+2276128749.cp
+2410757473.basis
+2410757473.cp
+2410757473.main
+2770481537.basis
+2770481537.cp
+2770481537.main
+3246607206.basis
+3246607206.cp
+# Independent Second-Opinion Adversarial Review (R2) — Track 4 `feat/p4-r7-engine-readiness`
+
+**Reviewer:** Gemini Neon High (independent cross-family second opinion)
+**Worktree / Branch:** `/Users/sto/workspace/datomworld-p4-r7-readiness` (`feat/p4-r7-engine-readiness` vs `f9a2075de`)
+**Scope:** Working diff across [`src/cljc/dao/engine.cljc`](../../src/cljc/dao/engine.cljc), [`src/cljc/yang/postgraphics/wgpu/compute.cljc`](../../src/cljc/yang/postgraphics/wgpu/compute.cljc), and [`test/dao/engine_test.cljc`](../../test/dao/engine_test.cljc) (post-R11 + R12, following Codex R6/R7 sign-off).
+
+---
+
+## Summary of Prior Fixes Verified Clean
+
+Before listing newly discovered gaps, the following areas were independently re-verified against the post-R12 working tree:
+
+1. **R10 P1-A (CPU-only open residency):** Verified closed. `make-custody` initializes `:buf/a` `:gpu-resident?` to `(boolean gpu?)` (`(= :wgpu backend)`), so CPU-only opens refuse GPU reader registration (`:buffer-reused`, `:observed-gpu-resident? false`, custody unchanged) and flag `:buf/a` `:needs-restore` on exact switch to `:wgpu` until `confirm-restore`.
+2. **R11 P1-B (strict boolean failure evidence):** Verified closed. [`apply-result-fact`](../../src/cljc/dao/engine.cljc#L974-L1005) checks `(and (boolean? compute-submitted?) (boolean? write-failed?))` and drops masking `(boolean ...)` wrappers; omitted, `nil`, or non-boolean flags quarantine `:buf/b` (`:failed-write`) and halt `:halted-quarantine`, while definite `:cpu` failures stay retryable.
+3. **`yang.postgraphics.wgpu.compute`:** Clean. `enqueue` validates lane, map shape, and epoch match; `advance-epoch` enforces strictly increasing `u32` epochs and drops stale queued work; `pop-lane` double-checks epoch before stamping monotone requests; `schedule-turn` enforces `compute-reserve < total-budget` and prevents display starvation. No reader conditionals or OS branches in `compute.cljc`.
+4. **Portability / R12 Dart fix:** Clean. All reader conditionals across `dao/engine.cljc` and `dao/engine_test.cljc` place `:cljd` before `:clj` (and R12's 8 `:cljd cljd.core/ExceptionInfo` matchers target `ex-info` directly). Zero OS branches. `native/jolt-wgpu/` diff against `f9a2075de` is empty.
+
+---
+
+## Findings (Severity-Ranked)
+
+### P1-1 — `retire-submitted-reader` unpins and prematurely frees a reused buffer while a newer revision's GPU reader is still in flight
+
+**Locations:** [`register-submitted-reader`](../../src/cljc/dao/engine.cljc#L597-L625) · [`retire-submitted-reader`](../../src/cljc/dao/engine.cljc#L628-L641)
+
+In R7, buffer lease `:pins` were keyed by `[revision lease-id]` (`r7-regression-lease-pins-are-keyed-by-revision`) so releasing a lease on an older revision cannot unpin a newer revision on the same physical buffer. The sibling submitted-GPU-reader tracking was **not** updated:
+
+- `register-submitted-reader` stores bare `reader-id` (not `[revision reader-id]`) in `[:custody :buffers buf-id :submitted-readers]` (line 609).
+- `retire-submitted-reader` checks only `(contains? (get-in state [:custody :buffers buf-id :submitted-readers]) reader-id)` (line 633) — it neither scopes by `revision` nor verifies that `reader-id` is even registered on `(:submitted-readers entry)`.
+
+**Reproduced in-memory probe (JVM, post-R12):**
+1. Open an `:exact` `:wgpu` stage (`:buffer-budget 2`). Complete tick 1 (`:buf/b`) and tick 2 (`:buf/a`).
+2. Call `(register-submitted-reader s2 [:field/dust 2] :gpu/display)` -> pins `:gpu/display` on `:buf/a`.
+3. Complete tick 3 (`:buf/b`). `(can-reuse-buffer? s4 :buf/a)` is `false`.
+4. Deliver a stale/duplicate `(retire-submitted-reader s4 [:field/dust 0] :gpu/display)` (tick 0 also records `:buffer :buf/a`).
+5. Result: `retire-submitted-reader` returns `{:status :ok :revision [:field/dust 0] :buffer :buf/a :reader :gpu/display}`, clears `[:custody :buffers :buf/a :submitted-readers]` to `#{}`, and calls `maybe-free-buffer` -> `(can-reuse-buffer? s5 :buf/a)` flips `false -> true` while `[:published [:field/dust 2] :submitted-readers]` still holds `#{:gpu/display}`!
+6. `(submit-tick s5 (ti 4))` immediately emits `:dao.engine/step-dispatched` with `:write-buffer :buf/a`, overwriting `:buf/a` while tick 2's submitted GPU reader is still in flight.
+
+**Required fix:** Key buffer custody `:submitted-readers` by `[revision reader-id]` (mirroring `:pins` `[revision lease-id]`), check `contains?` against that pair in `retire-submitted-reader`, and add a regression test mirroring `r7-regression-lease-pins-are-keyed-by-revision`.
+
+---
+
+
+exec
+/bin/zsh -lc "sed -n '1040,1066p;1271,1308p;849,930p' src/cljc/dao/engine.cljc; sed -n '39,74p;1742,1797p;1840,1901p' test/dao/engine_test.cljc; head -c 140 .cpcache/*.cp; which java; ls -l collab/dao-postgraphics/1798354000*" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+               :expected-inputs (:inputs retained)
+               :observed-inputs (or inputs {})}]]
+
+      (and rotation? (not valid-rotation?))
+      [state [{:event :dao.engine/refused :reason :source-generation-discontinuity
+               :expected current-src-gen
+               :observed source-generation
+               :prev-source-generation prev-source-generation
+               :rotation-handoff-tick rotation-handoff-tick
+               :last-tick (:last-tick state)
+               :tick tick}]]
+
+      (not (and (integer? tick) (pos? tick)))
+      [state [{:event :dao.engine/refused :reason :invalid-tick :tick tick}]]
+
+      (< tick (:next-expected-tick state))
+      [state [{:event :dao.engine/refused :reason :duplicate-tick
+               :tick tick :expected (:next-expected-tick state)}]]
+
+      (> tick (:next-expected-tick state))
+      (let [cp-tick (get-in state [:verified-checkpoint :tick])
+            state' (-> state
+                       (assoc :status :halted-gap)
+                       (assoc :gap {:expected (:next-expected-tick state) :observed tick}))]
+        [state' [{:event :dao.engine/gap-halted
+                  :expected (:next-expected-tick state)
+                  :observed tick
+                  :checkpoint-tick cp-tick}]])
+
+      (and (nil? retained)
+           (or (and (:max-retained-ticks state)
+                    (>= (count (:retained-ticks state)) (:max-retained-ticks state)))
+               (and (:max-published state)
+                    (>= (count (:published state)) (:max-published state)))))
+      [state [{:event :dao.engine/backpressured
+               :reason :history-budget-exhausted
+               :tick tick
+               :next-expected-tick (:next-expected-tick state)
+               :retained-count (count (:retained-ticks state))
+               :published-count (count (:published state))
+               :max-retained-ticks (:max-retained-ticks state)
+               :max-published (:max-published state)}]]
+
+      (and (= :wgpu (:backend state))
+           (let [read-buf (get-in state [:custody :buffers (get-in state [:custody :active-read])])]
+             (or (not= :readable (:state read-buf))
+                 (not (:gpu-resident? read-buf)))))
+      [state [{:event :dao.engine/refused :reason :buffer-needs-restore
+               :tick tick
+               :buffer (get-in state [:custody :active-read])
+               :buffer-state (get-in state [:custody :buffers (get-in state [:custody :active-read]) :state])}]]
+
+      :else
+      (let [[custody' write-buf] (acquire-write-buffer (:custody state))]
+        (if (nil? write-buf)
+          [state [{:event :dao.engine/backpressured
+                   :reason :buffers-pinned
+                   :tick tick
+                   :next-expected-tick (:next-expected-tick state)}]]
+          (let [req-id (:next-request-id state)
+                read-buf (:active-read custody')
+                pending (cond-> {:tick tick
+                                 :field-id (:field-id state)
+                                 :generation (:generation state)
+                                 :source-generation source-generation
+                                 :backend (:backend state)
+                                 :read-buffer read-buf
+                                 :write-buffer write-buf
+                                 :inputs (or inputs {})
+                                 :request-id req-id}
+                          rotation? (assoc :prev-source-generation prev-source-generation
+                                           :rotation-handoff-tick rotation-handoff-tick))
+                state' (-> state
+                           (assoc :custody custody')
+                           (cond-> (= :wgpu (:backend state))
+                             (assoc-in [:custody :buffers write-buf :unreadable?] true))
+                           (assoc :pending-step pending)
+                           (update :next-request-id word/add word/one))]
+            [state' [{:event :dao.engine/step-dispatched
+                      :tick tick
+                      :field-id (:field-id state)
+                      :generation (:generation state)
+                               (assoc :pending-step nil))
+                     quarantine? (assoc :status :halted-quarantine))]
+        [state' [(cond-> {:event :dao.engine/step-failed
+                          :tick tick
+                          :generation generation
+                          :reason :execution-failed}
+                   quarantine?
+                   (assoc :buffer write-buf :quarantined? true))]])
+
+      (nil? status)
+      [state [{:event :dao.engine/refused :reason :missing-completion-status
+               :tick tick :request-id request-id}]]
+
+      (not (#{:ok :completed :dao.nao.wgpu/completed} status))
+      [state [{:event :dao.engine/refused :reason :invalid-completion-status
+               :status status :tick tick :request-id request-id}]]
+
+      (and (some? acceptance) (not= :accepted acceptance))
+      [state [{:event :dao.engine/refused :reason :unknown-acceptance
+               :acceptance acceptance :tick tick :request-id request-id}]]
+
+      :else
+      (let [values (if (vector? result) (mapv f32 result) nil)
+            fin (check-finite-field values)]
+        (cond
+          (not= :ok (:status fin))
+          (let [write-buf (:write-buffer pending)
+                            (assoc-in [:buffers :buf/a :state] :needs-restore)
+                            (assoc-in [:buffers :buf/a :gpu-resident?] false))
+                        (let [c (:custody state)
+                              next-rev (word/add (get-in c [:buffers :buf/a :revision] word/one) word/one)
+                              reset-bufs (into {}
+                                               (map (fn [[id buf]]
+                                                      (if (= id :buf/a)
+                                                        [id (assoc buf
+                                                                   :state :needs-restore
+                                                                   :tick cp-tick
+                                                                   :revision next-rev
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})]
+                                                        [id (assoc buf
+                                                                   :state :free
+                                                                   :tick nil
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})])))
+                                               (:buffers c))]
+                          (-> c
+                              (assoc :active-read :buf/a)
+                              (assoc :buffers reset-bufs))))
+             buf-rev (get-in custody' [:buffers :buf/a :revision])
+             existing-cp-rev (get-in state [:published cp-rev-key])
+             cp-rev (assoc (or existing-cp-rev
+                               {:revision cp-rev-key
+                                :field-id field-id
+                                :tick cp-tick
+                                :generation (:generation cp)
+                                :source-generation (:source-generation cp)
+                                :backend (:backend cp)
+                                :values (:values cp)
+                                :digest (:digest cp)
+                                :leases #{}
+(defn- tick-input
+  "Build a valid :complete tick submission map."
+  ([tick wind] (tick-input tick wind 1))
+  ([tick wind source-gen]
+   {:tick tick
+    :source-retention :complete
+    :source-generation source-gen
+    :inputs {:wind wind}}))
+
+
+(defn- run-cpu-tick
+  "Submit one tick and immediately feed back its correlated CPU result fact."
+  ([state tick wind] (run-cpu-tick state tick wind (or (:source-generation state) 1)))
+  ([state tick wind source-gen]
+   (let [[s1 dispatch-events] (engine/submit-tick state (tick-input tick wind source-gen))
+         pending (:pending-step s1)]
+     (if (nil? pending)
+       [s1 dispatch-events]
+       (let [prev (engine/current-values s1)
+             next-vals (engine/advect-step-cpu
+                         prev
+                         {:step (get-in s1 [:stage :step])
+                          :drag (get-in s1 [:stage :kernel :parameters :drag])
+                          :wind wind
+                          :boundary (get-in s1 [:stage :boundary])})
+             [s2 fact-events] (engine/apply-result-fact
+                                s1
+                                {:tick (:tick pending)
+                                 :field-id (:field-id pending)
+                                 :generation (:generation pending)
+                                 :request-id (:request-id pending)
+                                 :status :completed
+                                 :acceptance :accepted
+                                 :result next-vals})]
+         [s2 (into dispatch-events fact-events)])))))
+
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/b)))
+              ;; The physical expectation of BOTH buffers is untouched by CPU ticks.
+              _ (is (= [1 0] (gpu-revision s2 :buf/a)))
+              _ (is (= [1 0] (gpu-revision s2 :buf/b)))
+              [s3 _] (engine/switch-backend s2 :wgpu caps)
+              _ (is (= :needs-restore (get-in s3 [:custody :buffers read-id :state])))
+              ;; The host restores the CPU-written active buffer with one physical patch.
+              read-expected (gpu-revision s3 read-id)
+              patch (patch-buffer-command {:epoch 1 :request [6 0] :id read-id
+                                           :generation (if (= :buf/a read-id) 1 2)
+                                           :expected-revision read-expected
+                                           :next-revision (word/add read-expected word/one)
+                                           :size [32 0]})
+              [m2 patch-traces] (mock-execute-commands m1 [patch] {})
+              _ (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                                    (mapcat :facts (apply concat patch-traces)))))
+              _ (is (= [2 0] (mock-buffer-revision m2 read-id)))
+              ;; The host patched a buffer it had allocated itself, so it reports
+              ;; the revision the restore left on the device.
+              [s4 ev-confirm] (engine/confirm-restore
+                                s3 {:restored-revision (word/add read-expected word/one)})
+              _ (is (= :dao.engine/restore-confirmed (:event (first ev-confirm))))
+              _ (is (= [2 0] (:gpu-revision (first ev-confirm))))
+              ;; Custody's physical revision now matches the device exactly.
+              _ (is (= (mock-buffer-revision m2 read-id) (gpu-revision s4 read-id)))
+              _ (is (= (mock-buffer-revision m2 write-id) (gpu-revision s4 write-id)))
+              [s5 ev-dispatch] (engine/submit-tick s4 (tick-input (inc cpu-ticks) 1.0))
+              _ (is (= :dao.engine/step-dispatched (:event (first ev-dispatch))))
+              _ (is (= read-id (:read-buffer (first ev-dispatch))))
+              _ (is (= write-id (:write-buffer (first ev-dispatch))))
+              ;; Compile the pass from custody's PHYSICAL revisions and execute it
+              ;; against the same post-restore mock.
+              cpu-ref (engine/advect-step-cpu (engine/current-values s5)
+                                              {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+              read-rev (gpu-revision s5 read-id)
+              write-expected (gpu-revision s5 write-id)
+              write-next (word/add write-expected word/one)
+              pass (advect-command-batch {:epoch 1 :start-request [2 0] :read-revision read-rev
+                                          :expected-revision write-expected :next-revision write-next
+                                          :read-buffer read-id :write-buffer write-id
+                                          :domain-count 4 :byte-size [32 0]})
+              rb-req (:dao.nao.wgpu/request (nth pass 6))
+              [m3 pass-traces] (mock-execute-commands m2 [(nth pass 5) (nth pass 6)]
+                                                      {rb-req {:readback-data (f32-values->readback-b64 cpu-ref)}})
+              events (mapcat :facts (apply concat pass-traces))]
+          (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) events))
+          (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) events)))
+          (is (some #(= :dao.nao.wgpu/completed (:dao.nao.wgpu/event %)) events))
+          (is (= write-next (mock-buffer-revision m3 write-id)))
+          (let [pending (:pending-step s5)
+                rb-fact (mock-fact pass-traces :dao.nao.wgpu/readback-ready rb-req 1)
+                _ (is (some? rb-fact))
+                result (some-> rb-fact :dao.nao.wgpu/data readback-b64->f32-values)
+                [s6 ev-ok] (engine/apply-result-fact
+                             s5 {:tick (:tick pending) :field-id (:field-id pending)
+                                 :generation (:generation pending) :request-id (:request-id pending)
+                                 (:dao.nao.wgpu/request (nth stale 5)) 1))))
+      ;; A malformed reported revision is refused and leaves the restore pending.
+      (let [[s6 ev-bad] (engine/confirm-restore s3 {:restored-revision [0 0]})]
+        (is (= :invalid-restored-revision (:reason (first ev-bad))))
+        (is (= s3 s6))
+        (is (= :needs-restore (get-in s6 [:custody :buffers :buf/a :state]))))))
+
+  (testing "From a CPU-only open the first :wgpu dispatch compiles against fresh device revisions"
+    (let [caps {:epoch 1 :wgpu-available? true :exact-f32-parity? true}
+          s0 (:state (engine/open-stage (assoc base-stage :mode :exact :backend :cpu)
+                                        initial-particles {:wgpu-available? false}))
+          _ (is (= :cpu (:backend s0)))
+          [s1 _] (run-cpu-tick s0 1 1.0)
+          _ (is (= [2 0] (get-in s1 [:custody :buffers :buf/b :revision])))
+          [s2 _] (engine/switch-backend s1 :wgpu caps)
+          ;; One CPU tick made :buf/b the CPU-written active buffer; :buf/a is free.
+          read-id (get-in s2 [:custody :active-read])
+          _ (is (= :buf/b read-id))
+          write-id (if (= :buf/a read-id) :buf/b :buf/a)
+          _ (is (= :needs-restore (get-in s2 [:custody :buffers read-id :state])))
+          ;; Nothing was ever on the device: the host materializes everything fresh,
+          ;; and the active buffer's :put at [1 0] IS the restore.
+          seed (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                      :expected-revision [1 0] :next-revision [2 0]
+                                      :domain-count 4 :byte-size [32 0]})
+          [m1 _] (mock-execute-commands (mock/open 1) (subvec seed 0 5) {})
+          [s3 ev-confirm] (engine/confirm-restore s2)
+          _ (is (= :dao.engine/restore-confirmed (:event (first ev-confirm))))
+          ;; A buffer never seen on the device is restored AT [1 0]; the
+          ;; confirmation adds no revision of its own.
+          _ (is (= [1 0] (gpu-revision s3 read-id)))
+          _ (is (= [1 0] (mock-buffer-revision m1 read-id)))
+          _ (is (= [1 0] (gpu-revision s3 write-id)))
+          [s4 ev-dispatch] (engine/submit-tick s3 (tick-input 2 1.0))
+          _ (is (= :dao.engine/step-dispatched (:event (first ev-dispatch))))
+          _ (is (= read-id (:read-buffer (first ev-dispatch))))
+          _ (is (= write-id (:write-buffer (first ev-dispatch))))
+          cpu-ref (engine/advect-step-cpu (engine/current-values s4)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          pass (advect-command-batch {:epoch 1 :start-request [2 0]
+                                      :read-revision (gpu-revision s4 read-id)
+                                      :expected-revision (gpu-revision s4 write-id)
+                                      :next-revision (word/add (gpu-revision s4 write-id) word/one)
+                                      :read-buffer read-id :write-buffer write-id
+                                      :domain-count 4 :byte-size [32 0]})
+          rb-req (:dao.nao.wgpu/request (nth pass 6))
+          [m3 pass-traces] (mock-execute-commands m1 [(nth pass 5) (nth pass 6)]
+                                                  {rb-req {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          events (mapcat :facts (apply concat pass-traces))
+          pending (:pending-step s4)
+          rb-fact (mock-fact pass-traces :dao.nao.wgpu/readback-ready rb-req 1)
+          _ (is (some? rb-fact))
+          result (some-> rb-fact :dao.nao.wgpu/data readback-b64->f32-values)]
+      (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) events))
+      (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) events)))
+      (is (= [2 0] (mock-buffer-revision m3 write-id)))
+      (let [[_ ev-ok] (engine/apply-result-fact
+                        s4 {:tick (:tick pending) :field-id (:field-id pending)
+                            :generation (:generation pending) :request-id (:request-id pending)
+                            :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+        (is (= :dao.engine/revision-published (:event (first ev-ok))))))))
+
+==> .cpcache/2276128749.cp <==
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+==> .cpcache/2410757473.cp <==
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+==> .cpcache/2770481537.cp <==
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2
+==> .cpcache/3246607206.cp <==
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+==> .cpcache/363111149.cp <==
+src/cljc:src/clj:test:resources:/Users/sto/.m2/repository/com/cognitect/transit-clj/1.0.333/transit-clj-1.0.333.jar:/Users/sto/.m2/repositor
+==> .cpcache/3644903311.cp <==
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+==> .cpcache/3936417337.cp <==
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+==> .cpcache/4183786633.cp <==
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+==> .cpcache/868029096.cp <==
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+-rw-r--r--@ 1 sto  staff   4102 Dec 27 02:23 collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.prompt.md
+-rw-r--r--@ 1 sto  staff  90389 Dec 27 02:23 collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.stdout.log
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3246607206.cp)" clojure.main -e "(require '"'dao.engine-test)(clojure.test/run-tests 'dao.engine-test)\" ; git diff --check f9a2075de 2>/dev/null && echo clean; git diff f9a2075de 2>/dev/null | grep -E '"'^diff |''^@@|''^'"\\+.*(gpu-revision|:pins|submitted-readers|:stale)' | head -95" in /Users/sto/workspace/datomworld-p4-r7-readiness
+exec
+/bin/zsh -lc "sed -n '10,74p;185,217p;1740,1788p' test/dao/engine_test.cljc; sed -n '1286,1306p;545,565p' src/cljc/dao/engine.cljc; cat collab/dao-postgraphics/1798354000*prompt.md | tail -13" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+            [yang.postgraphics.wgpu.compute :as compute]))
+
+
+(def base-stage
+  {:dao.engine.simulation/stage :sim/evolve
+   :input :stream/physics
+   :clock :clock/physics
+   :retention :complete
+   :source-generation 1
+   :step [1 120]
+   :initial :field/seeded
+   :seed 17
+   :domain [:particles 4]
+   :boundary :wrap
+   :precision :f32
+   :kernel {:definition :hash/advect :parameters {:drag 0.03}}
+   :inputs {:wind :field/wind}
+   :output :field/dust
+   :mode :exact
+   :backend :cpu})
+
+
+(def initial-particles
+  ;; 4 particles: [pos0 vel0 pos1 vel1 pos2 vel2 pos3 vel3]
+  ;; Note: particle 2 (99.9, +20.0) wraps past 100.0 and particle 3 (0.05, -15.0)
+  ;; wraps below 0.0 on the very first tick at dt = 1/120.
+  [1.0 12.0 25.5 -4.0 99.9 20.0 0.05 -15.0])
+
+
+(defn- tick-input
+  "Build a valid :complete tick submission map."
+  ([tick wind] (tick-input tick wind 1))
+  ([tick wind source-gen]
+   {:tick tick
+    :source-retention :complete
+    :source-generation source-gen
+    :inputs {:wind wind}}))
+
+
+(defn- run-cpu-tick
+  "Submit one tick and immediately feed back its correlated CPU result fact."
+  ([state tick wind] (run-cpu-tick state tick wind (or (:source-generation state) 1)))
+  ([state tick wind source-gen]
+   (let [[s1 dispatch-events] (engine/submit-tick state (tick-input tick wind source-gen))
+         pending (:pending-step s1)]
+     (if (nil? pending)
+       [s1 dispatch-events]
+       (let [prev (engine/current-values s1)
+             next-vals (engine/advect-step-cpu
+                         prev
+                         {:step (get-in s1 [:stage :step])
+                          :drag (get-in s1 [:stage :kernel :parameters :drag])
+                          :wind wind
+                          :boundary (get-in s1 [:stage :boundary])})
+             [s2 fact-events] (engine/apply-result-fact
+                                s1
+                                {:tick (:tick pending)
+                                 :field-id (:field-id pending)
+                                 :generation (:generation pending)
+                                 :request-id (:request-id pending)
+                                 :status :completed
+                                 :acceptance :accepted
+                                 :result next-vals})]
+         [s2 (into dispatch-events fact-events)])))))
+
+(defn- gpu-revision
+  "The physical WGPU boundary revision a compiled pass must name for buf-id. A
+   buffer the engine has not yet seen on the device in this epoch materializes
+   at [1 0] (the boundary creates every fresh buffer there)."
+  [state buf-id]
+  (or (get-in state [:custody :buffers buf-id :gpu-revision]) word/one))
+
+
+(defn- mock-buffer-revision
+  "The revision the deterministic mock boundary currently holds for a buffer."
+  [mock buf-id]
+  (get-in mock [:boundary :backings (get-in mock [:boundary :resources buf-id]) :revision]))
+
+
+(defn- patch-buffer-command
+  "The host's physical restore of an existing device buffer: one :patch taking it
+   from expected-revision to its successor (the boundary enforces next =
+   expected + 1)."
+  [{:keys [epoch request id generation expected-revision next-revision size]}]
+  (command/normalize
+    {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+     :dao.nao.wgpu/epoch epoch
+     :dao.nao.wgpu/request request
+     :dao.nao.wgpu/id id
+     :dao.nao.wgpu/action :patch
+     :dao.nao.wgpu/kind :buffer
+     :dao.nao.wgpu/generation generation
+     :dao.nao.wgpu/expected-revision expected-revision
+     :dao.nao.wgpu/next-revision next-revision
+     :dao.nao.wgpu/offset word/zero
+     :dao.nao.wgpu/data (bytes/alloc (first size))}))
+
+
+              write-id (if (= :buf/a read-id) :buf/b :buf/a)
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/a)))
+              _ (is (= [1 0] (mock-buffer-revision m1 :buf/b)))
+              ;; The physical expectation of BOTH buffers is untouched by CPU ticks.
+              _ (is (= [1 0] (gpu-revision s2 :buf/a)))
+              _ (is (= [1 0] (gpu-revision s2 :buf/b)))
+              [s3 _] (engine/switch-backend s2 :wgpu caps)
+              _ (is (= :needs-restore (get-in s3 [:custody :buffers read-id :state])))
+              ;; The host restores the CPU-written active buffer with one physical patch.
+              read-expected (gpu-revision s3 read-id)
+              patch (patch-buffer-command {:epoch 1 :request [6 0] :id read-id
+                                           :generation (if (= :buf/a read-id) 1 2)
+                                           :expected-revision read-expected
+                                           :next-revision (word/add read-expected word/one)
+                                           :size [32 0]})
+              [m2 patch-traces] (mock-execute-commands m1 [patch] {})
+              _ (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                                    (mapcat :facts (apply concat patch-traces)))))
+              _ (is (= [2 0] (mock-buffer-revision m2 read-id)))
+              ;; The host patched a buffer it had allocated itself, so it reports
+              ;; the revision the restore left on the device.
+              [s4 ev-confirm] (engine/confirm-restore
+                                s3 {:restored-revision (word/add read-expected word/one)})
+              _ (is (= :dao.engine/restore-confirmed (:event (first ev-confirm))))
+              _ (is (= [2 0] (:gpu-revision (first ev-confirm))))
+              ;; Custody's physical revision now matches the device exactly.
+              _ (is (= (mock-buffer-revision m2 read-id) (gpu-revision s4 read-id)))
+              _ (is (= (mock-buffer-revision m2 write-id) (gpu-revision s4 write-id)))
+              [s5 ev-dispatch] (engine/submit-tick s4 (tick-input (inc cpu-ticks) 1.0))
+              _ (is (= :dao.engine/step-dispatched (:event (first ev-dispatch))))
+              _ (is (= read-id (:read-buffer (first ev-dispatch))))
+              _ (is (= write-id (:write-buffer (first ev-dispatch))))
+              ;; Compile the pass from custody's PHYSICAL revisions and execute it
+              ;; against the same post-restore mock.
+              cpu-ref (engine/advect-step-cpu (engine/current-values s5)
+                                              {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+              read-rev (gpu-revision s5 read-id)
+              write-expected (gpu-revision s5 write-id)
+              write-next (word/add write-expected word/one)
+              pass (advect-command-batch {:epoch 1 :start-request [2 0] :read-revision read-rev
+                                          :expected-revision write-expected :next-revision write-next
+                                          :read-buffer read-id :write-buffer write-id
+                                          :domain-count 4 :byte-size [32 0]})
+              rb-req (:dao.nao.wgpu/request (nth pass 6))
+              [m3 pass-traces] (mock-execute-commands m2 [(nth pass 5) (nth pass 6)]
+                                                      {rb-req {:readback-data (f32-values->readback-b64 cpu-ref)}})
+              events (mapcat :facts (apply concat pass-traces))]
+          (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) events))
+          (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) events)))
+        (some #(or (seq (:leases %)) (seq (:submitted-readers %)))
+              (vals (:published state))))))
+
+
+(defn- buffer-matches-revision?
+  ([state entry] (buffer-matches-revision? state entry false))
+  ([state entry require-residency?]
+   (let [custody (:custody state)
+         buf-id (:buffer entry)
+         buf (get-in custody [:buffers buf-id])]
+     (boolean
+       (and buf
+            (= (:epoch custody) (:buffer-epoch entry))
+            (= (:revision buf) (:buffer-revision entry))
+            (= (:tick buf) (:tick entry))
+            (= :readable (:state buf))
+            (or (not require-residency?) (:gpu-resident? buf)))))))
+
+
+(defn acquire-reader-lease
+  "Pin revision [field-id tick] under lease-id.
+                                                        [id (assoc buf
+                                                                   :state :free
+                                                                   :tick nil
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
+                                                                   :submitted-readers #{})])))
+                                               (:buffers c))]
+                          (-> c
+                              (assoc :active-read :buf/a)
+                              (assoc :buffers reset-bufs))))
+             buf-rev (get-in custody' [:buffers :buf/a :revision])
+             existing-cp-rev (get-in state [:published cp-rev-key])
+             cp-rev (assoc (or existing-cp-rev
+                               {:revision cp-rev-key
+                                :field-id field-id
+                                :tick cp-tick
+                                :generation (:generation cp)
+                                :source-generation (:source-generation cp)
+                                :backend (:backend cp)
+                                :values (:values cp)
+- P1-2 (recover-device leaves prior-epoch :submitted-readers in :published): new-epoch recovery clears :submitted-readers on every published entry; CPU leases survive; regression added.
+- P1-3 (physical vs logical revision divergence across :wgpu -> :cpu -> :wgpu same-epoch switches): DESIGN CHOICE — decoupled physical GPU revision from logical content revision. Each custody buffer now carries :revision (logical content revision advanced by every commit, CPU or WGPU; leases/readers match against it, semantics unchanged) and :gpu-revision (physical WGPU boundary revision advanced only by a WGPU commit, a confirmed WGPU submission, or a confirmed restore). Compiled passes must name :gpu-revision. confirm-restore gained an optional arg: (confirm-restore state) assumes the simple protocol (unobserved buffer materialized fresh at [1 0]; observed at r advances to r+1); (confirm-restore state {:restored-revision r}) lets the host report what it did; malformed value refused :invalid-restored-revision; restore-confirmed event reports recorded :gpu-revision; mismatch fails closed (boundary refuses next dispatch :stale -> quarantine). The exact-mode-switch regression now compiles the pass from :gpu-revision and executes it against the mock for 1, 2 and 3 CPU ticks; a negative control shows the logical revision is refused :stale. The fix round chose decoupling over epoch fencing (no non-loss epoch transition exists; fencing would change exact-mode switch semantics).
+- P2-1 (:lost unhandled): :lost and :dao.nao.wgpu/lost in :status or :acceptance quarantine the write buffer with reason :device-lost and halt the stage; correlation checked first.
+- P2-2 (switch-backend visual-mode capability gap / exact switch while quarantined): switch-backend refuses :wgpu with :gpu-unavailable in both modes unless :wgpu-available? is declared (omitted counts unavailable, as in open-stage); :exact switch refused :quarantine-requires-epoch-recovery while quarantined.
+- P3-1: vacuous :leases assertion now reads :pins.
+- Tests: 4 new deftests (one each P1-1, P1-2, P2-1, P2-2) + extended P1-3 regression; helper advect-command-batch gained optional :read-buffer/:write-buffer roles. Red-baseline on unfixed engine: 98 failures. Green: JVM 34 tests / 1,153 assertions; Dart +34 passed; Node 34/1,153.
+
+Orchestrator verification:
+- JVM: 34 tests, 1,153 assertions, 0 failures, 0 errors (R12 was 30/916).
+- clj-kondo 0/0; cljstyle exit 0; git diff --check exit 0; git diff --exit-code f9a2075de -- native/jolt-wgpu/ exit 0.
+- Worker ran Dart (bb src/dev/cljd_agg.clj --only dao.engine-test -> +34 All tests passed) and Node (30/916 -> 34/1,153) too.
+
+Please inspect the diff vs f9a2075de (src/cljc/dao/engine.cljc, test/dao/engine_test.cljc), independently verify all six second-opinion findings are resolved with zero regressions (run your own adversarial probes, including the P1-1 stale-retire probe, the P1-2 recover-device probe, the P1-3 CPU-switch mock pass, :lost, switch-backend cases), judge the P1-3 design choice (decoupled :gpu-revision + optional restored-revision) and the worker-added liveness probe in stream-descriptor (earth-moon file? no — this is engine; ignore), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md` (allowed; read-only otherwise).
+
+ succeeded in 12991ms:
+Loading initial Timbre config from: :default
+
+Testing dao.engine-test
+
+Ran 34 tests containing 1153 assertions.
+0 failures, 0 errors.
+{:test 34, :pass 1153, :fail 0, :error 0, :type :summary}
+clean
+diff --git a/src/cljc/dao/engine.cljc b/src/cljc/dao/engine.cljc
+@@ -29,6 +29,27 @@
+@@ -39,15 +60,7 @@
+@@ -66,12 +79,7 @@
+@@ -295,6 +303,12 @@
+@@ -321,6 +335,14 @@
+@@ -375,20 +397,43 @@
++   readers match against. :gpu-revision is the PHYSICAL WGPU boundary revision and
++                     :gpu-revision (when gpu? word/one)
++                     :gpu-resident? (boolean gpu?) :pins #{} :submitted-readers #{}}
++                     :gpu-revision nil
++                     :gpu-resident? false :pins #{} :submitted-readers #{}}}})
++(defn- gpu-revision-written
++  (update-in custody [:buffers buf-id :gpu-revision]
+@@ -396,7 +441,7 @@
++           (empty? (:pins buf))
+@@ -404,9 +449,9 @@
++             (empty? (:pins buf))
+@@ -418,7 +463,7 @@
++                                          (empty? (:pins buf))
+@@ -433,7 +478,7 @@
++                                    :tick nil :gpu-revision nil :gpu-resident? false :pins #{} :submitted-readers #{}}))]
+@@ -441,17 +486,42 @@
++   always advances (every commit is new content). The physical :gpu-revision
++                     (cond-> gpu? (gpu-revision-written write-id)))]
++        (gpu-revision-written write-id))))
+@@ -470,44 +540,52 @@
++    (or (some #(or (seq (:pins %)) (seq (:submitted-readers %)))
++             (update-in [:custody :buffers buf-id :pins] conj [revision lease-id]))
+@@ -523,16 +601,19 @@
++          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :pins]) pin)
++                       (-> (update-in [:custody :buffers buf-id :pins] disj pin)
+@@ -543,14 +624,18 @@
++   lease :pins, so the same reader-id on another revision naming the same buffer
++             (update-in [:custody :buffers buf-id :submitted-readers] conj [revision reader-id]))
+@@ -564,20 +649,26 @@
++          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :submitted-readers]) registered)
++                       (-> (update-in [:custody :buffers buf-id :submitted-readers] disj registered)
+@@ -657,9 +748,11 @@
+@@ -689,7 +782,10 @@
+@@ -743,6 +839,16 @@
+@@ -769,6 +875,29 @@
+@@ -791,6 +920,8 @@
+@@ -807,15 +938,41 @@
+@@ -834,9 +991,13 @@
+@@ -845,25 +1006,51 @@
+@@ -877,7 +1064,7 @@
+@@ -885,7 +1072,7 @@
+@@ -900,28 +1087,34 @@
+@@ -1038,7 +1231,13 @@
++     quarantine, and retires every published :submitted-readers registration
+@@ -1067,23 +1266,29 @@
++                                                                   :pins #{}
++                                                                   :pins #{}
+@@ -1118,19 +1323,91 @@
++                                                    [k (assoc rev :submitted-readers #{})]))
++   :gpu-revision. The one-argument form assumes the simple protocol: a buffer the
++   engine has not observed on the device in this epoch (:gpu-revision nil) is
++   dispatch :stale, which quarantines."
++       (let [observed (:gpu-revision buf)
++                          (assoc-in [:buffers read-id :gpu-revision] gpu-rev))]
++            :gpu-revision gpu-rev}]])))))
+@@ -1168,12 +1445,19 @@
+@@ -1188,14 +1472,31 @@
+@@ -1221,11 +1522,12 @@
+@@ -1241,7 +1543,9 @@
+diff --git a/src/cljc/yang/postgraphics/wgpu/compute.cljc b/src/cljc/yang/postgraphics/wgpu/compute.cljc
+@@ -220,25 +220,59 @@
++                    {:reason :stale-epoch
+diff --git a/test/dao/engine_test.cljc b/test/dao/engine_test.cljc
+@@ -5,6 +5,8 @@
+@@ -71,6 +73,148 @@
++(defn- gpu-revision
++  (or (get-in state [:custody :buffers buf-id :gpu-revision]) word/one))
+@@ -451,7 +595,11 @@
+@@ -507,7 +655,7 @@
++      (is (empty? (get-in s3 [:custody :buffers :buf/a :pins])))
+@@ -559,7 +707,13 @@
+@@ -749,9 +903,9 @@
+@@ -1050,3 +1204,1674 @@
++                   (get-in s7 [:custody :buffers :buf/b :pins])))
++                   (get-in s8 [:custody :buffers :buf/b :pins])))
++        (compute/enqueue s0 :compute {:dao.nao.wgpu/epoch 1 :kind :compute :id :stale})
++  (testing "Physical GPU revision stays in step with the device across a same-epoch :wgpu -> :cpu -> :wgpu round trip: the compiled pass executes, never :stale"
++              _ (is (= [1 0] (gpu-revision s2 :buf/a)))
++              _ (is (= [1 0] (gpu-revision s2 :buf/b)))
++              read-expected (gpu-revision s3 read-id)
++              _ (is (= [2 0] (:gpu-revision (first ev-confirm))))
++              _ (is (= (mock-buffer-revision m2 read-id) (gpu-revision s4 read-id)))
++              _ (is (= (mock-buffer-revision m2 write-id) (gpu-revision s4 write-id)))
++              read-rev (gpu-revision s5 read-id)
++              write-expected (gpu-revision s5 write-id)
++          (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) events))
++            (is (= (mock-buffer-revision m3 write-id) (gpu-revision s6 write-id))))))))
++  (testing "Compiling the pass from the LOGICAL custody revision after CPU execution is refused :stale (the divergence the physical revision removes)"
+
+codex
+The JVM suite passed all 1,153 assertions. I’m now checking two cases beyond the regressions — reusing a reader ID after recovery and forwarding a stale mock refusal with explicit submission evidence.
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3246607206.cp)" clojure.main -e '"'(require '\\''dao.engine-test)(in-ns '\\''dao.engine-test)
+(def caps8 {:epoch 1 :wgpu-available? true :exact-f32-parity? true})
+(def a8 (:state (engine/open-stage (assoc base-stage :backend :wgpu :buffer-budget 2) initial-particles caps8)))
+(defn step8 [s] (first (run-cpu-tick s (:next-expected-tick s) 1.0)))
+(defn reg8 [s t] (first (engine/register-submitted-reader s [:field/dust t] :display)))
+(defn late8 [s] (first (engine/retire-submitted-reader s [:field/dust 0] :display)))
+(defn reason8 [x] (-> x second first :reason))
+(defn disp8 [s] (first (engine/submit-tick s (tick-input (:next-expected-tick s) 1.0))))
+(let [s (-> a8 step8 step8 (reg8 2) step8)]
+(println :stale (= s (late8 s)) (reason8 (engine/submit-tick (late8 s) (tick-input 4 1.0)))))
+(let [old (-> a8 (reg8 0) step8 (reg8 1) (engine/acquire-reader-lease [:field/dust 1] :cpu) first)
+fresh (-> old (engine/recover-device 2) first engine/confirm-restore first)
+new (-> fresh (reg8 0) step8) late (late8 new)]
+(println :recovery (map (juxt :tick :submitted-readers :leases) (vals (:published fresh))))
+(println :replay-lease (get-in new [:published [:field/dust 1] :leases]))
+(println :epoch-aba (map #(engine/can-reuse-buffer? % :buf/a) [new late]) (:write-buffer (:pending-step (disp8 late)))))
+(doseq [k [:status :acceptance] v [:lost :dao.nao.wgpu/lost]]
+(let [s (disp8 a8) f (assoc (:pending-step s) k v) [q ev] (engine/apply-result-fact s f)]
+(println k v (= s (first (engine/apply-result-fact s (assoc f :request-id [99 0])))) (:reason (first ev)) (:status q) (:pending-step q) (get-in q [:custody :buffers :buf/b :state]) (reason8 (engine/switch-backend q :cpu caps8)))))
+(doseq [mode [:visual :exact] cap [{} {:wgpu-available? false} caps8]]
+(let [s (:state (engine/open-stage (assoc base-stage :mode mode) initial-particles {})) x (engine/switch-backend s :wgpu cap)] (println mode cap (reason8 x) (:backend (first x)))))
+'" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 3119ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x13c02cec "dao.engine-test"]
+#'dao.engine-test/caps8
+#'dao.engine-test/a8
+#'dao.engine-test/step8
+#'dao.engine-test/reg8
+#'dao.engine-test/late8
+#'dao.engine-test/reason8
+#'dao.engine-test/disp8
+:stale true :buffers-pinned
+:recovery ([0 #{} #{}] [1 #{} #{:cpu}])
+:replay-lease #{}
+:epoch-aba (false true) :buf/a
+:status :lost true :device-lost :halted-quarantine nil :quarantined :quarantine-requires-epoch-recovery
+:status :dao.nao.wgpu/lost true :device-lost :halted-quarantine nil :quarantined :quarantine-requires-epoch-recovery
+:acceptance :lost true :device-lost :halted-quarantine nil :quarantined :quarantine-requires-epoch-recovery
+:acceptance :dao.nao.wgpu/lost true :device-lost :halted-quarantine nil :quarantined :quarantine-requires-epoch-recovery
+:visual {} :gpu-unavailable :cpu
+:visual {:wgpu-available? false} :gpu-unavailable :cpu
+:visual {:epoch 1, :wgpu-available? true, :exact-f32-parity? true} nil :wgpu
+:exact {} :gpu-unavailable :cpu
+:exact {:wgpu-available? false} :gpu-unavailable :cpu
+:exact {:epoch 1, :wgpu-available? true, :exact-f32-parity? true} nil :wgpu
+
+exec
+/bin/zsh -lc "sed -n '101,169p;1827,1844p' test/dao/engine_test.cljc; sed -n '564,602p;1192,1226p' src/cljc/dao/engine.cljc; rg -n 'reader-id|submitted reader' docs/design | head -18" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+(defn- advect-command-batch
+  "Lower one engine field-step onto the closed command vocabulary: program, four
+   buffers, the compute pass and its readback. Request ids run sequentially from
+   start-request; the write buffer advances expected-revision -> next-revision and
+   the readback sources that same next-revision. Buffer creation order fixes the
+   boundary generations referenced by the pass (read 1, write 2, params 3, wind 4).
+   read-buffer/write-buffer select which field buffer plays each role (default
+   :buf/a -> :buf/b), so a pass can be compiled for either ping-pong direction."
+  [{:keys [epoch start-request read-revision expected-revision next-revision domain-count byte-size
+           read-buffer write-buffer]
+    :or {read-buffer :buf/a write-buffer :buf/b}}]
+  (let [req (fn [i] (word/add start-request (word/from-number i)))
+        generation {:buf/a 1 :buf/b 2}]
+    [(compute/compile-program {:epoch epoch :request (req 0)
+                               :id :prog/advect :wgsl (compute/advect-wgsl 64)})
+     (compute/compile-buffer {:epoch epoch :request (req 1) :id :buf/a
+                              :size byte-size :usage #{:storage :copy-src :copy-dst}
+                              :data (bytes/alloc (first byte-size)) :next-revision [1 0]})
+     (compute/compile-buffer {:epoch epoch :request (req 2) :id :buf/b
+                              :size byte-size :usage #{:storage :copy-src :copy-dst}
+                              :next-revision [1 0]})
+     (compute/compile-buffer {:epoch epoch :request (req 3) :id :buf/params
+                              :size [32 0] :usage #{:uniform :copy-dst}
+                              :data (bytes/alloc 32) :next-revision [1 0]})
+     (compute/compile-buffer {:epoch epoch :request (req 4) :id :buf/wind
+                              :size [16 0] :usage #{:storage :copy-dst}
+                              :data (bytes/alloc 16) :next-revision [1 0]})
+     (compute/compile-field-step
+       {:epoch epoch :request (req 5) :program :prog/advect
+        :domain-count domain-count :workgroup-size 64
+        :read-buffer {:resource read-buffer :generation (generation read-buffer) :revision read-revision}
+        :write-buffer {:resource write-buffer :generation (generation write-buffer)
+                       :dao.nao.wgpu/expected-revision expected-revision
+                       :dao.nao.wgpu/next-revision next-revision}
+        :uniform-buffer {:resource :buf/params :generation 3 :revision [1 0]}
+        :wind-buffer {:resource :buf/wind :generation 4 :revision [1 0]}})
+     (compute/compile-readback
+       {:epoch epoch :request (req 6)
+        :source {:resource write-buffer :generation (generation write-buffer)
+                 :revision next-revision :size byte-size}})]))
+
+
+(defn- mock-execute-commands
+  "Execute commands against the mock, applying per-command evidence options keyed
+   by the command's request id. Returns [final-mock traces]."
+  [mock commands options-by-request]
+  (reduce (fn [[m ts] cmd]
+            (let [opts (get options-by-request (:dao.nao.wgpu/request cmd) {})
+                  [m' tr] (mock/execute m cmd opts)]
+              [m' (conj ts tr)]))
+          [mock []]
+          commands))
+
+
+(defn- mock-fact
+  "The first fact with the given event correlated to the scheduled request and
+   fencing epoch across all mock traces, or nil. Evidence stamped with any other
+   request or epoch is ignored, so a mis-correlated completion can never be
+   consumed as the step's result."
+  [traces event request epoch]
+  (some (fn [f]
+          (when (and (= event (:dao.nao.wgpu/event f))
+                     (= request (:dao.nao.wgpu/request f))
+                     (= epoch (:dao.nao.wgpu/epoch f)))
+            f))
+        (mapcat :facts (apply concat traces))))
+
+
+(defn- run-batch-to-failure
+          [s5 _] (engine/submit-tick s4 (tick-input 3 1.0))
+          ;; The pre-R13 host contract compiled from the logical custody :revision.
+          a-logical (get-in s5 [:custody :buffers :buf/a :revision])
+          b-logical (get-in s5 [:custody :buffers :buf/b :revision])
+          stale (advect-command-batch {:epoch 1 :start-request [2 0] :read-revision a-logical
+                                       :expected-revision b-logical
+                                       :next-revision (word/add b-logical word/one)
+                                       :domain-count 4 :byte-size [32 0]})
+          [_ stale-traces] (mock-execute-commands m2 [(nth stale 5) (nth stale 6)] {})]
+      (is (= [2 0] b-logical))
+      (is (= [1 0] (mock-buffer-revision m2 :buf/b)))
+      (is (= :stale (:dao.nao.wgpu/reason
+                      (mock-fact stale-traces :dao.nao.wgpu/refused
+                                 (:dao.nao.wgpu/request (nth stale 5)) 1))))
+      ;; A malformed reported revision is refused and leaves the restore pending.
+      (let [[s6 ev-bad] (engine/confirm-restore s3 {:restored-revision [0 0]})]
+        (is (= :invalid-restored-revision (:reason (first ev-bad))))
+        (is (= s3 s6))
+(defn acquire-reader-lease
+  "Pin revision [field-id tick] under lease-id.
+   If the physical buffer still holds this exact [epoch revision tick], pins
+   the buffer under the [revision lease-id] pair so it cannot be reused until
+   this exact lease is released; the same lease-id held on another revision
+   naming the same buffer keeps its own pin. If the physical buffer has already
+   been reused or fenced to a new epoch, resolves the immutable retained
+   revision without returning or pinning the reused physical buffer."
+  [state revision lease-id]
+  (if-let [entry (get-in state [:published revision])]
+    ;; A lease may promise physical GPU backing only when the buffer is GPU-resident;
+    ;; a :wgpu stage therefore requires residency, while :cpu buffer access and the
+    ;; immutable retained fallback never depend on it.
+    (if (buffer-matches-revision? state entry (= :wgpu (:backend state)))
+      (let [buf-id (:buffer entry)]
+        [(-> state
+             (update-in [:published revision :leases] (fnil conj #{}) lease-id)
+             (update-in [:custody :buffers buf-id :pins] conj [revision lease-id]))
+         {:status :ok
+          :revision revision
+          :backing :buffer
+          :buffer buf-id
+          :buffer-epoch (:buffer-epoch entry)
+          :buffer-revision (:buffer-revision entry)
+          :gpu-resident? (boolean (get-in state [:custody :buffers buf-id :gpu-resident?]))
+          :values (:values entry)
+          :digest (:digest entry)
+          :lease lease-id}])
+      [(update-in state [:published revision :leases] (fnil conj #{}) lease-id)
+       {:status :ok
+        :revision revision
+        :backing :retained-immutable
+        :buffer nil
+        :values (:values entry)
+        :digest (:digest entry)
+        :lease lease-id}])
+    [state {:status :refused :reason :unknown-revision :revision revision}]))
+
+
+
+      (< tick cp-tick)
+      [state [{:event :dao.engine/refused :reason :checkpoint-regression
+               :tick tick :verified-tick cp-tick}]]
+
+      :else
+      (let [expected-digest (field-digest field-id tick (:generation entry) (:values entry))]
+        (if (not= expected-digest (:digest entry))
+          [state [{:event :dao.engine/refused :reason :checkpoint-digest-mismatch :tick tick}]]
+          (let [pruned-ticks (vec (sort (filter #(<= % tick) (keys (:retained-ticks state)))))
+                kept-retained (into {} (filter (fn [[t _]] (> t tick)) (:retained-ticks state)))
+                kept-published (into {}
+                                     (filter (fn [[[_ t] rev]]
+                                               (or (>= t tick)
+                                                   (seq (:leases rev))
+                                                   (seq (:submitted-readers rev)))))
+                                     (:published state))
+                new-cp {:tick tick
+                        :generation (:generation entry)
+                        :source-generation (:source-generation entry)
+                        :backend (:backend entry)
+                        :values (:values entry)
+                        :digest expected-digest
+                        :verified? true}
+                state' (-> state
+                           (assoc :verified-checkpoint new-cp)
+                           (assoc :retained-ticks kept-retained)
+                           (assoc :published kept-published)
+                           (assoc :history-pruned-before tick))]
+            [state' [{:event :dao.engine/checkpoint-verified
+                      :tick tick
+                      :generation (:generation entry)
+                      :digest expected-digest
+                      :pruned-ticks pruned-ticks}]]))))))
+
+docs/design/dao.postgraphics.v11.md:208:Resolve revisions through Jing content or a versioned local lease backed by recoverable inputs. Bind both samples before publishing an interpolated snapshot. A local consumer pins them before use. A remote reader needs portable content or exact reconstruction. On expiry adopt a newer complete snapshot. GPU ping-pong reads A and writes B. Apply §6.2 revision rules to buffers, publish after successful completion, and reuse A only after all snapshot leases and submitted readers retire. If both sides are pinned, allocate within budget or backpressure physics without skipping ticks. On unknown acceptance quarantine B and recover before continuing.
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3246607206.cp)" clojure.main -e '"'(require '\\''dao.engine-test)(in-ns '\\''dao.engine-test)
+(def caps8 {:epoch 1 :wgpu-available? true :exact-f32-parity? true})
+(def a8 (:state (engine/open-stage (assoc base-stage :backend :wgpu :buffer-budget 2) initial-particles caps8)))
+(defn step8 [s] (first (run-cpu-tick s (:next-expected-tick s) 1.0)))
+(defn reg8 [s t] (first (engine/register-submitted-reader s [:field/dust t] :display)))
+(defn late8 [s] (first (engine/retire-submitted-reader s [:field/dust 0] :display)))
+(defn reason8 [x] (-> x second first :reason))
+(defn disp8 [s] (first (engine/submit-tick s (tick-input (:next-expected-tick s) 1.0))))
+(def opts8 {:epoch 1 :start-request [1 0] :read-revision [1 0] :expected-revision [1 0] :next-revision [2 0] :domain-count 4 :byte-size [32 0]})
+(def m8 (first (mock-execute-commands (mock/open 1) (take 5 (advect-command-batch opts8)) {})))
+(doseq [n [1 2 3 4 5 6]]
+(let [cpu (nth (iterate step8 (first (engine/switch-backend a8 :cpu caps8))) n)
+s (first (engine/switch-backend cpu :wgpu caps8))
+r (get-in s [:custody :active-read]) w (if (= r :buf/a) :buf/b :buf/a)
+m (first (mock-execute-commands m8 [(patch-buffer-command {:epoch 1 :request [6 0] :id r :generation (if (= r :buf/a) 1 2) :expected-revision [1 0] :next-revision [2 0] :size [32 0]})] {}))]
+(doseq [mode [:physical :logical :wrong]]
+(let [d (disp8 (first (engine/confirm-restore s {:restored-revision (if (= mode :wrong) [7 0] [2 0])})))
+rev (fn [id] (if (= mode :logical) (get-in d [:custody :buffers id :revision]) (gpu-revision d id)))
+cmd (nth (advect-command-batch (assoc opts8 :read-buffer r :write-buffer w :start-request [2 0] :read-revision (rev r) :expected-revision (rev w) :next-revision (word/add (rev w) word/one))) 5)
+[mm ts] (mock-execute-commands m [cmd] {})
+f (mock-fact ts :dao.nao.wgpu/refused [7 0] 1)
+out (first (engine/apply-result-fact d (assoc (:pending-step d) :status (:dao.nao.wgpu/event f) :reason (:dao.nao.wgpu/reason f) :compute-submitted? false :write-failed? false)))]
+(println n mode (or (:dao.nao.wgpu/reason f) (mock-buffer-revision mm w)) (when f [(:status out) (engine/can-reuse-buffer? out w) (some? (:pending-step (disp8 out)))]))))
+(when (= n 1) (println :nil (second (engine/confirm-restore s {:restored-revision nil}))))))
+(let [s (-> a8 step8 (engine/acquire-reader-lease [:field/dust 1] :cpu) first (engine/recover-device 2) first engine/confirm-restore first step8 step8 (engine/verify-checkpoint 2) first)] (println :pruned (keys (:published s)) (second (engine/release-reader-lease s [:field/dust 1] :cpu))))'" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 5227ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x13c02cec "dao.engine-test"]
+#'dao.engine-test/caps8
+#'dao.engine-test/a8
+#'dao.engine-test/step8
+#'dao.engine-test/reg8
+#'dao.engine-test/late8
+#'dao.engine-test/reason8
+#'dao.engine-test/disp8
+#'dao.engine-test/opts8
+#'dao.engine-test/m8
+1 :physical [2 0] nil
+1 :logical [2 0] nil
+1 :wrong :stale [:running true true]
+:nil [{:event :dao.engine/restore-confirmed, :buffer :buf/b, :tick 1, :buffer-epoch 1, :buffer-revision [2 0], :gpu-revision [1 0]}]
+2 :physical [2 0] nil
+2 :logical :stale [:running true true]
+2 :wrong :stale [:running true true]
+3 :physical [2 0] nil
+3 :logical :stale [:running true true]
+3 :wrong :stale [:running true true]
+4 :physical [2 0] nil
+4 :logical :stale [:running true true]
+4 :wrong :stale [:running true true]
+5 :physical [2 0] nil
+5 :logical :stale [:running true true]
+5 :wrong :stale [:running true true]
+6 :physical [2 0] nil
+6 :logical :stale [:running true true]
+6 :wrong :stale [:running true true]
+:pruned ([:field/dust 2]) {:status :refused, :reason :unknown-revision, :revision [:field/dust 1]}
+
+exec
+/bin/zsh -lc "rg -n 'some\\? restored-revision|:leases #\\{|quarantine\\? \\(and gpu|:submitted-readers.*registered|:pins\\]\\)\\)\\)' src/cljc/dao/engine.cljc test/dao/engine_test.cljc | head -20; sed -n '202,214p' docs/design/dao.postgraphics.v11.md; sed -n '219,286p' src/cljc/yang/postgraphics/wgpu/compute.cljc; sed -n '638,660p' test/dao/engine_test.cljc" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+src/cljc/dao/engine.cljc:667:          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :submitted-readers]) registered)
+src/cljc/dao/engine.cljc:671:                       (-> (update-in [:custody :buffers buf-id :submitted-readers] disj registered)
+src/cljc/dao/engine.cljc:722:                           :leases #{}
+src/cljc/dao/engine.cljc:1033:            quarantine? (and gpu? (or (not resolved?) write-failed?))
+src/cljc/dao/engine.cljc:1132:                                  :leases #{}
+src/cljc/dao/engine.cljc:1308:                                :leases #{}
+src/cljc/dao/engine.cljc:1378:       (and (some? restored-revision)
+src/cljc/dao/engine.cljc:1386:                       (some? restored-revision) restored-revision
+test/dao/engine_test.cljc:658:      (is (empty? (get-in s3 [:custody :buffers :buf/a :pins])))
+test/dao/engine_test.cljc:1231:                   (get-in s7 [:custody :buffers :buf/b :pins])))
+test/dao/engine_test.cljc:1237:                   (get-in s8 [:custody :buffers :buf/b :pins])))
+ :kernel {:definition :hash/advect :parameters {:drag 0.03}}
+ :inputs {:wind :field/wind} :output :field/dust}
+```
+
+`dao.engine` (running pure transition continuations in `yin.vm` outside `dao.postgraphics` and World) owns physics simulation. Hot compute ticks compile either to CPU (`yang.postgraphics.software` / host CPU) or to `dao.nao.wgpu` through an independent compute compiler bypassing the display composer. The continuation advances only on a correlated result fact. Consume each ordered tick once from §4.2 complete generations. Start from a verified checkpoint, read the committed previous field and pinned wind, integrate drag and position, then publish immutable `[field-id tick]` revisions referenced by `dao.postgraphics` World only after success. Require disjoint writes or a fixed reduction tree. A gap halts and replays from checkpoint. Display deadlines, dropped frames and missing media have no vote on advancement. Schedule independent compute plans fairly with display work under one device writer and reserve simulation progress capacity.
+
+Resolve revisions through Jing content or a versioned local lease backed by recoverable inputs. Bind both samples before publishing an interpolated snapshot. A local consumer pins them before use. A remote reader needs portable content or exact reconstruction. On expiry adopt a newer complete snapshot. GPU ping-pong reads A and writes B. Apply §6.2 revision rules to buffers, publish after successful completion, and reuse A only after all snapshot leases and submitted readers retire. If both sides are pinned, allocate within budget or backpressure physics without skipping ticks. On unknown acceptance quarantine B and recover before continuing.
+
+Use fixed operation order, binary32 rounding after each operation and no reassociation or contraction in exact mode. Require bitwise CPU parity for deterministic replay or select CPU before starting. A separately declared visual mode permits at most two f32 ULP per component or absolute error ≤ 1e−6 near zero (|reference| < 1e−5) at every fixture tick. Reject nonfinite outputs. A backend change outside exact mode starts a new field generation from a checkpoint, never silently substitutes different bytes under an existing revision.
+
+### 3.2.2 Observation stream
+
+```edn
+   :queues {:compute [] :display []}})
+
+
+(defn enqueue
+  "Enqueue a command plan onto :compute or :display lane.
+   Refuses non-map entries at admission so a malformed entry can never stall
+   every later schedule-turn. Refuses a command whose :dao.nao.wgpu/epoch
+   disagrees with the scheduler's fencing epoch: a command compiled under an
+   older epoch must be recompiled, never silently re-tagged onto a new fence."
+  [scheduler lane command]
+  (when-not (#{:compute :display} lane)
+    (throw (ex-info "Unknown scheduler lane" {:reason :invalid :lane lane})))
+  (when-not (map? command)
+    (throw (ex-info "Invalid scheduler command" {:reason :invalid :command command})))
+  (let [cmd-epoch (:dao.nao.wgpu/epoch command)]
+    (when (and (some? cmd-epoch) (not= cmd-epoch (:epoch scheduler)))
+      (throw (ex-info "Command epoch does not match scheduler fencing epoch"
+                      {:reason :epoch-mismatch
+                       :epoch (:epoch scheduler)
+                       :command-epoch cmd-epoch}))))
+  (update-in scheduler [:queues lane] conj command))
+
+
+(defn advance-epoch
+  "Fence the scheduler to a strictly newer epoch, dropping all stale queued
+   commands compiled under the prior epoch. Refuses non-u32 or non-increasing
+   epochs. Request IDs continue monotonically under the single device writer."
+  [scheduler new-epoch]
+  (when-not (and (word/u32? new-epoch) (> new-epoch (:epoch scheduler)))
+    (throw (ex-info "Invalid scheduler epoch advance"
+                    {:reason :stale-epoch
+                     :epoch (:epoch scheduler)
+                     :new-epoch new-epoch})))
+  (assoc scheduler
+         :epoch new-epoch
+         :queues {:compute [] :display []}))
+
+
+(defn- pop-lane
+  [scheduler lane]
+  (let [q (get-in scheduler [:queues lane])]
+    (when (seq q)
+      (let [req (:next-request scheduler)
+            head (first q)
+            cmd-epoch (:dao.nao.wgpu/epoch head)]
+        (when (and (some? cmd-epoch) (not= cmd-epoch (:epoch scheduler)))
+          (throw (ex-info "Queued command epoch does not match scheduler fencing epoch"
+                          {:reason :epoch-mismatch
+                           :epoch (:epoch scheduler)
+                           :command-epoch cmd-epoch})))
+        (let [cmd (assoc head
+                         :dao.nao.wgpu/epoch (:epoch scheduler)
+                         :dao.nao.wgpu/request req)
+              sched' (-> scheduler
+                         (assoc-in [:queues lane] (vec (rest q)))
+                         (assoc :next-request (word/add req word/one)))]
+          [sched' {:lane lane :command cmd}])))))
+
+
+(defn schedule-turn
+  "Emit up to :total-budget commands for one single-writer device turn.
+   Guarantees at least :compute-reserve slots for queued compute work so
+   display bursts cannot starve physics, then alternates fairly across lanes."
+  [scheduler]
+  (let [total (:total-budget scheduler)
+        reserve (:compute-reserve scheduler)
+        ;; Phase 1: honor reserved simulation progress capacity first
+        [s1 emitted1]
+    (let [s0 (:state (engine/open-stage (assoc base-stage :buffer-budget 2) initial-particles))
+          tick0-vals (get-in s0 [:published [:field/dust 0] :values])
+          tick0-digest (get-in s0 [:published [:field/dust 0] :digest])
+          [s1 _] (run-cpu-tick s0 1 1.0)
+          [s2 _] (run-cpu-tick s1 2 1.0)
+          ;; :buf/a now holds tick 2 with incremented revision
+          _ (is (= :buf/a (get-in s2 [:custody :active-read])))
+          _ (is (= 2 (get-in s2 [:custody :buffers :buf/a :tick])))
+          ;; Acquiring a reader lease on tick 0 resolves immutable retained content, NOT :buf/a
+          [s3 lease-old] (engine/acquire-reader-lease s2 [:field/dust 0] :lease/historical-0)
+          ;; Registering a submitted GPU reader on tick 0 is refused because :buf/a was reused
+          [_ gpu-old] (engine/register-submitted-reader s2 [:field/dust 0] :gpu/historical-0)
+          ;; Releasing the historical lease does NOT disturb :buf/a
+          [s4 _] (engine/release-reader-lease s3 [:field/dust 0] :lease/historical-0)]
+      (is (= :ok (:status lease-old)))
+      (is (= :retained-immutable (:backing lease-old)))
+      (is (nil? (:buffer lease-old)))
+      (is (= tick0-vals (:values lease-old)))
+      (is (= tick0-digest (:digest lease-old)))
+      (is (not= (engine/current-values s2) (:values lease-old)))
+      (is (empty? (get-in s3 [:custody :buffers :buf/a :pins])))
+      (is (= :refused (:status gpu-old)))
+      (is (= :buffer-reused (:reason gpu-old)))
+
+codex
+The original six reproductions pass, but I found a blocking case. A late retirement from epoch 1 can free a buffer still in use in epoch 2 when the revision and reader ID repeat. I also reproduced lease loss during replay and a stale restore refusal that leaves the stage running. I’ll include the exact sequences in the review.
+exec
+/bin/zsh -lc "set -C; cat > collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md <<'R8END'
+# Round 8 Lead System Architect review
+
+Reviewed the working tree of "'`feat/p4-r7-engine-readiness` against `f9a2075de`. The six original cases pass. Extended JVM probes found one unsafe buffer reuse and three additional gaps. The first two concern recovery and replay across the full branch. I have not attributed their introduction to R13.
+
+## P1 — A late retirement can free a live reader after epoch recovery
+
+[Registration and retirement](../../src/cljc/dao/engine.cljc#L625-L675) identify a submission by [[field-id tick] reader-id]. Recovery reuses the checkpoint key. The registration response includes the epoch, but retirement takes no epoch or unique registration token.
+
+1. Open exact WGPU with two buffers in epoch 1. Register :display on [:field/dust 0] and complete tick 1.
+2. Recover to epoch 2, confirm restore, register :display again on [:field/dust 0], then complete tick 1. A remains pinned.
+3. Deliver the old retirement for [:field/dust 0] and :display. I observed can-reuse-buffer? on A change from false to true. The next submission immediately selected A for tick 2 while the epoch-2 reader was still live.
+
+This violates [the reuse rule](../../docs/design/dao.postgraphics.v11.md#L208). Return a unique registration token and require it at retirement before touching either published or custody state. Cover a late old completion followed by the genuine completion. Epoch alone would leave same-epoch re-registration vulnerable to duplicate retirement.
+
+## P2 — Replay drops a surviving CPU lease
+
+[Publication](../../src/cljc/dao/engine.cljc#L1119-L1153) replaces the entry with an empty lease set. Complete tick 1 from checkpoint 0, acquire :cpu on tick 1, recover to epoch 2 and confirm. The lease survives recovery. Replaying identical tick 1 clears it. Completing and verifying tick 2 then prunes tick 1, and release returns :unknown-revision. This loses retention bookkeeping even though a consumer may still have immutable values. Preserve outstanding leases on identical republication and keep distinct content identities separate or block replacement while leased. Test through prune and release.
+
+## P2 — Stale restore evidence does not reliably quarantine
+
+The [restore contract](../../src/cljc/dao/engine.cljc#L1346-L1364) promises quarantine on mismatch. After a physical patch to [2 0], I reported [7 0] and compiled with that revision. The mock refused the compute pass with :stale. Forwarding the correlated :dao.nao.wgpu/refused with :reason :stale, :compute-submitted? false and :write-failed? false left the stage :running, the target reusable and the next dispatch admitted. [Failure handling](../../src/cljc/dao/engine.cljc#L969-L1046) ignores the refusal reason. Missing evidence happens to quarantine. Definite non-submission protects against this write but cannot reconcile the stale read. Route correlated stale revision refusals to quarantine or explicit resynchronization and test the engine transition with both flags supplied. The existing [negative control](../../test/dao/engine_test.cljc#L1834-L1844) stops at the mock.
+
+## P3 — Explicit nil silently confirms a restore
+
+[confirm-restore](../../src/cljc/dao/engine.cljc#L1378-L1388) uses some? for both presence and validity. After one CPU tick and a patch of B to [2 0], {:restored-revision nil} returned :restore-confirmed with [1 0]. Distinguish omission from a supplied invalid value and leave restore pending for explicit nil. The [0 0] test covers only a non-nil invalid pair.
+
+## Original findings and design judgment
+
+- P1-1 passed across different ticks. Retiring tick 0 against a tick-2 reader after tick 3 left state unchanged and tick 4 backpressured with :buffers-pinned.
+- P1-2 passed at recovery. Both checkpoint and non-checkpoint published GPU reader sets cleared and the CPU lease remained until replay.
+- P1-3 passed for honest reports. Separate logical and physical revisions preserve exact-mode continuity without inventing a device loss. In independent mock passes after 1 through 6 CPU ticks, both ping-pong directions wrote [2 0]. Logical revisions coincided at one tick and failed :stale at 2 through 6. Keep the split and optional host report, with the validation and failure handling above.
+- P2-1 passed for both loss spellings in both fields. Foreign requests left state unchanged. Matched facts cleared pending work, quarantined B with :device-lost and halted.
+- P2-2 passed in both modes with missing, false and available capability. Exact switching to CPU after loss refused with :quarantine-requires-epoch-recovery.
+- P3-1 now checks [custody :pins](../../test/dao/engine_test.cljc#L658). The separate suggestion to derive positive failure flags from mock facts remains optional test hardening.
+
+## Verification
+
+Independent JVM run using the existing cached test classpath passed 34 tests and 1,153 assertions with zero failures or errors. Additional probes ran in memory using the engine-test fixtures and mock. git diff --check f9a2075de passed. The tracked diff covers engine, compute and engine tests only. Dart and Node results are supplied by the worker. I did not rerun those hosts or exercise physical GPU hardware.
+
+COMMIT SIGN-OFF: REJECT
+R8END
+wc -l collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md; tail -1 collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md' in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+      40 collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md
+COMMIT SIGN-OFF: REJECT
+
+codex
+**COMMIT SIGN-OFF: REJECT**
+
+All six original reproductions pass. Independent adversarial probes uncovered four additional findings.
+
+| Severity | Finding |
+|---|---|
+| P1 | Late prior-epoch retirement can free a live GPU reader’s buffer. |
+| P2 | Replay drops surviving CPU leases. |
+| P2 | Stale restore refusal with explicit failure evidence bypasses quarantine. |
+| P3 | Explicit `nil` silently confirms a restore. |
+
+The decoupled `:gpu-revision` design is sound. Independent mock passes succeeded after 1–6 CPU ticks.
+
+JVM verification passed **34 tests, 1,153 assertions, zero failures or errors**. Dart and Node results remain worker-reported.
+
+[Round 8 findings and reproduction steps](collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md)
+
+Only the requested findings file was created.
+tokens used
+40,443
+**COMMIT SIGN-OFF: REJECT**
+
+All six original reproductions pass. Independent adversarial probes uncovered four additional findings.
+
+| Severity | Finding |
+|---|---|
+| P1 | Late prior-epoch retirement can free a live GPU reader’s buffer. |
+| P2 | Replay drops surviving CPU leases. |
+| P2 | Stale restore refusal with explicit failure evidence bypasses quarantine. |
+| P3 | Explicit `nil` silently confirms a restore. |
+
+The decoupled `:gpu-revision` design is sound. Independent mock passes succeeded after 1–6 CPU ticks.
+
+JVM verification passed **34 tests, 1,153 assertions, zero failures or errors**. Dart and Node results remain worker-reported.
+
+[Round 8 findings and reproduction steps](collab/dao-postgraphics/1798354000-architect-review-r8-p4-r7-engine-readiness.codex.findings.md)
+
+Only the requested findings file was created.

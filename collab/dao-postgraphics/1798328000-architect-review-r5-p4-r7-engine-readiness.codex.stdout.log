@@ -1,0 +1,1734 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-p4-r7-readiness
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2b38b-0b4d-7a60-9292-536633afcf57
+--------
+user
+Round-5 Lead System Architect read-only review of `feat/p4-r7-engine-readiness` in `/Users/sto/workspace/datomworld-p4-r7-readiness` against `f9a2075de`.
+Do NOT edit any files.
+
+Your Round-4 review (`collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.findings.md`) returned REJECT with 2 P1s. Both have been fixed:
+
+1. P1-A — A CPU-only open grants GPU access to tick 0: `make-custody` no longer unconditionally sets A's `:gpu-resident? true`; a CPU-only open (e.g. `{:wgpu-available? false}`) now starts without GPU residency, so `register-submitted-reader` refuses and an exact switch + dispatch refuses until confirmation; CPU leases preserved. The existing pin test's positive fixture (engine_test.cljc:558-563) now opens as a `:wgpu` stage (`{:wgpu-available? true :exact-f32-parity? true}`) to establish residency explicitly. New regression `r7-regression-cpu-only-open-grants-no-gpu-access` (:1740) covers the unavailable-device probe (GPU reader refused, CPU lease preserved, exact switch + dispatch refused until confirm).
+
+2. P1-B — Optional evidence still permitted a stale retry: the terminal-failure branch (engine.cljc:972-1000) now resolves a `:wgpu` failure ONLY when BOTH `:compute-submitted?` and `:write-failed?` are present. Omitted/partial evidence -> `quarantine-write-buffer ... :failed-write` + `:halted-quarantine` (no stale/unreadable reuse). Full evidence: `write-failed?` -> quarantine; else release, advancing the revision iff `compute-submitted?`. `:cpu` failures always free unchanged (retryable). The keyword-based defaults were removed. `release-write-buffer` simplified to `[custody write-id backend compute-submitted?]`; the four rejection branches pass `... true`; `apply-result-fact` docstring describes the quarantine-on-ambiguity contract. The regression test was extended with omitted-evidence (ambiguous readback refusal -> quarantine, no stale retry, epoch-recovery completes), partial-evidence (one flag -> quarantine), and CPU-retryable (no evidence -> free + retry) blocks.
+
+Orchestrator verification:
+- `clojure -M:test -n dao.engine-test`: 29 tests, 663 assertions, 0 failures, 0 errors (was 28/628 at R4).
+- `clj-kondo` both files: errors 0, warnings 0. `cljstyle check` both files: exit 0. `git diff --check`: exit 0. `git diff --exit-code f9a2075de -- native/jolt-wgpu/`: exit 0.
+
+Please inspect the diff vs f9a2075de (src/cljc/dao/engine.cljc, src/cljc/yang/postgraphics/wgpu/compute.cljc, test/dao/engine_test.cljc), independently verify both P1s are resolved with zero regressions (run your own adversarial probes), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md` (allowed; read-only otherwise).
+codex
+I’ll read the architecture guidance and Round 4 findings, inspect the diff against `f9a2075de`, and run independent probes. I’ll limit file changes to the requested findings report.
+exec
+/bin/zsh -lc "git status --short --branch; git diff --stat f9a2075de; cat collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.findings.md; rg -n '"'^#|Architect'"' docs/design/datom.world.md | head -100" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 12442ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-agiS9zYB' (errno=Operation not permitted)
+2026-12-27 01:09:35.840 xcodebuild[4217:51950166]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:09:36.435 xcodebuild[4217:51950164] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-llUA9svZ' (errno=Operation not permitted)
+2026-12-27 01:09:37.972 xcodebuild[4225:51950304]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:09:38.305 xcodebuild[4225:51950302] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/p4-r7-engine-readiness
+ M src/cljc/dao/engine.cljc
+ M src/cljc/yang/postgraphics/wgpu/compute.cljc
+ M test/dao/engine_test.cljc
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r7-engine-readiness.qwen4-max.session
+?? collab/dao-postgraphics/1798267000-fix-r2-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798267000-fix-r2-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.stderr.log
+?? collab/dao-postgraphics/1798267500-architect-review-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798268000-fix-r3-p4-r7-engine-readiness.qwen4-max.session
+?? collab/dao-postgraphics/1798269800-fix-r4-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798269800-fix-r4-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270200-fix-r5-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270200-fix-r5-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270400-fix-r6-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270400-fix-r6-p4-r7-engine-readiness.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.stderr.log
+?? collab/dao-postgraphics/1798270800-architect-review-r2-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798306500-fix-r3-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798310000-fix-r4-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798312000-fix-r5-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798313000-architect-review-r3-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798314000-fix-r6-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798319000-fix-r7-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798320000-fix-r8-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798322000-fix-r9-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.findings.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798323000-architect-review-r4-p4-r7-engine-readiness.codex.stdout.log
+?? collab/dao-postgraphics/1798325000-fix-r10-p4-r7-engine-readiness.qwen4-max.out.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.prompt.md
+?? collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.stdout.log
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-6hlSmokl' (errno=Operation not permitted)
+2026-12-27 01:09:40.898 xcodebuild[4248:51950451]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:09:41.481 xcodebuild[4248:51950447] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-rfWiLsGj' (errno=Operation not permitted)
+2026-12-27 01:09:42.680 xcodebuild[4333:51950609]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:09:43.247 xcodebuild[4333:51950608] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ src/cljc/dao/engine.cljc                     |  404 ++++++---
+ src/cljc/yang/postgraphics/wgpu/compute.cljc |   50 +-
+ test/dao/engine_test.cljc                    | 1194 +++++++++++++++++++++++++-
+ 3 files changed, 1536 insertions(+), 112 deletions(-)
+# Round 4 Lead System Architect review
+
+Reviewed the working tree on `feat/p4-r7-engine-readiness` against `f9a2075de` across the engine, WGPU compute scheduler and engine tests. Both Round 3 fixes pass their new regression cases. Two P1 paths remain open.
+
+## P1-A — A CPU-only open grants GPU access to tick 0
+
+[Initial custody](../../src/cljc/dao/engine.cljc#L399) · [Stage initialization](../../src/cljc/dao/engine.cljc#L730) · [Exact switch](../../src/cljc/dao/engine.cljc#L1397)
+
+The pinned historical probe passed. After epoch 2 recovery, two CPU ticks with tick 1 pinned, and restoration of A alone, registration on B refused without changing state. The immutable lease returned the original values. Registration on restored A succeeded.
+
+A separate probe opened `base-stage` with `initial-particles` and `{:wgpu-available? false}`. The selected backend was CPU. With no upload or restore confirmation, two independent calls from that initial state exposed the problem.
+
+- Registering a submitted reader on `[:field/dust 0]` returned `:ok` on A at epoch 1, revision `[1 0]`.
+- Switching to WGPU with exact parity available and submitting tick 1 immediately emitted `:dao.engine/step-dispatched` reading A.
+
+`make-custody` unconditionally sets A's `:gpu-resident?` to true. Both consumers trust it. Initialize CPU-only opens without GPU residency, preserve CPU leases, and require confirmation before GPU use. The [existing pin test](../../test/dao/engine_test.cljc#L581) relies on GPU registration from a CPU open. Establish residency explicitly in its positive fixture and cover the unavailable-device case separately.
+
+## P1-B — Optional evidence still permits a stale retry
+
+[Public contract](../../src/cljc/dao/engine.cljc#L929) · [Status defaults](../../src/cljc/dao/engine.cljc#L975) · [Regression cases](../../test/dao/engine_test.cljc#L1800)
+
+I ran each failing batch through its actual terminal request in epoch 1. For the explicit path I derived the flags from the compute request's submitted and execution-failed facts. For the other path I forwarded the same terminal event and pending engine correlation without the optional flags. Each retry compiled a fresh compute pass using B's custody revision and its successor against the same post-failure mock.
+
+| Failure | With compute evidence | Without evidence |
+|---|---|---|
+| Compute [6 0] validation-failed | [1 0], completed | [1 0], completed |
+| Readback [7 0] validation-failed | [2 0], completed | [1 0], **stale** |
+| Readback [7 0] reject | [2 0], completed | halted in quarantine |
+| Compute [6 0] reject | halted in quarantine | halted in quarantine |
+
+The two validation failures both emit `:dao.nao.wgpu/refused`. The default assumes compute never submitted, even when request [6 0] already advanced B. The engine releases B with stale custody and accepts the retry. The readback rejection also unnecessarily halts a valid write when evidence is absent.
+
+Require correlated compute evidence before releasing an ambiguous WGPU failure, or retain the target in a safe state until the outcome is known. Test omitted and partial evidence alongside the explicit cases. Keep definite CPU failures retryable. Update the failure docstring to describe quarantine.
+
+## Verification
+
+- JVM `dao.engine-test` on the cached test classpath passed 28 tests and 628 assertions with zero failures or errors, including epoch recovery after compute rejection.
+- clj-kondo reported zero errors and warnings. cljstyle passed on all three files.
+- `git diff --check f9a2075de` passed. The native Jolt-WGPU diff was empty.
+- Independent probes ran in memory on the JVM with the deterministic mock. Jolt and physical GPU execution remain unverified.
+
+**COMMIT SIGN-OFF: REJECT**
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "which clojure; ls .cpcache | head; ls /opt/homebrew/bin/git; rg -n '"'^'"\\(def|compute-submitted|write-failed' src/cljc/dao/engine.cljc" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 16ms:
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clojure
+2410757473.basis
+2410757473.cp
+2410757473.main
+363111149.basis
+363111149.cp
+3644903311.basis
+3644903311.cp
+3644903311.jvm
+3644903311.main
+3644903311.manifest
+ls: /opt/homebrew/bin/git: No such file or directory
+21:(defn finite-f32?
+53:(defn f32-bits
+75:(defn bits->f32
+89:(defn f32
+100:(defn f32+
+106:(defn f32-
+112:(defn f32*
+118:(defn f32div
+124:(defn- f32-ordered-int
+132:(defn ulp-distance
+142:(defn check-finite-field
+157:(def visual-max-ulp 2)
+158:(def visual-near-zero-threshold 1.0e-5)
+159:(def visual-near-zero-abs-tol 1.0e-6)
+162:(defn verify-parity
+212:(defn fixed-reduction-sum
+235:(defn- wrap-f32
+249:(defn advect-step-cpu
+283:(defn field-digest
+296:(defn- positive-int?
+301:(defn- step-rational?
+306:(def default-history-budget
+312:(defn validate-stage
+350:(defn- gpu-descriptor-supported?
+360:(defn select-backend
+399:(defn- make-custody
+414:(defn can-reuse-buffer?
+428:(defn- maybe-free-buffer
+440:(defn- acquire-write-buffer
+468:(defn- commit-write-buffer
+482:(defn- release-write-buffer
+484:   rejection. compute-submitted? advances the custody revision to match the
+490:  [custody write-id backend compute-submitted?]
+494:    (and (= :wgpu backend) compute-submitted?)
+498:(defn- quarantine-write-buffer
+505:(defn- has-quarantined-buffer?
+513:(defn- has-active-readers?
+522:(defn- buffer-matches-revision?
+537:(defn acquire-reader-lease
+576:(defn release-reader-lease
+598:(defn register-submitted-reader
+628:(defn retire-submitted-reader
+650:(defn open-stage
+725:(defn current-values
+731:(defn- default-reference-step
+741:(defn- compute-reference-values
+747:(defn submit-tick
+904:(defn apply-result-fact
+915:     flags (:compute-submitted? and :write-failed?): a confirmed submission
+917:     (:write-failed? true) quarantines it. With omitted or partial evidence the
+928:   :compute-submitted? (the compute pass advanced the physical revision) and
+929:   :write-failed? (the boundary marked the write unreadable). The terminal keyword
+932:                 compute-submitted? write-failed?] :as fact}]
+983:                          (and (contains? fact :compute-submitted?)
+984:                               (contains? fact :write-failed?)))
+985:            quarantine? (and gpu? (or (not resolved?) (boolean write-failed?)))
+989:                                             (:backend pending) (boolean compute-submitted?)))
+1118:(defn verify-checkpoint
+1180:(defn reset-to-checkpoint
+1285:(defn confirm-restore
+1316:(defn replay-from-checkpoint
+1360:(defn switch-backend
+1433:(defn handle-external-event
+1444:(defn recover-device
+1457:(defn bind-interpolation-samples
+
+exec
+/bin/zsh -lc "sed -n '24,33p;112,"'$p'"' docs/design/datom.world.md; for f in .cpcache/*.main; do echo "'$f; head -c 100 $f; done; ls /Applications/Xcode.app/Contents/Developer/usr/bin/git /Library/Developer/CommandLineTools/usr/bin/git; sed -n '"'1740,"'$p'"' test/dao/engine_test.cljc" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+.cpcache/2410757473.main
+-m
+clj-kondo.main
+.cpcache/3644903311.main
+-m
+cognitect.test-runner
+.cpcache/4183786633.main
+-m
+cognitect.test-runner
+.cpcache/868029096.main
+-m
+clj-kondo.main
+/Applications/Xcode.app/Contents/Developer/usr/bin/git
+/Library/Developer/CommandLineTools/usr/bin/git
+(deftest r7-regression-cpu-only-open-grants-no-gpu-access
+  (testing "A CPU-only open establishes no GPU residency on tick 0"
+    (let [s0 (:state (engine/open-stage base-stage initial-particles {:wgpu-available? false}))
+          _ (is (= :cpu (:backend s0)))
+          _ (is (not (get-in s0 [:custody :buffers :buf/a :gpu-resident?])))
+          ;; A GPU reader on tick 0 is refused with no upload or confirmation.
+          [s1 gpu] (engine/register-submitted-reader s0 [:field/dust 0] :gpu/tick0)]
+      (is (= :refused (:status gpu)))
+      (is (= :buffer-reused (:reason gpu)))
+      (is (false? (:observed-gpu-resident? gpu)))
+      (is (= s0 s1))
+      (is (empty? (get-in s1 [:custody :buffers :buf/a :submitted-readers])))
+      ;; A CPU lease on tick 0 is preserved.
+      (let [[s2 lease] (engine/acquire-reader-lease s1 [:field/dust 0] :lease/cpu-0)]
+        (is (= :ok (:status lease)))
+        (is (= :buffer (:backing lease)))
+        (is (= :buf/a (:buffer lease)))
+        ;; Switching to WGPU (exact parity available) flags the non-resident buf/a;
+        ;; dispatch refuses until the host confirms the restore.
+        (let [[s3 _] (engine/release-reader-lease s2 [:field/dust 0] :lease/cpu-0)
+              caps {:wgpu-available? true :exact-f32-parity? true}
+              [s4 _] (engine/switch-backend s3 :wgpu caps)
+              _ (is (= :needs-restore (get-in s4 [:custody :buffers :buf/a :state])))
+              [s5 ev-ref] (engine/submit-tick s4 (tick-input 1 1.0))
+              _ (is (= :dao.engine/refused (:event (first ev-ref))))
+              _ (is (= :buffer-needs-restore (:reason (first ev-ref))))
+              _ (is (nil? (:pending-step s5)))
+              [s6 _] (engine/confirm-restore s5)
+              _ (is (get-in s6 [:custody :buffers :buf/a :gpu-resident?]))
+              [s7 ev-ok] (engine/submit-tick s6 (tick-input 1 1.0))]
+          (is (= :dao.engine/step-dispatched (:event (first ev-ok))))
+          (is (some? (:pending-step s7))))))))
+
+
+(deftest r7-regression-gpu-readers-require-residency
+  (testing "A pinned historical CPU-only revision cannot back a GPU reader after an exact switch"
+    (let [exact-stage (assoc base-stage :mode :exact :backend :wgpu)
+          caps {:epoch 1 :wgpu-available? true :exact-f32-parity? true}
+          s0 (:state (engine/open-stage exact-stage initial-particles caps))
+          ;; Recover into epoch 2 and switch to CPU.
+          [s1 _] (engine/recover-device s0 2)
+          [s2 _] (engine/switch-backend s1 :cpu caps)
+          ;; CPU tick 1 publishes on buf/b; lease it, then run CPU tick 2 with the
+          ;; lease held so buf/b stays pinned and CPU-only (not GPU-resident).
+          [s3 _] (run-cpu-tick s2 1 1.0)
+          ;; On the :cpu stage the lease legitimately pins buf/b for CPU access.
+          [s4 lease1] (engine/acquire-reader-lease s3 [:field/dust 1] :lease/hist-1)
+          _ (is (= :buffer (:backing lease1)))
+          _ (is (= :buf/b (:buffer lease1)))
+          ;; CPU tick 2 with the lease held writes buf/a; pinned buf/b stays at tick 1.
+          [s5 _] (run-cpu-tick s4 2 1.0)
+          _ (is (= :buf/a (get-in s5 [:custody :active-read])))
+          _ (is (= 1 (get-in s5 [:custody :buffers :buf/b :tick])))
+          _ (is (not (get-in s5 [:custody :buffers :buf/b :gpu-resident?])))
+          ;; Switch back to WGPU and confirm the active restore on buf/a only.
+          [s6 _] (engine/switch-backend s5 :wgpu caps)
+          [s7 _] (engine/confirm-restore s6)
+          _ (is (= :buf/a (get-in s7 [:custody :active-read])))
+          _ (is (get-in s7 [:custody :buffers :buf/a :gpu-resident?]))
+          _ (is (not (get-in s7 [:custody :buffers :buf/b :gpu-resident?])))
+          ;; A GPU reader on the pinned historical revision is refused: buf/b holds
+          ;; the right revision but is not GPU-resident. Custody is unchanged.
+          [s8 gpu] (engine/register-submitted-reader s7 [:field/dust 1] :gpu/hist-1)]
+      (is (= :refused (:status gpu)))
+      (is (= :buffer-reused (:reason gpu)))
+      (is (= :buf/b (:buffer gpu)))
+      (is (false? (:observed-gpu-resident? gpu)))
+      (is (= s7 s8))
+      (is (empty? (get-in s8 [:custody :buffers :buf/b :submitted-readers])))
+      (is (empty? (get-in s8 [:published [:field/dust 1] :submitted-readers])))
+      ;; A lease promising GPU backing on the :wgpu stage falls back to immutable
+      ;; retained content (buf/b is not resident); CPU access to the values survives.
+      (let [[_ lease-cpu] (engine/acquire-reader-lease s8 [:field/dust 1] :lease/cpu-hist)]
+        (is (= :ok (:status lease-cpu)))
+        (is (= :retained-immutable (:backing lease-cpu)))
+        (is (nil? (:buffer lease-cpu)))
+        (is (= (get-in s7 [:published [:field/dust 1] :values]) (:values lease-cpu))))))
+
+  (testing "A GPU-resident buffer still backs GPU readers and leases"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          p (:pending-step s1)
+          gpu1 (engine/advect-step-cpu initial-particles
+                                       {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          [s2 _] (engine/apply-result-fact
+                   s1 {:tick 1 :field-id :field/dust :generation 1
+                       :request-id (:request-id p)
+                       :status :dao.nao.wgpu/completed :result gpu1})
+          [s3 lease] (engine/acquire-reader-lease s2 [:field/dust 1] :lease/gpu-1)
+          [_ gpu] (engine/register-submitted-reader s3 [:field/dust 1] :gpu/reader-1)]
+      (is (= :buffer (:backing lease)))
+      (is (= :buf/b (:buffer lease)))
+      (is (true? (:gpu-resident? lease)))
+      (is (= :ok (:status gpu)))
+      (is (= :buf/b (:buffer gpu))))))
+
+
+(deftest r7-regression-terminal-failure-tracks-compute-submission
+  (testing "Compute validation-failed: pre-submission refusal keeps B at [1 0]; custody-derived retry completes"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          batch (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision [1 0] :next-revision [2 0]
+                                       :domain-count 4 :byte-size [32 0]})
+          pass-req (:dao.nao.wgpu/request (nth batch 5))
+          [m1 _ terminal] (run-batch-to-failure batch pass-req {:submit :validation-failed})
+          _ (is (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event terminal)))
+          [s2 ev] (engine/apply-result-fact
+                    s1 {:tick (:tick pending) :field-id (:field-id pending)
+                        :generation (:generation pending) :request-id (:request-id pending)
+                        :status (:dao.nao.wgpu/event terminal)
+                        :compute-submitted? false :write-failed? false})
+          _ (is (= :dao.engine/step-failed (:event (first ev))))
+          _ (is (= [1 0] (get-in s2 [:custody :buffers :buf/b :revision])))
+          _ (is (= :free (get-in s2 [:custody :buffers :buf/b :state])))
+          [s3 _] (engine/submit-tick s2 (tick-input 1 1.0))
+          rp (:pending-step s3)
+          b-rev (get-in s3 [:custody :buffers :buf/b :revision])
+          retry (advect-command-batch {:epoch 1 :start-request [8 0] :read-revision [1 0]
+                                       :expected-revision b-rev :next-revision (word/add b-rev word/one)
+                                       :domain-count 4 :byte-size [32 0]})
+          rb-req (:dao.nao.wgpu/request (nth retry 6))
+          [_ tr2] (mock-execute-commands m1 [(nth retry 5) (nth retry 6)]
+                                         {rb-req {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          _ (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) (mapcat :facts (apply concat tr2))))
+          result (readback-b64->f32-values
+                   (:dao.nao.wgpu/data (mock-fact tr2 :dao.nao.wgpu/readback-ready rb-req 1)))
+          [s4 ev-ok] (engine/apply-result-fact
+                       s3 {:tick (:tick rp) :field-id (:field-id rp)
+                           :generation (:generation rp) :request-id (:request-id rp)
+                           :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+      (is (= :dao.engine/revision-published (:event (first ev-ok))))
+      (is (= 1 (:last-tick s4)))))
+
+  (testing "Readback validation-failed: compute already submitted, B advances to [2 0]; retry completes"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          batch (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision [1 0] :next-revision [2 0]
+                                       :domain-count 4 :byte-size [32 0]})
+          rb-req (:dao.nao.wgpu/request (nth batch 6))
+          [m1 _ terminal] (run-batch-to-failure batch rb-req {:submit :validation-failed})
+          _ (is (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event terminal)))
+          ;; The readback refused, but the compute pass submitted: correlated evidence
+          ;; preserves the advanced revision instead of treating :refused as pre-write.
+          [s2 _] (engine/apply-result-fact
+                   s1 {:tick (:tick pending) :field-id (:field-id pending)
+                       :generation (:generation pending) :request-id (:request-id pending)
+                       :status (:dao.nao.wgpu/event terminal)
+                       :compute-submitted? true :write-failed? false})
+          _ (is (= [2 0] (get-in s2 [:custody :buffers :buf/b :revision])))
+          _ (is (= :free (get-in s2 [:custody :buffers :buf/b :state])))
+          [s3 _] (engine/submit-tick s2 (tick-input 1 1.0))
+          rp (:pending-step s3)
+          b-rev (get-in s3 [:custody :buffers :buf/b :revision])
+          retry (advect-command-batch {:epoch 1 :start-request [8 0] :read-revision [1 0]
+                                       :expected-revision b-rev :next-revision (word/add b-rev word/one)
+                                       :domain-count 4 :byte-size [32 0]})
+          retry-rb (:dao.nao.wgpu/request (nth retry 6))
+          [_ tr2] (mock-execute-commands m1 [(nth retry 5) (nth retry 6)]
+                                         {retry-rb {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          _ (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) (mapcat :facts (apply concat tr2))))
+          result (readback-b64->f32-values
+                   (:dao.nao.wgpu/data (mock-fact tr2 :dao.nao.wgpu/readback-ready retry-rb 1)))
+          [s4 ev-ok] (engine/apply-result-fact
+                       s3 {:tick (:tick rp) :field-id (:field-id rp)
+                           :generation (:generation rp) :request-id (:request-id rp)
+                           :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+      (is (= :dao.engine/revision-published (:event (first ev-ok))))
+      (is (= 1 (:last-tick s4)))))
+
+  (testing "Readback reject: execution-failed with valid write keeps B at [2 0]; retry completes"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          batch (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision [1 0] :next-revision [2 0]
+                                       :domain-count 4 :byte-size [32 0]})
+          rb-req (:dao.nao.wgpu/request (nth batch 6))
+          [m1 _ terminal] (run-batch-to-failure batch rb-req {:submit :reject})
+          _ (is (= :dao.nao.wgpu/execution-failed (:dao.nao.wgpu/event terminal)))
+          [s2 _] (engine/apply-result-fact
+                   s1 {:tick (:tick pending) :field-id (:field-id pending)
+                       :generation (:generation pending) :request-id (:request-id pending)
+                       :status (:dao.nao.wgpu/event terminal)
+                       :compute-submitted? true :write-failed? false})
+          _ (is (= [2 0] (get-in s2 [:custody :buffers :buf/b :revision])))
+          _ (is (= :free (get-in s2 [:custody :buffers :buf/b :state])))
+          [s3 _] (engine/submit-tick s2 (tick-input 1 1.0))
+          rp (:pending-step s3)
+          b-rev (get-in s3 [:custody :buffers :buf/b :revision])
+          retry (advect-command-batch {:epoch 1 :start-request [8 0] :read-revision [1 0]
+                                       :expected-revision b-rev :next-revision (word/add b-rev word/one)
+                                       :domain-count 4 :byte-size [32 0]})
+          retry-rb (:dao.nao.wgpu/request (nth retry 6))
+          [_ tr2] (mock-execute-commands m1 [(nth retry 5) (nth retry 6)]
+                                         {retry-rb {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          _ (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) (mapcat :facts (apply concat tr2))))
+          result (readback-b64->f32-values
+                   (:dao.nao.wgpu/data (mock-fact tr2 :dao.nao.wgpu/readback-ready retry-rb 1)))
+          [s4 ev-ok] (engine/apply-result-fact
+                       s3 {:tick (:tick rp) :field-id (:field-id rp)
+                           :generation (:generation rp) :request-id (:request-id rp)
+                           :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+      (is (= :dao.engine/revision-published (:event (first ev-ok))))
+      (is (= 1 (:last-tick s4)))))
+
+  (testing "Compute reject: failed write quarantines B out of circulation; epoch-recovery retry completes"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          batch (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision [1 0] :next-revision [2 0]
+                                       :domain-count 4 :byte-size [32 0]})
+          pass-req (:dao.nao.wgpu/request (nth batch 5))
+          [_ _ terminal] (run-batch-to-failure batch pass-req {:submit :reject})
+          _ (is (= :dao.nao.wgpu/execution-failed (:dao.nao.wgpu/event terminal)))
+          ;; The compute write failed: the boundary marked B unreadable. The engine
+          ;; quarantines B (never frees it for reuse) and halts until epoch recovery.
+          [s2 ev] (engine/apply-result-fact
+                    s1 {:tick (:tick pending) :field-id (:field-id pending)
+                        :generation (:generation pending) :request-id (:request-id pending)
+                        :status (:dao.nao.wgpu/event terminal)
+                        :compute-submitted? false :write-failed? true})
+          _ (is (= :dao.engine/step-failed (:event (first ev))))
+          _ (is (true? (:quarantined? (first ev))))
+          _ (is (= :quarantined (get-in s2 [:custody :buffers :buf/b :state])))
+          _ (is (= :halted-quarantine (:status s2)))
+          _ (is (not (engine/can-reuse-buffer? s2 :buf/b)))
+          ;; Same-epoch reset cannot bypass the quarantine.
+          _ (is (= :quarantine-requires-epoch-recovery
+                   (:reason (first (second (engine/reset-to-checkpoint s2))))))
+          ;; Epoch recovery replaces custody; confirm the restore, then retry on fresh B.
+          [s3 _] (engine/recover-device s2 2)
+          [s4 _] (engine/confirm-restore s3)
+          [s5 _] (engine/submit-tick s4 (tick-input 1 1.0))
+          rp (:pending-step s5)
+          _ (is (= :buf/b (:write-buffer rp)))
+          b-rev (get-in s5 [:custody :buffers :buf/b :revision])
+          retry (advect-command-batch {:epoch 2 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision b-rev :next-revision (word/add b-rev word/one)
+                                       :domain-count 4 :byte-size [32 0]})
+          rb-req (:dao.nao.wgpu/request (nth retry 6))
+          [_ tr2] (mock-execute-commands (mock/open 2) retry
+                                         {rb-req {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          _ (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) (mapcat :facts (apply concat tr2))))
+          result (readback-b64->f32-values
+                   (:dao.nao.wgpu/data (mock-fact tr2 :dao.nao.wgpu/readback-ready rb-req 2)))
+          [s6 ev-ok] (engine/apply-result-fact
+                       s5 {:tick (:tick rp) :field-id (:field-id rp)
+                           :generation (:generation rp) :request-id (:request-id rp)
+                           :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+      (is (= :dao.engine/revision-published (:event (first ev-ok))))
+      (is (= 1 (:last-tick s6)))))
+
+  (testing "Omitted evidence: an ambiguous readback refusal quarantines B (no stale retry); recovery completes"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          batch (advect-command-batch {:epoch 1 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision [1 0] :next-revision [2 0]
+                                       :domain-count 4 :byte-size [32 0]})
+          rb-req (:dao.nao.wgpu/request (nth batch 6))
+          [_ _ terminal] (run-batch-to-failure batch rb-req {:submit :validation-failed})
+          _ (is (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event terminal)))
+          ;; Forward the terminal event WITHOUT compute evidence: ambiguous -> quarantine,
+          ;; never a free with stale custody that a retry would accept.
+          [s2 ev] (engine/apply-result-fact
+                    s1 {:tick (:tick pending) :field-id (:field-id pending)
+                        :generation (:generation pending) :request-id (:request-id pending)
+                        :status (:dao.nao.wgpu/event terminal)})
+          _ (is (= :dao.engine/step-failed (:event (first ev))))
+          _ (is (true? (:quarantined? (first ev))))
+          _ (is (= :quarantined (get-in s2 [:custody :buffers :buf/b :state])))
+          _ (is (= :halted-quarantine (:status s2)))
+          _ (is (= :quarantine-requires-epoch-recovery
+                   (:reason (first (second (engine/reset-to-checkpoint s2))))))
+          [s3 _] (engine/recover-device s2 2)
+          [s4 _] (engine/confirm-restore s3)
+          [s5 _] (engine/submit-tick s4 (tick-input 1 1.0))
+          rp (:pending-step s5)
+          b-rev (get-in s5 [:custody :buffers :buf/b :revision])
+          retry (advect-command-batch {:epoch 2 :start-request [1 0] :read-revision [1 0]
+                                       :expected-revision b-rev :next-revision (word/add b-rev word/one)
+                                       :domain-count 4 :byte-size [32 0]})
+          rb2 (:dao.nao.wgpu/request (nth retry 6))
+          [_ tr2] (mock-execute-commands (mock/open 2) retry
+                                         {rb2 {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          _ (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) (mapcat :facts (apply concat tr2))))
+          result (readback-b64->f32-values
+                   (:dao.nao.wgpu/data (mock-fact tr2 :dao.nao.wgpu/readback-ready rb2 2)))
+          [s6 ev-ok] (engine/apply-result-fact
+                       s5 {:tick (:tick rp) :field-id (:field-id rp)
+                           :generation (:generation rp) :request-id (:request-id rp)
+                           :status :dao.nao.wgpu/completed :acceptance :accepted :result result})]
+      (is (= :dao.engine/revision-published (:event (first ev-ok))))
+      (is (= 1 (:last-tick s6)))))
+
+  (testing "Partial evidence: only one compute flag still quarantines the ambiguous WGPU failure"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          base {:tick (:tick pending) :field-id (:field-id pending)
+                :generation (:generation pending) :request-id (:request-id pending)
+                :status :dao.nao.wgpu/execution-failed}
+          [s2 ev] (engine/apply-result-fact s1 (assoc base :compute-submitted? true))
+          [s3 ev2] (engine/apply-result-fact s1 (assoc base :write-failed? false))]
+      (is (true? (:quarantined? (first ev))))
+      (is (= :halted-quarantine (:status s2)))
+      (is (true? (:quarantined? (first ev2))))
+      (is (= :halted-quarantine (:status s3)))))
+
+  (testing "Definite CPU failures stay retryable without compute evidence"
+    (let [s0 (:state (engine/open-stage base-stage initial-particles))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          [s2 ev] (engine/apply-result-fact
+                    s1 {:tick (:tick pending) :field-id (:field-id pending)
+                        :generation (:generation pending) :request-id (:request-id pending)
+                        :status :execution-failed})
+          _ (is (= :dao.engine/step-failed (:event (first ev))))
+          _ (is (nil? (:quarantined? (first ev))))
+          _ (is (= :running (:status s2)))
+          _ (is (= :free (get-in s2 [:custody :buffers :buf/b :state])))
+          [s3 _] (run-cpu-tick s2 1 1.0)]
+      (is (= 1 (:last-tick s3))))))
+
+
+(deftest r7-integration-compile-enqueue-schedule-turn-mock-execution
+  (testing "Engine dispatch -> compile -> enqueue -> schedule-turn -> valid? + mock/execute -> correlated readback evidence"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 ev-disp] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          _ (is (= :dao.engine/step-dispatched (:event (first ev-disp))))
+          _ (is (= :buf/a (:read-buffer pending)))
+          _ (is (= :buf/b (:write-buffer pending)))
+          ;; Independent CPU reference used only to seed deterministic mock readback
+          ;; bytes and to audit the evidence the mock actually returns.
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          readback-b64 (f32-values->readback-b64 cpu-ref)
+          ;; Lower the pending step onto the closed command vocabulary
+          commands (advect-command-batch {:epoch 1 :start-request [1 0]
+                                          :read-revision [1 0] :expected-revision [1 0]
+                                          :next-revision [2 0] :domain-count 4 :byte-size [32 0]})
+          pass (nth commands 5)
+          rb (nth commands 6)
+          rb-request (:dao.nao.wgpu/request rb)
+          _ (is (every? command/valid? commands))
+          _ (is (false? (:dao.nao.wgpu/present? pass)))
+          _ (is (= [1 1 1] (get-in pass [:dao.nao.wgpu/steps 0 :ops 0 :dispatch])))
+          ;; Enqueue onto the fair scheduler and drain one single-writer turn
+          sched (reduce (fn [s cmd] (compute/enqueue s :compute cmd))
+                        (compute/open-scheduler {:epoch 1 :total-budget 7 :compute-reserve 1})
+                        commands)
+          [sched' turn] (compute/schedule-turn sched)
+          _ (is (= 7 (count turn)))
+          _ (is (every? #(= :compute (:lane %)) turn))
+          _ (is (= [[1 0] [2 0] [3 0] [4 0] [5 0] [6 0] [7 0]]
+                   (mapv #(get-in % [:command :dao.nao.wgpu/request]) turn)))
+          _ (is (every? #(= 1 (get-in % [:command :dao.nao.wgpu/epoch])) turn))
+          _ (is (every? command/valid? (map :command turn)))
+          _ (is (empty? (get-in sched' [:queues :compute])))
+          ;; Execute the emitted commands against the deterministic mock boundary,
+          ;; supplying the deterministic readback payload for the readback command.
+          [m-final traces] (mock-execute-commands (mock/open 1) (mapv :command turn)
+                                                  {rb-request {:readback-data readback-b64}})
+          events (mapcat :facts (apply concat traces))
+          _ (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) events)))
+          _ (is (some #(= :dao.nao.wgpu/completed (:dao.nao.wgpu/event %)) events))
+          _ (is (= 0 (:in-flight (mock/accounting m-final))))
+          ;; Consume the readback evidence correlated to the scheduled readback
+          ;; request and fencing epoch, not merely any fact of the right event type.
+          rb-fact (mock-fact traces :dao.nao.wgpu/readback-ready rb-request 1)
+          _ (is (some? rb-fact))
+          _ (is (= rb-request (:dao.nao.wgpu/request rb-fact)))
+          _ (is (= 1 (:dao.nao.wgpu/epoch rb-fact)))
+          ;; Negative correlation: re-stamp every readback-ready fact with a foreign
+          ;; request/epoch (the architect's mutation) and prove none is selected.
+          mis-correlated
+          (mapv (fn [tr]
+                  (mapv (fn [out]
+                          (update out :facts
+                                  (fn [fs]
+                                    (mapv (fn [f]
+                                            (if (= :dao.nao.wgpu/readback-ready (:dao.nao.wgpu/event f))
+                                              (assoc f :dao.nao.wgpu/request [999 0] :dao.nao.wgpu/epoch 999)
+                                              f))
+                                          fs))))
+                        tr))
+                traces)
+          _ (is (nil? (mock-fact mis-correlated :dao.nao.wgpu/readback-ready rb-request 1)))
+          rb-data (:dao.nao.wgpu/data rb-fact)
+          _ (is (= readback-b64 rb-data))
+          result (readback-b64->f32-values rb-data)
+          ;; The decoded evidence must match the independent reference byte-for-byte.
+          _ (is (= (mapv engine/f32-bits cpu-ref) (mapv engine/f32-bits result)))
+          ;; Feed the mock-derived result back into the engine continuation
+          [s2 ev-fact] (engine/apply-result-fact
+                         s1 {:tick (:tick pending)
+                             :field-id (:field-id pending)
+                             :generation (:generation pending)
+                             :request-id (:request-id pending)
+                             :status :dao.nao.wgpu/completed
+                             :acceptance :accepted
+                             :result result})]
+      (is (= :dao.engine/revision-published (:event (first ev-fact))))
+      (is (= 1 (:last-tick s2)))
+      (is (= :buf/b (get-in s2 [:custody :active-read])))
+      (is (= (mapv engine/f32-bits result)
+             (mapv engine/f32-bits (engine/current-values s2))))))
+
+  (testing "Failed readback reconciles the physical buffer revision; a fresh mock retry succeeds without :stale"
+    (let [vis-stage (assoc base-stage :mode :visual :backend :wgpu)
+          s0 (:state (engine/open-stage vis-stage initial-particles {:epoch 1 :wgpu-available? true}))
+          [s1 _] (engine/submit-tick s0 (tick-input 1 1.0))
+          pending (:pending-step s1)
+          cpu-ref (engine/advect-step-cpu (engine/current-values s1)
+                                          {:step [1 120] :drag 0.03 :wind 1.0 :boundary :wrap})
+          ;; First attempt: the compute pass submits (advancing buf/b's physical
+          ;; revision to [2 0]) but its readback fails post-submission.
+          batch (advect-command-batch {:epoch 1 :start-request [1 0]
+                                       :read-revision [1 0] :expected-revision [1 0]
+                                       :next-revision [2 0] :domain-count 4 :byte-size [32 0]})
+          rb-request (:dao.nao.wgpu/request (nth batch 6))
+          [m1 traces1] (mock-execute-commands (mock/open 1) batch {rb-request {:submit :reject}})
+          ;; The rejected readback command surfaces :dao.nao.wgpu/execution-failed: its
+          ;; pending fails before :submitted, so settle-readback retires it on the
+          ;; certified prefix and the trailing readback-failed evidence is inert.
+          failed-fact (mock-fact traces1 :dao.nao.wgpu/execution-failed rb-request 1)
+          _ (is (some? failed-fact))
+          _ (is (= rb-request (:dao.nao.wgpu/request failed-fact)))
+          _ (is (= 1 (:dao.nao.wgpu/epoch failed-fact)))
+          _ (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                                (mapcat :facts (apply concat traces1)))))
+          ;; Forward the mock's ACTUAL terminal event (the readback's execution-failed)
+          ;; with correlated compute evidence: the compute pass submitted (buf/b at
+          ;; [2 0]) and its write is valid (the readback command carries no writes), so
+          ;; the write buffer is freed AND its custody revision reconciled to [2 0].
+          [s2 ev-fail] (engine/apply-result-fact
+                         s1 {:tick (:tick pending) :field-id (:field-id pending)
+                             :generation (:generation pending) :request-id (:request-id pending)
+                             :status (:dao.nao.wgpu/event failed-fact)
+                             :compute-submitted? true :write-failed? false})
+          _ (is (= :dao.engine/step-failed (:event (first ev-fail))))
+          _ (is (= 0 (:last-tick s2)))
+          _ (is (nil? (:pending-step s2)))
+          _ (is (= :free (get-in s2 [:custody :buffers :buf/b :state])))
+          _ (is (= [2 0] (get-in s2 [:custody :buffers :buf/b :revision])))
+          ;; Fresh retry: re-submit the same tick and compile against the reconciled
+          ;; revision so the boundary sees expected-revision [2 0], not a stale [1 0].
+          [s3 _] (engine/submit-tick s2 (tick-input 1 1.0))
+          retry-pending (:pending-step s3)
+          _ (is (some? retry-pending))
+          _ (is (= :buf/b (:write-buffer retry-pending)))
+          retry-batch (advect-command-batch {:epoch 1 :start-request [8 0]
+                                             :read-revision [1 0] :expected-revision [2 0]
+                                             :next-revision [3 0] :domain-count 4 :byte-size [32 0]})
+          retry-pass (nth retry-batch 5)
+          retry-rb (nth retry-batch 6)
+          retry-rb-request (:dao.nao.wgpu/request retry-rb)
+          [m2 traces2] (mock-execute-commands m1 [retry-pass retry-rb]
+                                              {retry-rb-request {:readback-data (f32-values->readback-b64 cpu-ref)}})
+          events2 (mapcat :facts (apply concat traces2))
+          _ (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) events2)))
+          _ (is (not-any? #(= :stale (:dao.nao.wgpu/reason %)) events2))
+          _ (is (some #(= :dao.nao.wgpu/readback-ready (:dao.nao.wgpu/event %)) events2))
+          _ (is (= 0 (:in-flight (mock/accounting m2))))
+          retry-result (readback-b64->f32-values
+                         (:dao.nao.wgpu/data (mock-fact traces2 :dao.nao.wgpu/readback-ready retry-rb-request 1)))
+          [s4 ev-ok] (engine/apply-result-fact
+                       s3 {:tick (:tick retry-pending) :field-id (:field-id retry-pending)
+                           :generation (:generation retry-pending) :request-id (:request-id retry-pending)
+                           :status :dao.nao.wgpu/completed :acceptance :accepted
+                           :result retry-result})]
+      (is (= :dao.engine/revision-published (:event (first ev-ok))))
+      (is (= 1 (:last-tick s4)))
+      (is (= (mapv engine/f32-bits cpu-ref)
+             (mapv engine/f32-bits (engine/current-values s4)))))))
+
+exec
+/bin/zsh -lc "/Library/Developer/CommandLineTools/usr/bin/git diff -U0 f9a2075de -- src | grep '"'^+'"' | grep -vE '"'^'"\\+\\s*;'; /Library/Developer/CommandLineTools/usr/bin/git diff -U0 f9a2075de -- test | grep -E '"'^@@|''^'"\\+\\(deftest|"'^-'"' | head -65; head -c 200 .cpcache/3644903311.cp; java -version" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 41ms:
++++ b/src/cljc/dao/engine.cljc
++#?(:jolt
++   (def ^:private scheme-f32-bits
++     (scheme/eval-string
++       "(lambda (x)
++          (let ([v (inexact x)])
++            (if (flnan? v)
++              #x7fc00000
++              (let ([b (make-bytevector 4)])
++                (bytevector-ieee-single-set! b 0 v (endianness little))
++                (bytevector-u32-ref b 0 (endianness little))))))")))
++
++
++#?(:jolt
++   (def ^:private scheme-bits->f32
++     (scheme/eval-string
++       "(lambda (bits)
++          (let ([b (make-bytevector 4)])
++            (bytevector-u32-set! b 0 bits (endianness little))
++            (bytevector-ieee-single-ref b 0 (endianness little))))")))
++
++
++     :jolt (scheme-f32-bits x)
++       :jolt (scheme-bits->f32 u)
++(def default-history-budget
++  "Finite default for :max-retained-ticks and :max-published so ordinary stages
++   are bounded even when the descriptor declares no explicit history budget."
++  1024)
++
++
++    (and (contains? stage :max-retained-ticks)
++         (not (positive-int? (:max-retained-ticks stage))))
++    {:status :refused :reason :invalid-max-retained-ticks
++     :observed (:max-retained-ticks stage)}
++    (and (contains? stage :max-published)
++         (not (and (integer? (:max-published stage)) (<= 2 (:max-published stage)))))
++    {:status :refused :reason :invalid-max-published
++     :observed (:max-published stage)}
++  "Initial A/B custody. :buf/a is GPU-resident only when the host opens a :wgpu
++   stage and seeds the initial field onto the device; a CPU-only open establishes
++   no GPU residency, so GPU readers and dispatch require an explicit restore."
++  [epoch budget gpu?]
++                     :gpu-resident? (boolean gpu?) :pins #{} :submitted-readers #{}}
++                     :gpu-resident? false :pins #{} :submitted-readers #{}}}})
++   and all reader lease pins and submitted readers have retired."
++           (empty? (:pins buf))
++             (#{:readable :needs-restore} (:state buf))
++             (empty? (:pins buf))
++                                          (empty? (:pins buf))
++                                    :tick nil :gpu-resident? false :pins #{} :submitted-readers #{}}))]
++  [custody write-id tick gpu?]
++                     (assoc-in [:buffers write-id :revision] next-rev)
++                     (assoc-in [:buffers write-id :gpu-resident?] (boolean gpu?))
++                     (assoc-in [:buffers write-id :unreadable?] false))]
++(defn- release-write-buffer
++  "Free the in-flight write buffer after a RESOLVED terminal failure or publication
++   rejection. compute-submitted? advances the custody revision to match the
++   boundary's physical revision (a confirmed submission advances it whether or not
++   the result qualifies for publication); a pre-submission refusal leaves it. The
++   in-flight :unreadable? mark is cleared. :cpu writes have no physical GPU revision
++   to reconcile. Failed-write and ambiguous-failure quarantine are handled by the
++   caller via quarantine-write-buffer, never by freeing the target here."
++  [custody write-id backend compute-submitted?]
++  (cond-> (-> custody
++              (assoc-in [:buffers write-id :state] :free)
++              (assoc-in [:buffers write-id :unreadable?] false))
++    (and (= :wgpu backend) compute-submitted?)
++    (update-in [:buffers write-id :revision] word/add word/one)))
++
++
++    (or (some #(or (seq (:pins %)) (seq (:submitted-readers %)))
++  ([state entry] (buffer-matches-revision? state entry false))
++  ([state entry require-residency?]
++   (let [custody (:custody state)
++         buf-id (:buffer entry)
++         buf (get-in custody [:buffers buf-id])]
++     (boolean
++       (and buf
++            (= (:epoch custody) (:buffer-epoch entry))
++            (= (:revision buf) (:buffer-revision entry))
++            (= (:tick buf) (:tick entry))
++            (= :readable (:state buf))
++            (or (not require-residency?) (:gpu-resident? buf)))))))
++   the buffer under the [revision lease-id] pair so it cannot be reused until
++   this exact lease is released; the same lease-id held on another revision
++   naming the same buffer keeps its own pin. If the physical buffer has already
++   been reused or fenced to a new epoch, resolves the immutable retained
++   revision without returning or pinning the reused physical buffer."
++    (if (buffer-matches-revision? state entry (= :wgpu (:backend state)))
++             (update-in [:custody :buffers buf-id :pins] conj [revision lease-id]))
++          :gpu-resident? (boolean (get-in state [:custody :buffers buf-id :gpu-resident?]))
++  "Release lease-id on revision. Removes only the [revision lease-id] custody
++   pin, so releasing an older revision never unpins a newer revision held under
++   the same lease-id on the same buffer. Retires physical buffer to :free if the
++   lease was pinned to it, no readers remain, and it is no longer active-read."
++          pin [revision lease-id]
++          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :pins]) pin)
++                       (-> (update-in [:custody :buffers buf-id :pins] disj pin)
++   retires it. Refuses (leaving custody unchanged) if the physical buffer no
++   longer holds this revision or is not GPU-resident: a GPU reader must never
++   bind a CPU-only buffer whose bytes were never physically uploaded."
++    (if (buffer-matches-revision? state entry true)
++              :observed-buffer-revision (get-in state [:custody :buffers (:buffer entry) :revision])
++              :observed-gpu-resident? (boolean (get-in state [:custody :buffers (:buffer entry) :gpu-resident?]))}])
++                      :max-retained-ticks (get stage :max-retained-ticks default-history-budget)
++                      :max-published (get stage :max-published default-history-budget)
++                      :custody (make-custody epoch (:buffer-budget stage) (= :wgpu backend))
++   ticks if all buffers are pinned or a declared history budget
++   (:max-retained-ticks / :max-published) is exhausted before a successor
++   checkpoint is verified. Replaying a retained tick requires identical
++   :inputs regardless of field generation."
++      (and (= tick (:next-expected-tick state))
++           retained
++           (not= (:generation state) (:generation retained))
++           (not= (or inputs {}) (:inputs retained)))
++      [state [{:event :dao.engine/refused
++               :reason :replay-inputs-mismatch
++               :tick tick
++               :expected-inputs (:inputs retained)
++               :observed-inputs (or inputs {})}]]
++
++      (and (nil? retained)
++           (or (and (:max-retained-ticks state)
++                    (>= (count (:retained-ticks state)) (:max-retained-ticks state)))
++               (and (:max-published state)
++                    (>= (count (:published state)) (:max-published state)))))
++      [state [{:event :dao.engine/backpressured
++               :reason :history-budget-exhausted
++               :tick tick
++               :next-expected-tick (:next-expected-tick state)
++               :retained-count (count (:retained-ticks state))
++               :published-count (count (:published state))
++               :max-retained-ticks (:max-retained-ticks state)
++               :max-published (:max-published state)}]]
++
++      (and (= :wgpu (:backend state))
++           (let [read-buf (get-in state [:custody :buffers (get-in state [:custody :active-read])])]
++             (or (not= :readable (:state read-buf))
++                 (not (:gpu-resident? read-buf)))))
++      [state [{:event :dao.engine/refused :reason :buffer-needs-restore
++               :tick tick
++               :buffer (get-in state [:custody :active-read])
++               :buffer-state (get-in state [:custody :buffers (get-in state [:custody :active-read]) :state])}]]
++
++                           (cond-> (= :wgpu (:backend state))
++                             (assoc-in [:custody :buffers write-buf :unreadable?] true))
++   completion :status (:ok, :completed or :dao.nao.wgpu/completed; never defaulted).
++   - :acceptance-unknown (bare or :dao.nao.wgpu/ namespaced) -> quarantines write
++     buffer and halts stage without publishing.
++   - definite failure (:execution-failed, :failed, :error, :refused, :readback-failed
++     and their :dao.nao.wgpu/ namespaced terminal forms) -> terminal :execution-failed
++     path: clears the in-flight step without publishing, so a refused step never
++     stays wedged in flight. A :cpu failure frees the write buffer unchanged
++     (retryable). A :wgpu failure is resolved only with BOTH correlated compute
++     flags (:compute-submitted? and :write-failed?): a confirmed submission
++     reconciles the custody revision and frees the buffer; a failed write
++     (:write-failed? true) quarantines it. With omitted or partial evidence the
++     :wgpu target is QUARANTINED (:failed-write) and the stage halts
++     (:halted-quarantine) until epoch recovery replaces it — never freed for a
++     possibly-stale or unreadable reuse.
++   - progress facts (:pending, :dao.nao.wgpu/dispatched, :dao.nao.wgpu/submitted,
++     :dao.nao.wgpu/readback-ready, ...) are non-terminal: refused with
++     :invalid-completion-status while the step stays in flight.
++   - :status :ok/:completed/:dao.nao.wgpu/completed -> validates finiteness, expected
++     field length, parity against independently computed stage reference, and
++     D6 retained digest continuity before publishing and swapping custody.
++   The correlated compute evidence is independent of the readback outcome:
++   :compute-submitted? (the compute pass advanced the physical revision) and
++   :write-failed? (the boundary marked the write unreadable). The terminal keyword
++   alone cannot establish either, so ambiguous :wgpu failures quarantine."
++  [state {:keys [tick field-id generation request-id status acceptance result
++                 compute-submitted? write-failed?] :as fact}]
++      (or (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} acceptance)
++          (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} status))
++      (or (#{:execution-failed :refused :readback-failed
++             :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
++             :dao.nao.wgpu/readback-failed} acceptance)
++          (boolean (#{:execution-failed :failed :error :refused :readback-failed
++                      :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
++                      :dao.nao.wgpu/readback-failed} status)))
++            gpu? (= :wgpu (:backend pending))
++            resolved? (or (not gpu?)
++                          (and (contains? fact :compute-submitted?)
++                               (contains? fact :write-failed?)))
++            quarantine? (and gpu? (or (not resolved?) (boolean write-failed?)))
++            custody' (if quarantine?
++                       (quarantine-write-buffer (:custody state) write-buf :failed-write)
++                       (release-write-buffer (:custody state) write-buf
++                                             (:backend pending) (boolean compute-submitted?)))
++            state' (cond-> (-> state
++                               (assoc :custody custody')
++                               (assoc :pending-step nil))
++                     quarantine? (assoc :status :halted-quarantine))]
++        [state' [(cond-> {:event :dao.engine/step-failed
++                          :tick tick
++                          :generation generation
++                          :reason :execution-failed}
++                   quarantine?
++                   (assoc :buffer write-buf :quarantined? true))]])
++      (not (#{:ok :completed :dao.nao.wgpu/completed} status))
++                custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
++                custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
++                    custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
++                    retained (get-in state [:retained-ticks tick])
++                    same-gen-retained? (and retained (= generation (:generation retained)))
++                    replay-rejection (cond
++                                       (and same-gen-retained? (not= digest (:digest retained)))
++                                       {:reason :replay-digest-mismatch
++                                        :expected-digest (:digest retained)
++                                        :observed-digest digest}
++
++                                       (and same-gen-retained? (not= (:inputs pending) (:inputs retained)))
++                                       {:reason :replay-inputs-mismatch
++                                        :expected-inputs (:inputs retained)
++                                        :observed-inputs (:inputs pending)})]
++                (if replay-rejection
++                        custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
++                    [state' [(merge {:event :dao.engine/step-rejected :tick tick} replay-rejection)]])
++                        custody' (commit-write-buffer (:custody state) write-buf tick
++                                                      (= :wgpu (:backend pending)))
++   - Marks :buf/a :needs-restore, never :readable: no write has produced the
++     checkpoint bytes on the physical buffer yet. Leases resolve to retained
++     immutable content and submitted GPU readers are refused until the host
++     physically uploads the checkpoint and calls confirm-restore.
++                        (-> (make-custody new-epoch (get-in state [:custody :budget]) false)
++                            (assoc-in [:buffers :buf/a :tick] cp-tick)
++                            (assoc-in [:buffers :buf/a :state] :needs-restore)
++                            (assoc-in [:buffers :buf/a :gpu-resident?] false))
++                                                                   :state :needs-restore
++                                                                   :gpu-resident? false
++                                                                   :unreadable? false
++                                                                   :pins #{}
++                                                                   :gpu-resident? false
++                                                                   :unreadable? false
++                                                                   :pins #{}
++                   :needs-restore true
++(defn confirm-restore
++  "Confirm the host has physically uploaded bytes into the active read buffer,
++   clearing its :needs-restore custody state to :readable and establishing GPU
++   residency. Covers reset-to-checkpoint / recover-device (which restore into
++   :buf/a) and an exact-mode switch to :wgpu over a CPU-written buffer. Refuses
++   while a step is in flight or when no restore is pending. Until confirmed,
++   leases on the checkpoint revision resolve to retained immutable content and
++   submitted GPU readers are refused."
++  [state]
++  (let [read-id (get-in state [:custody :active-read])
++        buf (get-in state [:custody :buffers read-id])]
++    (cond
++      (some? (:pending-step state))
++      [state [{:event :dao.engine/refused :reason :step-in-flight
++               :tick (get-in state [:pending-step :tick])}]]
++
++      (not= :needs-restore (:state buf))
++      [state [{:event :dao.engine/refused :reason :no-restore-pending
++               :buffer-state (:state buf)}]]
++
++      :else
++      [(-> state
++           (assoc-in [:custody :buffers read-id :state] :readable)
++           (assoc-in [:custody :buffers read-id :gpu-resident?] true))
++       [{:event :dao.engine/restore-confirmed
++         :buffer read-id
++         :tick (:tick buf)
++         :buffer-epoch (get-in state [:custody :epoch])
++         :buffer-revision (:revision buf)}]])))
++
++
++   Preserves the reset's :needs-restore obligation until an explicit host
++   confirm-restore. :cpu replay recomputes every value from published checkpoint
++   content and never physically reads :buf/a; :wgpu replay refuses dispatch until
++   the host confirms the restore.
++     generation/revision and interpolation across the checkpoint succeeds.
++     The reset's :needs-restore obligation is preserved until an explicit host
++     confirm-restore; the new generation restarts from authoritative published
++     checkpoint content, and :wgpu dispatch refuses until the restore is confirmed."
++    (let [read-id (get-in state [:custody :active-read])
++          resident? (get-in state [:custody :buffers read-id :gpu-resident?])
++          state' (cond-> (assoc state :backend new-backend)
++                   (and (= :wgpu new-backend) (not resident?))
++                   (assoc-in [:custody :buffers read-id :state] :needs-restore))]
++      [state' [{:event :dao.engine/backend-switched :backend new-backend
++                :generation (:generation state) :mode :exact}]])
++          [s2 (into restore-ev
++                    [{:event :dao.engine/generation-started
++                      :generation new-gen
++                      :backend new-backend
++                      :checkpoint-tick cp-tick
++                      :digest new-digest}])])))))
++   Restores from the latest verified checkpoint with fresh A/B buffer custody.
++   :buf/a starts :needs-restore; the host must physically upload the checkpoint
++   and call confirm-restore before it is :readable for GPU readers."
++++ b/src/cljc/yang/postgraphics/wgpu/compute.cljc
++  "Enqueue a command plan onto :compute or :display lane.
++   Refuses non-map entries at admission so a malformed entry can never stall
++   every later schedule-turn. Refuses a command whose :dao.nao.wgpu/epoch
++   disagrees with the scheduler's fencing epoch: a command compiled under an
++   older epoch must be recompiled, never silently re-tagged onto a new fence."
++  (when-not (map? command)
++    (throw (ex-info "Invalid scheduler command" {:reason :invalid :command command})))
++  (let [cmd-epoch (:dao.nao.wgpu/epoch command)]
++    (when (and (some? cmd-epoch) (not= cmd-epoch (:epoch scheduler)))
++      (throw (ex-info "Command epoch does not match scheduler fencing epoch"
++                      {:reason :epoch-mismatch
++                       :epoch (:epoch scheduler)
++                       :command-epoch cmd-epoch}))))
++(defn advance-epoch
++  "Fence the scheduler to a strictly newer epoch, dropping all stale queued
++   commands compiled under the prior epoch. Refuses non-u32 or non-increasing
++   epochs. Request IDs continue monotonically under the single device writer."
++  [scheduler new-epoch]
++  (when-not (and (word/u32? new-epoch) (> new-epoch (:epoch scheduler)))
++    (throw (ex-info "Invalid scheduler epoch advance"
++                    {:reason :stale-epoch
++                     :epoch (:epoch scheduler)
++                     :new-epoch new-epoch})))
++  (assoc scheduler
++         :epoch new-epoch
++         :queues {:compute [] :display []}))
++
++
++            head (first q)
++            cmd-epoch (:dao.nao.wgpu/epoch head)]
++        (when (and (some? cmd-epoch) (not= cmd-epoch (:epoch scheduler)))
++          (throw (ex-info "Queued command epoch does not match scheduler fencing epoch"
++                          {:reason :epoch-mismatch
++                           :epoch (:epoch scheduler)
++                           :command-epoch cmd-epoch})))
++        (let [cmd (assoc head
++                         :dao.nao.wgpu/epoch (:epoch scheduler)
++                         :dao.nao.wgpu/request req)
++              sched' (-> scheduler
++                         (assoc-in [:queues lane] (vec (rest q)))
++                         (assoc :next-request (word/add req word/one)))]
++          [sched' {:lane lane :command cmd}])))))
+--- a/test/dao/engine_test.cljc
+@@ -7,0 +8,2 @@
+@@ -73,0 +76,103 @@
+@@ -454 +559,5 @@
+-    (let [s0 (:state (engine/open-stage (assoc base-stage :buffer-budget 2) initial-particles))
+@@ -562 +671,7 @@
+-        (let [[s4 _] (run-cpu-tick s3 1 1.0)]
+@@ -752 +867 @@
+-    (is (thrown? #?(:cljd Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+@@ -754 +869 @@
+-    (is (thrown? #?(:cljd Exception :clj clojure.lang.ExceptionInfo :cljs js/Error)
+@@ -1052,0 +1168,1071 @@
++(deftest r7-regression-lease-pins-are-keyed-by-revision
++(deftest r7-regression-definite-refusals-terminate-in-flight-steps
++(deftest r7-regression-reset-marks-needs-restore-until-confirmed
++(deftest r7-regression-replay-inputs-must-match-across-generations
++(deftest r7-regression-wgpu-dispatch-requires-readable-custody
++(deftest r7-regression-finite-default-history-budgets
++(deftest r7-regression-history-budget-backpressures-without-skipping
++(deftest r7-regression-scheduler-enqueue-validation-and-epoch-fence
++(deftest r7-regression-exact-mode-switch-requires-gpu-residency
++(deftest r7-regression-parity-rejection-reconciles-physical-revision
++(deftest r7-regression-cpu-only-open-grants-no-gpu-access
++(deftest r7-regression-gpu-readers-require-residency
++(deftest r7-regression-terminal-failure-tracks-compute-submission
++(deftest r7-integration-compile-enqueue-schedule-turn-mock-execution
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/repository/com/cognitect/transit-clj/1.0.333/transit-clj-1.0.3openjdk version "21.0.2" 2024-01-16
+OpenJDK Runtime Environment (build 21.0.2+13-58)
+OpenJDK 64-Bit Server VM (build 21.0.2+13-58, mixed mode, sharing)
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -m cognitect.test-runner -n dao.engine-test' in /Users/sto/workspace/datomworld-p4-r7-readiness
+exec
+/bin/zsh -lc "sed -n '78,178p' test/dao/engine_test.cljc; sed -n '360,397p;933,1004p;1370,1410p' src/cljc/dao/engine.cljc; /Library/Developer/CommandLineTools/usr/bin/git diff --check f9a2075de && /Library/Developer/CommandLineTools/usr/bin/git diff --exit-code f9a2075de -- native/jolt-wgpu/ && echo clean; which cljstyle clj-kondo" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ exited 1 in 0ms:
+   as mock readback evidence."
+  [values]
+  (base64/encode
+    (bytes/from-vector
+      (vec (mapcat (fn [v]
+                     (let [b (engine/f32-bits v)]
+                       [(bit-and b 0xff)
+                        (bit-and (bit-shift-right b 8) 0xff)
+                        (bit-and (bit-shift-right b 16) 0xff)
+                        (bit-and (bit-shift-right b 24) 0xff)]))
+                   values)))))
+
+
+(defn- readback-b64->f32-values
+  "Decode little-endian binary32 readback evidence back into host f32 values."
+  [b64]
+  (let [bv (bytes/to-vector (base64/decode b64))]
+    (mapv (fn [[b0 b1 b2 b3]]
+            (engine/bits->f32
+              (bit-or b0 (bit-shift-left b1 8) (bit-shift-left b2 16) (bit-shift-left b3 24))))
+          (partition 4 bv))))
+
+
+(defn- advect-command-batch
+  "Lower one engine field-step onto the closed command vocabulary: program, four
+   buffers, the compute pass and its readback. Request ids run sequentially from
+   start-request; the write buffer advances expected-revision -> next-revision and
+   the readback sources that same next-revision. Buffer creation order fixes the
+   boundary generations referenced by the pass (read 1, write 2, params 3, wind 4)."
+  [{:keys [epoch start-request read-revision expected-revision next-revision domain-count byte-size]}]
+  (let [req (fn [i] (word/add start-request (word/from-number i)))]
+    [(compute/compile-program {:epoch epoch :request (req 0)
+                               :id :prog/advect :wgsl (compute/advect-wgsl 64)})
+     (compute/compile-buffer {:epoch epoch :request (req 1) :id :buf/a
+                              :size byte-size :usage #{:storage :copy-src :copy-dst}
+                              :data (bytes/alloc (first byte-size)) :next-revision [1 0]})
+     (compute/compile-buffer {:epoch epoch :request (req 2) :id :buf/b
+                              :size byte-size :usage #{:storage :copy-src :copy-dst}
+                              :next-revision [1 0]})
+     (compute/compile-buffer {:epoch epoch :request (req 3) :id :buf/params
+                              :size [32 0] :usage #{:uniform :copy-dst}
+                              :data (bytes/alloc 32) :next-revision [1 0]})
+     (compute/compile-buffer {:epoch epoch :request (req 4) :id :buf/wind
+                              :size [16 0] :usage #{:storage :copy-dst}
+                              :data (bytes/alloc 16) :next-revision [1 0]})
+     (compute/compile-field-step
+       {:epoch epoch :request (req 5) :program :prog/advect
+        :domain-count domain-count :workgroup-size 64
+        :read-buffer {:resource :buf/a :generation 1 :revision read-revision}
+        :write-buffer {:resource :buf/b :generation 2
+                       :dao.nao.wgpu/expected-revision expected-revision
+                       :dao.nao.wgpu/next-revision next-revision}
+        :uniform-buffer {:resource :buf/params :generation 3 :revision [1 0]}
+        :wind-buffer {:resource :buf/wind :generation 4 :revision [1 0]}})
+     (compute/compile-readback
+       {:epoch epoch :request (req 6)
+        :source {:resource :buf/b :generation 2 :revision next-revision :size byte-size}})]))
+
+
+(defn- mock-execute-commands
+  "Execute commands against the mock, applying per-command evidence options keyed
+   by the command's request id. Returns [final-mock traces]."
+  [mock commands options-by-request]
+  (reduce (fn [[m ts] cmd]
+            (let [opts (get options-by-request (:dao.nao.wgpu/request cmd) {})
+                  [m' tr] (mock/execute m cmd opts)]
+              [m' (conj ts tr)]))
+          [mock []]
+          commands))
+
+
+(defn- mock-fact
+  "The first fact with the given event correlated to the scheduled request and
+   fencing epoch across all mock traces, or nil. Evidence stamped with any other
+   request or epoch is ignored, so a mis-correlated completion can never be
+   consumed as the step's result."
+  [traces event request epoch]
+  (some (fn [f]
+          (when (and (= event (:dao.nao.wgpu/event f))
+                     (= request (:dao.nao.wgpu/request f))
+                     (= epoch (:dao.nao.wgpu/epoch f)))
+            f))
+        (mapcat :facts (apply concat traces))))
+
+
+(defn- run-batch-to-failure
+  "Execute the command batch up to and including the failing command (matched by
+   request), applying the evidence override to it. Returns [mock traces terminal-fact],
+   where terminal-fact is the actual refused/execution-failed fact for that request."
+  [batch fail-request override]
+  (let [idx (some (fn [[i cmd]]
+                    (when (= fail-request (:dao.nao.wgpu/request cmd))
+                      i))
+                  (map-indexed vector batch))
+        prefix (subvec batch 0 (inc idx))
+        [m traces] (mock-execute-commands (mock/open 1) prefix {fail-request override})
+        terminal (or (mock-fact traces :dao.nao.wgpu/refused fail-request 1)
+                     (mock-fact traces :dao.nao.wgpu/execution-failed fail-request 1))]
+    [m traces terminal]))
+
+
+(defn select-backend
+  "Select execution backend upfront per D6 / V:212.
+   In :exact mode, if GPU cannot guarantee bitwise binary32 CPU parity,
+   selects :cpu upfront before starting. Also selects :cpu upfront when
+   the stage descriptor uses a boundary or kernel unsupported by WGSL."
+  [stage capabilities]
+  (let [mode (get stage :mode :exact)
+        requested (get stage :backend :cpu)
+        gpu-ok? (boolean (:wgpu-available? capabilities))
+        descriptor-ok? (gpu-descriptor-supported? stage)
+        exact-gpu? (boolean (and gpu-ok? descriptor-ok? (:exact-f32-parity? capabilities)))]
+    (cond
+      (and (= :wgpu requested) (not descriptor-ok?))
+      {:backend :cpu :reason :unsupported-gpu-descriptor-cpu-upfront}
+
+      (= :exact mode)
+      (if (and (= :wgpu requested) exact-gpu?)
+        {:backend :wgpu :reason :exact-gpu-verified}
+        {:backend :cpu
+         :reason (if (= :wgpu requested)
+                   :exact-mode-cpu-upfront
+                   :requested-cpu)})
+
+      (= :visual mode)
+      (if (and (= :wgpu requested) gpu-ok?)
+        {:backend :wgpu :reason :visual-gpu-selected}
+        {:backend :cpu
+         :reason (if (= :wgpu requested)
+                   :gpu-unavailable-cpu-fallback
+                   :requested-cpu)})
+
+      :else
+      {:backend :cpu :reason :default-cpu})))
+
+
+;; =============================================================================
+;; A/B Ping-Pong Buffer Custody (§6.2 revision rules, V:207-208)
+;; =============================================================================
+  (let [pending (:pending-step state)]
+    (cond
+      (nil? pending)
+      [state [{:event :dao.engine/uncorrelated-fact :reason :no-pending-step
+               :tick tick :field-id field-id :generation generation}]]
+
+      (nil? request-id)
+      [state [{:event :dao.engine/uncorrelated-fact :reason :missing-request-id
+               :expected (select-keys pending [:tick :field-id :generation :request-id])
+               :observed {:tick tick :field-id field-id :generation generation}}]]
+
+      (or (not= tick (:tick pending))
+          (not= field-id (:field-id pending))
+          (not= generation (:generation pending))
+          (not= request-id (:request-id pending)))
+      [state [{:event :dao.engine/uncorrelated-fact :reason :correlation-mismatch
+               :expected (select-keys pending [:tick :field-id :generation :request-id])
+               :observed {:tick tick :field-id field-id :generation generation :request-id request-id}}]]
+
+      (or (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} acceptance)
+          (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} status))
+      (let [write-buf (:write-buffer pending)
+            custody' (quarantine-write-buffer (:custody state) write-buf :acceptance-unknown)
+            state' (-> state
+                       (assoc :custody custody')
+                       (assoc :pending-step nil)
+                       (assoc :status :halted-quarantine))]
+        [state' [{:event :dao.engine/buffer-quarantined
+                  :buffer write-buf
+                  :tick tick
+                  :generation generation
+                  :reason :acceptance-unknown}]])
+
+      (or (#{:execution-failed :refused :readback-failed
+             :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
+             :dao.nao.wgpu/readback-failed} acceptance)
+          (boolean (#{:execution-failed :failed :error :refused :readback-failed
+                      :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
+                      :dao.nao.wgpu/readback-failed} status)))
+      (let [write-buf (:write-buffer pending)
+            gpu? (= :wgpu (:backend pending))
+            ;; Compute submission and failed-write validity are independent of the
+            ;; readback outcome and cannot be inferred from the terminal keyword:
+            ;; both compute and readback validation failures emit :refused, and a
+            ;; readback :execution-failed leaves a valid write. A :wgpu failure is
+            ;; only resolved when BOTH correlated compute flags are present; with
+            ;; omitted or partial evidence the target is quarantined in a safe state
+            ;; until epoch recovery, never freed for a possibly-stale/unreadable
+            ;; reuse. Definite :cpu failures stay retryable (freed unchanged).
+            resolved? (or (not gpu?)
+                          (and (contains? fact :compute-submitted?)
+                               (contains? fact :write-failed?)))
+            quarantine? (and gpu? (or (not resolved?) (boolean write-failed?)))
+            custody' (if quarantine?
+                       (quarantine-write-buffer (:custody state) write-buf :failed-write)
+                       (release-write-buffer (:custody state) write-buf
+                                             (:backend pending) (boolean compute-submitted?)))
+            state' (cond-> (-> state
+                               (assoc :custody custody')
+                               (assoc :pending-step nil))
+                     quarantine? (assoc :status :halted-quarantine))]
+        [state' [(cond-> {:event :dao.engine/step-failed
+                          :tick tick
+                          :generation generation
+                          :reason :execution-failed}
+                   quarantine?
+                   (assoc :buffer write-buf :quarantined? true))]])
+
+      (nil? status)
+      [state [{:event :dao.engine/refused :reason :missing-completion-status
+               :tick tick :request-id request-id}]]
+
+     checkpoint content, and :wgpu dispatch refuses until the restore is confirmed."
+  [state new-backend capabilities]
+  (cond
+    (not (#{:cpu :wgpu} new-backend))
+    [state [{:event :dao.engine/refused :reason :invalid-backend :backend new-backend}]]
+
+    (some? (:pending-step state))
+    [state [{:event :dao.engine/refused :reason :step-in-flight}]]
+
+    (= new-backend (:backend state))
+    [state [{:event :dao.engine/backend-unchanged :backend new-backend}]]
+
+    (and (= :wgpu new-backend) (not (gpu-descriptor-supported? (:stage state))))
+    [state [{:event :dao.engine/refused :reason :unsupported-gpu-descriptor}]]
+
+    (and (= :exact (:mode state)) (= :wgpu new-backend)
+         (not (and (:wgpu-available? capabilities) (:exact-f32-parity? capabilities))))
+    [state [{:event :dao.engine/refused :reason :exact-mode-gpu-unsupported}]]
+
+    (= :exact (:mode state))
+    ;; Exact mode preserves generation and custody, but a buffer last written by
+    ;; the CPU has no physical GPU residency. Switching to :wgpu must not dispatch
+    ;; against it until the host physically uploads and confirms the restore.
+    (let [read-id (get-in state [:custody :active-read])
+          resident? (get-in state [:custody :buffers read-id :gpu-resident?])
+          state' (cond-> (assoc state :backend new-backend)
+                   (and (= :wgpu new-backend) (not resident?))
+                   (assoc-in [:custody :buffers read-id :state] :needs-restore))]
+      [state' [{:event :dao.engine/backend-switched :backend new-backend
+                :generation (:generation state) :mode :exact}]])
+
+    :else
+    ;; Outside :exact mode: require fenced reset before starting new generation
+    (let [[s1 restore-ev] (reset-to-checkpoint state)]
+      (if (not= :dao.engine/checkpoint-restored (:event (first restore-ev)))
+        [s1 restore-ev]
+        (let [new-gen (inc (:generation state))
+              cp (:verified-checkpoint s1)
+              cp-tick (:tick cp)
+              field-id (:field-id s1)
+              cp-rev-key [field-id cp-tick]
+clean
+/Users/sto/.local/share/mise/installs/cljstyle/0.17.642/cljstyle
+clj-kondo not found
+
+ succeeded in 4918ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.engine-test
+
+Ran 29 tests containing 663 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc 'head -70 test/dao/engine_test.cljc; head -c 120 .cpcache/2410757473.cp; cat .cpcache/3644903311.jvm' in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+(ns dao.engine-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [dao.engine :as engine]
+            [dao.host.bytes :as bytes]
+            [dao.nao.wgpu.command :as command]
+            [dao.nao.wgpu.mock :as mock]
+            [dao.nao.wgpu.word :as word]
+            [dao.stream.base64 :as base64]
+            [yang.postgraphics.wgpu.compute :as compute]))
+
+
+(def base-stage
+  {:dao.engine.simulation/stage :sim/evolve
+   :input :stream/physics
+   :clock :clock/physics
+   :retention :complete
+   :source-generation 1
+   :step [1 120]
+   :initial :field/seeded
+   :seed 17
+   :domain [:particles 4]
+   :boundary :wrap
+   :precision :f32
+   :kernel {:definition :hash/advect :parameters {:drag 0.03}}
+   :inputs {:wind :field/wind}
+   :output :field/dust
+   :mode :exact
+   :backend :cpu})
+
+
+(def initial-particles
+  ;; 4 particles: [pos0 vel0 pos1 vel1 pos2 vel2 pos3 vel3]
+  ;; Note: particle 2 (99.9, +20.0) wraps past 100.0 and particle 3 (0.05, -15.0)
+  ;; wraps below 0.0 on the very first tick at dt = 1/120.
+  [1.0 12.0 25.5 -4.0 99.9 20.0 0.05 -15.0])
+
+
+(defn- tick-input
+  "Build a valid :complete tick submission map."
+  ([tick wind] (tick-input tick wind 1))
+  ([tick wind source-gen]
+   {:tick tick
+    :source-retention :complete
+    :source-generation source-gen
+    :inputs {:wind wind}}))
+
+
+(defn- run-cpu-tick
+  "Submit one tick and immediately feed back its correlated CPU result fact."
+  ([state tick wind] (run-cpu-tick state tick wind (or (:source-generation state) 1)))
+  ([state tick wind source-gen]
+   (let [[s1 dispatch-events] (engine/submit-tick state (tick-input tick wind source-gen))
+         pending (:pending-step s1)]
+     (if (nil? pending)
+       [s1 dispatch-events]
+       (let [prev (engine/current-values s1)
+             next-vals (engine/advect-step-cpu
+                         prev
+                         {:step (get-in s1 [:stage :step])
+                          :drag (get-in s1 [:stage :kernel :parameters :drag])
+                          :wind wind
+                          :boundary (get-in s1 [:stage :boundary])})
+             [s2 fact-events] (engine/apply-result-fact
+                                s1
+                                {:tick (:tick pending)
+                                 :field-id (:field-id pending)
+                                 :generation (:generation pending)
+                                 :request-id (:request-id pending)
+                                 :status :completed
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/U-Xss64m
+
+codex
+The JVM suite passed all 663 assertions. I’m checking one remaining ambiguity in the failure handler. It checks whether both keys exist, so I’ll test whether a `nil` value can still let a stale retry through.
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main - <<'"'CLJ'
+(require 'dao.engine-test)
+(in-ns 'dao.engine-test)
+(def caps {:wgpu-available? true :exact-f32-parity? true})
+(defn start [s] (first (engine/submit-tick s (tick-input 1 1.0))))
+(defn corr [s] (select-keys (:pending-step s) [:tick :field-id :generation :request-id]))
+(doseq [[backend avail] [[:cpu false] [:cpu true] [:wgpu false] [:wgpu true]]]
+ (let [s (:state (engine/open-stage (assoc base-stage :backend backend) initial-particles {:wgpu-available? avail}))
+       key [:field/dust 0] [r e] (engine/register-submitted-reader s key :gpu)
+       [l lease] (engine/acquire-reader-lease s key :cpu)
+       sw (first (engine/switch-backend l :wgpu caps))
+       ok (first (engine/confirm-restore sw))
+       f (start s) fail (first (engine/apply-result-fact f (assoc (corr f) :status :failed)))]
+  (assert (and (= :cpu (:backend s)) (= s r) (= :refused (:status e)) (= :buffer (:backing lease))
+               (nil? (:pending-step (start sw))) (= :ok (:status (second (engine/register-submitted-reader ok key :gpu))))
+               (:pending-step (start ok)) (= 1 (:last-tick (first (run-cpu-tick fail 1 1.0))))))
+  (println backend avail :pass)))
+(def s (start (:state (engine/open-stage (assoc base-stage :backend :wgpu :mode :visual) initial-particles caps))))
+(defn batch [id rev] (advect-command-batch {:epoch 1 :start-request [id 0] :read-revision [1 0] :expected-revision rev :next-revision (word/add rev word/one) :domain-count 4 :byte-size [32 0]}))
+(doseq [id [6 7] why [:validation-failed :reject]]
+ (let [[m traces term] (run-batch-to-failure (batch 1 [1 0]) [id 0] {:submit why})
+       seen #(boolean (mock-fact traces % [6 0] 1))
+       a (seen :dao.nao.wgpu/submitted) b (seen :dao.nao.wgpu/execution-failed)
+       flags {:compute-submitted? a :write-failed? b}]
+  (doseq [ev [flags {} (dissoc flags :write-failed?) (dissoc flags :compute-submitted?) (assoc flags :compute-submitted? nil) (assoc flags :write-failed? nil) (assoc flags :compute-submitted? :unknown)]]
+   (let [out (first (engine/apply-result-fact s (merge (corr s) {:status (:dao.nao.wgpu/event term)} ev)))
+         rev (get-in out [:custody :buffers :buf/b :revision])
+         retry (start out)
+         results (when (:pending-step retry) (second (mock-execute-commands m [(nth (batch 8 rev) 5)] {})))]
+    (println id why ev (:status out) rev (mapv (juxt :dao.nao.wgpu/event :dao.nao.wgpu/reason) (mapcat :facts (apply concat results))))))))
+CLJ" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ exited 1 in 38ms:
+Command denied by sandbox
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e '"'(require '\\''dao.engine-test)
+(in-ns '\\''dao.engine-test)
+(def caps {:wgpu-available? true :exact-f32-parity? true})
+(defn start [s] (first (engine/submit-tick s (tick-input 1 1.0))))
+(defn corr [s] (select-keys (:pending-step s) [:tick :field-id :generation :request-id]))
+(doseq [[backend avail] [[:cpu false] [:cpu true] [:wgpu false] [:wgpu true]]]
+ (let [s (:state (engine/open-stage (assoc base-stage :backend backend) initial-particles {:wgpu-available? avail}))
+       key [:field/dust 0] [r e] (engine/register-submitted-reader s key :gpu)
+       [l lease] (engine/acquire-reader-lease s key :cpu)
+       sw (first (engine/switch-backend l :wgpu caps))
+       ok (first (engine/confirm-restore sw))
+       f (start s) fail (first (engine/apply-result-fact f (assoc (corr f) :status :failed)))]
+  (assert (and (= :cpu (:backend s)) (= s r) (= :refused (:status e)) (= :buffer (:backing lease))
+               (nil? (:pending-step (start sw))) (= :ok (:status (second (engine/register-submitted-reader ok key :gpu))))
+               (:pending-step (start ok)) (= 1 (:last-tick (first (run-cpu-tick fail 1 1.0))))))
+  (println backend avail :pass)))
+(def s (start (:state (engine/open-stage (assoc base-stage :backend :wgpu :mode :visual) initial-particles caps))))
+(defn batch [id rev] (advect-command-batch {:epoch 1 :start-request [id 0] :read-revision [1 0] :expected-revision rev :next-revision (word/add rev word/one) :domain-count 4 :byte-size [32 0]}))
+(doseq [id [6 7] why [:validation-failed :reject]]
+ (let [[m traces term] (run-batch-to-failure (batch 1 [1 0]) [id 0] {:submit why})
+       seen #(boolean (mock-fact traces % [6 0] 1))
+       a (seen :dao.nao.wgpu/submitted) b (seen :dao.nao.wgpu/execution-failed)
+       flags {:compute-submitted? a :write-failed? b}]
+  (doseq [ev [flags {} (dissoc flags :write-failed?) (dissoc flags :compute-submitted?) (assoc flags :compute-submitted? nil) (assoc flags :write-failed? nil) (assoc flags :compute-submitted? :unknown)]]
+   (let [out (first (engine/apply-result-fact s (merge (corr s) {:status (:dao.nao.wgpu/event term)} ev)))
+         rev (get-in out [:custody :buffers :buf/b :revision])
+         retry (start out)
+         results (when (:pending-step retry) (second (mock-execute-commands m [(nth (batch 8 rev) 5)] {})))]
+    (println id why ev (:status out) rev (mapv (juxt :dao.nao.wgpu/event :dao.nao.wgpu/reason) (mapcat :facts (apply concat results))))))))'" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 3366ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x775c865f "dao.engine-test"]
+#'dao.engine-test/caps
+#'dao.engine-test/start
+#'dao.engine-test/corr
+:cpu false :pass
+:cpu true :pass
+:wgpu false :pass
+:wgpu true :pass
+#'dao.engine-test/s
+#'dao.engine-test/batch
+6 :validation-failed {:compute-submitted? false, :write-failed? false} :running [1 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+6 :validation-failed {} :halted-quarantine [1 0] []
+6 :validation-failed {:compute-submitted? false} :halted-quarantine [1 0] []
+6 :validation-failed {:write-failed? false} :halted-quarantine [1 0] []
+6 :validation-failed {:compute-submitted? nil, :write-failed? false} :running [1 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+6 :validation-failed {:compute-submitted? false, :write-failed? nil} :running [1 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+6 :validation-failed {:compute-submitted? :unknown, :write-failed? false} :running [2 0] [[:dao.nao.wgpu/refused :stale]]
+6 :reject {:compute-submitted? false, :write-failed? true} :halted-quarantine [1 0] []
+6 :reject {} :halted-quarantine [1 0] []
+6 :reject {:compute-submitted? false} :halted-quarantine [1 0] []
+6 :reject {:write-failed? true} :halted-quarantine [1 0] []
+6 :reject {:compute-submitted? nil, :write-failed? true} :halted-quarantine [1 0] []
+6 :reject {:compute-submitted? false, :write-failed? nil} :running [1 0] [[:dao.nao.wgpu/refused :stale]]
+6 :reject {:compute-submitted? :unknown, :write-failed? true} :halted-quarantine [1 0] []
+7 :validation-failed {:compute-submitted? true, :write-failed? false} :running [2 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+7 :validation-failed {} :halted-quarantine [1 0] []
+7 :validation-failed {:compute-submitted? true} :halted-quarantine [1 0] []
+7 :validation-failed {:write-failed? false} :halted-quarantine [1 0] []
+7 :validation-failed {:compute-submitted? nil, :write-failed? false} :running [1 0] [[:dao.nao.wgpu/refused :stale]]
+7 :validation-failed {:compute-submitted? true, :write-failed? nil} :running [2 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+7 :validation-failed {:compute-submitted? :unknown, :write-failed? false} :running [2 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+7 :reject {:compute-submitted? true, :write-failed? false} :running [2 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+7 :reject {} :halted-quarantine [1 0] []
+7 :reject {:compute-submitted? true} :halted-quarantine [1 0] []
+7 :reject {:write-failed? false} :halted-quarantine [1 0] []
+7 :reject {:compute-submitted? nil, :write-failed? false} :running [1 0] [[:dao.nao.wgpu/refused :stale]]
+7 :reject {:compute-submitted? true, :write-failed? nil} :running [2 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+7 :reject {:compute-submitted? :unknown, :write-failed? false} :running [2 0] [[:dao.nao.wgpu/dispatched nil] [:dao.nao.wgpu/submitted nil] [:dao.nao.wgpu/completed nil]]
+
+exec
+/bin/zsh -lc 'files=(src/cljc/dao/engine.cljc src/cljc/yang/postgraphics/wgpu/compute.cljc test/dao/engine_test.cljc); cljstyle check $files && echo style-ok; java -XX:-UsePerfData -cp "$(cat .cpcache/2410757473.cp)" clojure.main -m clj-kondo.main --cache false --lint $files; /Library/Developer/CommandLineTools/usr/bin/git rev-parse --short HEAD; ls collab/dao-postgraphics/1798328000*' in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 8726ms:
+style-ok
+Loading initial Timbre config from: :default
+linting took 1744ms, errors: 0, warnings: 0
+f9a2075de
+collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.prompt.md
+collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.stdout.log
+
+codex
+The CPU-only open passed all four probes. The mock reproduced stale retries when either evidence flag was `nil`, even though omitting the same key correctly triggered quarantine. I’ll document the failing cases and the passing controls in the report.
+exec
+/bin/zsh -lc "set -C; printf '%s' '# Round 5 Lead System Architect review
+
+Reviewed the working tree of "'`feat/p4-r7-engine-readiness` against HEAD `f9a2075de` across `dao/engine.cljc`, `yang/postgraphics/wgpu/compute.cljc` and `test/dao/engine_test.cljc`. P1-A is closed. P1-B remains open.
+
+## P1-B — Unknown flag values still allow stale retries
+
+[Failure handling](../../src/cljc/dao/engine.cljc#L982) · [Regression suite](../../test/dao/engine_test.cljc#L1840)
+
+`contains?` accepts a key whose value is `nil`. The subsequent boolean conversions interpret `nil` as a definite negative and any keyword as a definite positive. A host constructing both keys from lookups can therefore release B without knowing whether compute submitted or the write failed.
+
+I ran the epoch 1 mock through the failing request, forwarded its actual terminal status with the pending engine correlation, and varied the two evidence values. For each admitted retry I compiled a fresh compute pass using B'"'\\''s custody revision and its successor against the same post-failure mock.
+
+| Failing request | compute-submitted? | write-failed? | Released B revision | Mock retry |
+|---|---|---|---|---|
+| Readback [7 0] validation-failed | nil | false | [1 0] | refused, stale |
+| Readback [7 0] reject | nil | false | [1 0] | refused, stale |
+| Compute [6 0] reject | false | nil | [1 0] | refused, stale |
+| Compute [6 0] validation-failed | :unknown | false | [2 0] | refused, stale |
+
+The readback cases lose an actual advance to [2 0]. Compute rejection releases a failed write. Compute validation failure invents an advance. All four leave the engine running and admit another dispatch.
+
+Require both WGPU values to be booleans before resolving a failure. Route missing, nil and other non-boolean values through the existing quarantine path. Add regression assertions for no same-epoch dispatch in these cases. Preserve explicit false and the CPU retry path.
+
+**Passing controls.** For each of the four failures, omitting either key or both halted in quarantine. With both booleans derived from the compute request'\\''s submitted and execution-failed facts, compute rejection quarantined and the other three retries completed.
+
+## P1-A — CPU-only initial custody fixed
+
+[Initial custody](../../src/cljc/dao/engine.cljc#L399) · [Regression](../../test/dao/engine_test.cljc#L1740)
+
+I tested explicit CPU and requested WGPU with device availability both true and false, withholding exact parity at open. All four selected CPU, refused a tick-zero GPU reader without state changes and granted a CPU buffer lease. With the lease held, switching to exact WGPU blocked dispatch until confirmation. After confirmation, reader registration and dispatch succeeded. A separate CPU failure without evidence retried through publication in each case.
+
+## Verification
+
+- JVM "'`dao.engine-test` passed 29 tests and 663 assertions with zero failures or errors.
+- clj-kondo reported zero errors and warnings. cljstyle passed on all three files.
+- `git diff --check f9a2075de` passed. The native Jolt-WGPU diff was empty.
+- Independent probes used the deterministic JVM mock. Jolt and physical GPU execution remain unverified.
+
+COMMIT SIGN-OFF: REJECT
+'"' > collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md" in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+exec
+/bin/zsh -lc 'cat collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md' in /Users/sto/workspace/datomworld-p4-r7-readiness
+ succeeded in 0ms:
+# Round 5 Lead System Architect review
+
+Reviewed the working tree of `feat/p4-r7-engine-readiness` against HEAD `f9a2075de` across `dao/engine.cljc`, `yang/postgraphics/wgpu/compute.cljc` and `test/dao/engine_test.cljc`. P1-A is closed. P1-B remains open.
+
+## P1-B — Unknown flag values still allow stale retries
+
+[Failure handling](../../src/cljc/dao/engine.cljc#L982) · [Regression suite](../../test/dao/engine_test.cljc#L1840)
+
+`contains?` accepts a key whose value is `nil`. The subsequent boolean conversions interpret `nil` as a definite negative and any keyword as a definite positive. A host constructing both keys from lookups can therefore release B without knowing whether compute submitted or the write failed.
+
+I ran the epoch 1 mock through the failing request, forwarded its actual terminal status with the pending engine correlation, and varied the two evidence values. For each admitted retry I compiled a fresh compute pass using B's custody revision and its successor against the same post-failure mock.
+
+| Failing request | compute-submitted? | write-failed? | Released B revision | Mock retry |
+|---|---|---|---|---|
+| Readback [7 0] validation-failed | nil | false | [1 0] | refused, stale |
+| Readback [7 0] reject | nil | false | [1 0] | refused, stale |
+| Compute [6 0] reject | false | nil | [1 0] | refused, stale |
+| Compute [6 0] validation-failed | :unknown | false | [2 0] | refused, stale |
+
+The readback cases lose an actual advance to [2 0]. Compute rejection releases a failed write. Compute validation failure invents an advance. All four leave the engine running and admit another dispatch.
+
+Require both WGPU values to be booleans before resolving a failure. Route missing, nil and other non-boolean values through the existing quarantine path. Add regression assertions for no same-epoch dispatch in these cases. Preserve explicit false and the CPU retry path.
+
+**Passing controls.** For each of the four failures, omitting either key or both halted in quarantine. With both booleans derived from the compute request's submitted and execution-failed facts, compute rejection quarantined and the other three retries completed.
+
+## P1-A — CPU-only initial custody fixed
+
+[Initial custody](../../src/cljc/dao/engine.cljc#L399) · [Regression](../../test/dao/engine_test.cljc#L1740)
+
+I tested explicit CPU and requested WGPU with device availability both true and false, withholding exact parity at open. All four selected CPU, refused a tick-zero GPU reader without state changes and granted a CPU buffer lease. With the lease held, switching to exact WGPU blocked dispatch until confirmation. After confirmation, reader registration and dispatch succeeded. A separate CPU failure without evidence retried through publication in each case.
+
+## Verification
+
+- JVM `dao.engine-test` passed 29 tests and 663 assertions with zero failures or errors.
+- clj-kondo reported zero errors and warnings. cljstyle passed on all three files.
+- `git diff --check f9a2075de` passed. The native Jolt-WGPU diff was empty.
+- Independent probes used the deterministic JVM mock. Jolt and physical GPU execution remain unverified.
+
+COMMIT SIGN-OFF: REJECT
+
+codex
+**COMMIT SIGN-OFF: REJECT**
+
+- **P1-A resolved.** CPU-only opens correctly prevent GPU access until restore confirmation.
+- **P1-B remains open.** Both evidence keys can be present with `nil` or non-boolean values. Four independent adversarial probes reproduced stale retries. Require both values to be booleans before releasing the buffer.
+
+The JVM suite passed all 29 tests and 663 assertions. Lint, formatting, whitespace and native-diff checks passed. Physical GPU and Jolt execution remain unverified.
+
+[Round 5 findings report](collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md)
+
+Only the requested report was created.
+tokens used
+34,333
+**COMMIT SIGN-OFF: REJECT**
+
+- **P1-A resolved.** CPU-only opens correctly prevent GPU access until restore confirmation.
+- **P1-B remains open.** Both evidence keys can be present with `nil` or non-boolean values. Four independent adversarial probes reproduced stale retries. Require both values to be booleans before releasing the buffer.
+
+The JVM suite passed all 29 tests and 663 assertions. Lint, formatting, whitespace and native-diff checks passed. Physical GPU and Jolt execution remain unverified.
+
+[Round 5 findings report](collab/dao-postgraphics/1798328000-architect-review-r5-p4-r7-engine-readiness.codex.findings.md)
+
+Only the requested report was created.
