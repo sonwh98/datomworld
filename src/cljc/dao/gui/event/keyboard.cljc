@@ -1,5 +1,6 @@
 (ns dao.gui.event.keyboard
   (:require [dao.gui.event.fault :as fault]
+            [dao.gui.event.policies :as policies]
             [dao.gui.event.text :as text]
             [dao.gui.event.trace :as trace]))
 
@@ -119,99 +120,139 @@
                      (keys value))))))
 
 
+(defn keyboard-dispatches
+  "Subscriber fan-out dispatches for one validated :keyboard event."
+  [state event]
+  (let [focus-id (:focus-id event)
+        node-id (:node-id event)
+        phase (:event/phase event)]
+    (if (and (some? focus-id) (some? node-id))
+      (into []
+            (keep (fn [sub-id]
+                    (let [sub (get-in state [:subscriptions sub-id])]
+                      (when (keyboard-sub? sub node-id phase)
+                        {:dispatch/kind :dao.gui.event/subscriber,
+                         :subscription/id (:subscription/id sub),
+                         :subscriber/id (:subscriber/id sub),
+                         :node-id (:node-id sub),
+                         :event-kind (:event-kind sub),
+                         :event event}))))
+            (:subscription-order state))
+      [])))
+
+
 (defn step-keyboard
-  [state runtime-input]
-  (let [value (:runtime/value runtime-input)
-        rt-seq (:runtime/seq runtime-input)
-        {:keys [generation-id input-seq focus-id phase repeat? modifiers]} value
-        key-map (:key value)
-        {adopted :state, fault :fault}
-        (fault/adopt-or-stale-generation state generation-id)]
-    (cond
-      (malformed-keyboard-event? value)
-      {:state state,
-       :outputs [(fault/diagnostic :dao.gui.event/malformed-keyboard-event
-                                   :error
-                                   :malformed-keyboard-event)]}
-      (some? fault) {:state state, :outputs [fault]}
-      :else
-      (let [expected (:last-keyboard-seq adopted)
-            ;; The first keyboard event in a generation must be seq 0.
-            gap? (if (nil? expected)
-                   (not= input-seq 0)
-                   (not= input-seq (inc expected)))
-            [adopted gap-outs]
-            (if gap?
-              (let [[st cancels] (clear-focus-and-keys adopted
-                                                       rt-seq
-                                                       :input-sequence-gap
-                                                       false)
-                    diag (fault/diagnostic :dao.gui.event/input-sequence-gap
-                                           :error :input-sequence-gap
-                                           :expected-seq (if (nil? expected)
-                                                           0
-                                                           (inc expected))
-                                           :actual-seq input-seq)]
-                [st (into [diag] cancels)])
-              [adopted []])
-            focus (:focus adopted)
-            mismatch? (and (some? focus-id) (not= focus-id (:id focus)))
-            code (:code key-map)
-            keys-down (:keys-down adopted)
-            held? (boolean ((set keys-down) code))
-            ;; Check diagnostic conditions
-            [diag dropped?]
-            (cond mismatch? [(fault/diagnostic :dao.gui.event/focus-mismatch
-                                               :warning :focus-mismatch
-                                               :focus-id focus-id) true]
-                  (and (= :down phase) (not repeat?) held?)
-                  [(fault/diagnostic :dao.gui.event/duplicate-key-down
-                                     :warning :duplicate-key-down
-                                     :key-code code) true]
-                  (and (= :up phase) (not held?))
-                  [(fault/diagnostic :dao.gui.event/orphan-key-up
-                                     :warning :orphan-key-up
-                                     :key-code code) true]
-                  :else [nil false])]
-        (if dropped?
-          {:state (assoc adopted :last-keyboard-seq input-seq),
-           :outputs (cond-> gap-outs diag (conj diag))}
-          (let [;; Update keys-down
-                next-keys-down
-                (cond (and (= :down phase) (not held?))
-                      (vec (trace/edn-sort (conj keys-down code)))
-                      (= :up phase) (filterv #(not= code %) keys-down)
-                      :else keys-down)
-                next-state (assoc adopted
-                                  :keys-down next-keys-down
-                                  :last-keyboard-seq input-seq)
-                ;; Construct envelope
-                event {:event/kind :keyboard,
-                       :runtime/seq rt-seq,
-                       :event/phase phase,
-                       :focus-id focus-id,
-                       :node-id (:node-id focus),
-                       :key key-map,
-                       :modifiers modifiers,
-                       :repeat? repeat?,
-                       :time-us (:time-us value)}
-                ;; Dispatches (only if focused)
-                dispatches
-                (if (and (some? focus-id) (not mismatch?))
-                  (keep (fn [sub-id]
-                          (let [sub (get-in next-state
-                                            [:subscriptions sub-id])]
-                            (when (keyboard-sub? sub (:node-id focus) phase)
-                              {:dispatch/kind :dao.gui.event/subscriber,
-                               :subscription/id (:subscription/id sub),
-                               :subscriber/id (:subscriber/id sub),
-                               :node-id (:node-id sub),
-                               :event-kind (:event-kind sub),
-                               :event event})))
-                        (:subscription-order next-state))
-                  [])]
-            {:state next-state,
-             :outputs (cond-> gap-outs
-                        diag (conj diag)
-                        true (conj event)
-                        (seq dispatches) (into dispatches))}))))))
+  ([state runtime-input]
+   (step-keyboard state runtime-input nil))
+  ([state runtime-input {:keys [defer-down-dispatches?]}]
+   (let [value (:runtime/value runtime-input)
+         rt-seq (:runtime/seq runtime-input)
+         {:keys [generation-id input-seq focus-id phase repeat? modifiers]} value
+         key-map (:key value)
+         {adopted :state, fault :fault}
+         (fault/adopt-or-stale-generation state generation-id)]
+     (cond
+       (malformed-keyboard-event? value)
+       {:state state,
+        :outputs [(fault/diagnostic :dao.gui.event/malformed-keyboard-event
+                                    :error
+                                    :malformed-keyboard-event)]}
+       (some? fault) {:state state, :outputs [fault]}
+       :else
+       (let [expected (:last-keyboard-seq adopted)
+             ;; The first keyboard event in a generation must be seq 0.
+             gap? (if (nil? expected)
+                    (not= input-seq 0)
+                    (not= input-seq (inc expected)))
+             [adopted gap-outs]
+             (if gap?
+               (let [[st cancels] (clear-focus-and-keys adopted
+                                                        rt-seq
+                                                        :input-sequence-gap
+                                                        false)
+                     diag (fault/diagnostic :dao.gui.event/input-sequence-gap
+                                            :error :input-sequence-gap
+                                            :expected-seq (if (nil? expected)
+                                                            0
+                                                            (inc expected))
+                                            :actual-seq input-seq)]
+                 [st (into [diag] cancels)])
+               [adopted []])
+             focus (:focus adopted)
+             mismatch? (and (some? focus-id) (not= focus-id (:id focus)))
+             code (:code key-map)
+             keys-down (:keys-down adopted)
+             held? (boolean ((set keys-down) code))
+             ;; Check diagnostic conditions
+             [diag dropped?]
+             (cond mismatch? [(fault/diagnostic :dao.gui.event/focus-mismatch
+                                                :warning :focus-mismatch
+                                                :focus-id focus-id) true]
+                   (and (= :down phase) (not repeat?) held?)
+                   [(fault/diagnostic :dao.gui.event/duplicate-key-down
+                                      :warning :duplicate-key-down
+                                      :key-code code) true]
+                   (and (= :up phase) (not held?))
+                   [(fault/diagnostic :dao.gui.event/orphan-key-up
+                                      :warning :orphan-key-up
+                                      :key-code code) true]
+                   :else [nil false])]
+         (if dropped?
+           {:state (assoc adopted :last-keyboard-seq input-seq),
+            :outputs (cond-> gap-outs diag (conj diag))}
+           (let [;; Update keys-down
+                 next-keys-down
+                 (cond (and (= :down phase) (not held?))
+                       (vec (trace/edn-sort (conj keys-down code)))
+                       (= :up phase) (filterv #(not= code %) keys-down)
+                       :else keys-down)
+                 next-state (assoc adopted
+                                   :keys-down next-keys-down
+                                   :last-keyboard-seq input-seq)
+                 ;; Validated focus target for THIS packet: nil when :focus-id is nil
+                 focused-node (when (some? focus-id) (:node-id focus))
+                 ;; Step 3: capture-phase :event/intercept blocking on focused path
+                 intercepted? (and (some? focused-node)
+                                   (policies/focused-path-intercepts?
+                                     next-state focused-node :keyboard))]
+             (if intercepted?
+               {:state next-state,
+                :outputs (cond-> gap-outs diag (conj diag)),
+                :intercepted? true}
+               (let [;; Step 4: check whether validated focus target is within active modal trap
+                     trap (policies/active-trap next-state)
+                     f-path (when (some? focused-node)
+                              (or (policies/node-path next-state focused-node) []))
+                     f-meta (when (some? focused-node)
+                              (or (when-let [r (policies/node-region next-state focused-node)]
+                                    (policies/region-meta next-state r))
+                                  (get-in next-state [:geometry :node-metas focused-node])
+                                  {}))
+                     focused-in-trap? (or (nil? trap)
+                                          (nil? focused-node)
+                                          (policies/node-in-trap? next-state focused-node f-path f-meta trap))
+                     ;; Construct raw keyboard observation envelope
+                     event {:event/kind :keyboard,
+                            :runtime/seq rt-seq,
+                            :event/phase phase,
+                            :focus-id focus-id,
+                            :node-id focused-node,
+                            :key key-map,
+                            :modifiers modifiers,
+                            :repeat? repeat?,
+                            :time-us (:time-us value)}
+                     emit-dispatches? (and (some? focused-node)
+                                           (not mismatch?)
+                                           focused-in-trap?
+                                           (not (and defer-down-dispatches?
+                                                     (= :down phase))))
+                     dispatches (if emit-dispatches?
+                                  (keyboard-dispatches next-state event)
+                                  [])]
+                 {:state next-state,
+                  :outputs (cond-> gap-outs
+                             diag (conj diag)
+                             focused-in-trap? (conj event)
+                             (seq dispatches) (into dispatches)),
+                  :keyboard-event event,
+                  :focused-obscured? (not focused-in-trap?)})))))))))

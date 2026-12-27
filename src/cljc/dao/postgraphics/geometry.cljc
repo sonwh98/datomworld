@@ -275,11 +275,33 @@
        :paint-order order})))
 
 
+(def ^:private ancestor-policy-keys
+  [:focus/scope :focus/order :a11y/states :visible? :managed?
+   :event/intercept :scroll/can-scroll
+   :focus/cycle-root :focus/trap? :focus/default? :focus/restore-id
+   :focus/consumes-keys :focus/input-map :focus/action-map :focus/keymap-profile])
+
+
 (defn- path-entry
   "One entry of a node's interaction path, from its intact `:op/meta`."
   [node]
   (select-keys (:op/meta node) [:node-id :recognizers :touch-action
-                                :interactive-events]))
+                                :interactive-events
+                                :event/intercept
+                                :focus/cycle-root :focus/trap?
+                                :focus/default? :focus/restore-id
+                                :focus/consumes-keys :focus/input-map
+                                :focus/action-map :focus/keymap-profile]))
+
+
+(defn- ancestor-path-entry
+  "One ancestor entry propagated to descendants' interaction paths, carrying
+   eligibility and declarative policy metadata in `:op/meta`."
+  [node]
+  (let [base (path-entry node)
+        policy (select-keys (:op/meta node) ancestor-policy-keys)]
+    (cond-> base
+      (seq policy) (assoc :op/meta policy))))
 
 
 (def ^:private empty-group
@@ -355,6 +377,10 @@
                               (seq authored) (into path (remove (comp (set (map :node-id path)) :node-id)) authored)
                               (:op/meta node) (conj path (path-entry node))
                               :else path)
+                      child-path (cond
+                                   (seq authored) path'
+                                   (:op/meta node) (conj path (ancestor-path-entry node))
+                                   :else path)
                       panel? (and (= :scene/panel (:op/kind node)) (= :quad (:shape node))
                                   (:quad3d node) (:local-size node))]
                   (when (= :meta/region (:op/kind node))
@@ -369,8 +395,8 @@
                       (if panel?
                         (let [{:keys [width height]} (:local-size node)
                               local (m/identity-mat4)]
-                          (visit local [[[:rect [0 0 width height]] local]] path' opacity' node child))
-                        (visit model' clips' path' opacity' panel child)))))))]
+                          (visit local [[[:rect [0 0 width height]] local]] child-path opacity' node child))
+                        (visit model' clips' child-path opacity' panel child)))))))]
       (doseq [id (:roots w [])]
         (visit (m/identity-mat4) [] [] 1 nil id))
       {:space (:space w)

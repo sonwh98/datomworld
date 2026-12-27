@@ -2,6 +2,7 @@
   (:require [dao.gui.event.fault :as fault]
             [dao.gui.event.geom :as geom]
             [dao.gui.event.keyboard :as keyboard]
+            [dao.gui.event.policies :as policies]
             [dao.gui.event.trace :as trace]))
 
 
@@ -9,28 +10,10 @@
   {:left [-1 0], :right [1 0], :up [0 1], :down [0 -1]})
 
 
-(defn- focus-order
-  [{:keys [order node-id]}]
-  [(if (nil? order) 1 0) (or order 0) (pr-str node-id)])
-
-
-(defn- focusable
-  [{:keys [node-id bounds] :op/keys [meta]}]
-  (let [order (:focus/order meta)]
-    (when (and (or (keyword? node-id) (string? node-id))
-               (contains? (:a11y/states meta) :focusable)
-               (or (nil? order)
-                   (and (integer? order)
-                        (<= -9007199254740991 order 9007199254740991))))
-      (let [{:keys [x y width height]} bounds]
-        {:node-id node-id, :order order, :scope (:focus/scope meta),
-         :center (when (map? bounds)
-                   [(+ x (* 0.5 width)) (+ y (* 0.5 height))])}))))
-
-
 (defn- floor
   [x]
   #?(:cljd (.floorToDouble (double x))
+     :jolt (let [l (long x)] (double (if (< x l) (dec l) l)))
      :clj (Math/floor x)
      :cljs (js/Math.floor x)))
 
@@ -55,27 +38,60 @@
 
 (defn- navigate
   [{:keys [state outputs] :as result} runtime-seq direction]
-  (let [nodes (into [] (keep focusable) (get-in state [:geometry :regions]))
+  (let [all-nodes (policies/eligible-focus-nodes state)
+        trap (policies/active-trap state)
         current-id (get-in state [:focus :node-id])
-        current (first (filter #(= current-id (:node-id %)) nodes))
+        current (first (filter #(= current-id (:node-id %)) all-nodes))
+        ;; Resolve the focused node's scope/cycle context from geometry metadata
+        ;; even when it is no longer traversal-eligible (e.g. it became disabled
+        ;; between frames), so Tab cannot escape its active scope.
+        focused-meta (when (and (some? current-id) (nil? current))
+                       (or (when-let [region (policies/node-region state current-id)]
+                             (policies/region-meta state region))
+                           (get-in state [:geometry :node-metas current-id])))
+        focused-rec (or current
+                        (when (some? focused-meta)
+                          {:node-id current-id,
+                           :path (vec (or (policies/node-path state current-id) [])),
+                           :meta focused-meta}))
+        cycle-root (when (nil? trap) (policies/innermost-cycle-root state focused-rec))
+        active-cycle (or trap cycle-root)
+        active-scope (when (nil? active-cycle)
+                       (if (some? current)
+                         (:scope current)
+                         (:focus/scope focused-meta)))
+        ;; Step 4: filter the shared candidate set to the active modal trap,
+        ;; cycle root, or active :focus/scope BEFORE sorting/scoring for Tab,
+        ;; Shift-Tab, and spatial directional navigation.
+        nodes (cond
+                active-cycle
+                (filterv #(policies/node-in-trap? state % active-cycle) all-nodes)
+
+                (or (some? current) (some? focused-meta))
+                (filterv #(= active-scope (:scope %)) all-nodes)
+
+                :else
+                all-nodes)
+        current-in-scope (first (filter #(= current-id (:node-id %)) nodes))
         target (if-let [axis (directions direction)]
-                 (when (:center current)
+                 (when (:center current-in-scope)
                    (->> nodes
                         (keep (fn [candidate]
                                 (when (and (:center candidate)
-                                           (= (:scope current) (:scope candidate))
                                            (not= current-id (:node-id candidate)))
                                   (when-some [score (directional-score
-                                                      (:center current) axis candidate)]
-                                    [score (focus-order candidate) candidate]))))
+                                                      (:center current-in-scope) axis candidate)]
+                                    [score (policies/focus-order candidate) candidate]))))
                         (sort-by (juxt first second) trace/edn-compare)
                         first
                         last))
-                 (let [ordered (sort-by focus-order trace/edn-compare nodes)
-                       ordered (if (= :previous direction) (reverse ordered) ordered)
-                       current? #(= current-id (:node-id %))
-                       remaining (remove current? (drop-while (complement current?) ordered))]
-                   (first (or (seq remaining) ordered))))
+                 (if (and (nil? current-in-scope) (some :default? nodes))
+                   (policies/select-initial-focus nodes)
+                   (let [ordered (sort-by policies/focus-order trace/edn-compare nodes)
+                         ordered (if (= :previous direction) (reverse ordered) ordered)
+                         current? #(= current-id (:node-id %))
+                         remaining (remove current? (drop-while (complement current?) ordered))]
+                     (first (or (seq remaining) ordered)))))
         node-id (:node-id target)]
     (if (and (some? node-id) (not= current-id node-id))
       (let [[state effects] (keyboard/set-focus state runtime-seq
@@ -95,25 +111,61 @@
 
 (defn step-keyboard
   [state runtime-input]
-  (let [result (keyboard/step-keyboard state runtime-input)
-        event (first (filter #(= :down (:event/phase %)) (:outputs result)))
-        code (get-in event [:key :code])
-        modifiers (:modifiers event)
-        shift? (contains? modifiers :shift)
-        direction (when-not (some #{:control :alt :meta} modifiers)
-                    (cond
-                      (#{:tab :Tab} code) (if shift? :previous :next)
-                      (not shift?) (arrow-directions code)))]
-    (if direction
-      (let [held (get-in result [:state :keys-down])
-            ;; These keys still have physical releases pending after the move.
-            retained? #(or (= code %) (and shift? (shift-codes %)))
-            cancellable (assoc-in result [:state :keys-down] (filterv (complement retained?) held))
-            moved (navigate cancellable (:runtime/seq runtime-input) direction)]
-        (if (= moved cancellable)
+  (let [kb-result (keyboard/step-keyboard state runtime-input
+                                          {:defer-down-dispatches? true})
+        result (select-keys kb-result [:state :outputs])]
+    (if (:intercepted? kb-result)
+      result
+      (let [event (when (= :down (:event/phase (:keyboard-event kb-result)))
+                    (:keyboard-event kb-result))]
+        (if-not event
           result
-          (assoc-in moved [:state :keys-down] (filterv retained? held))))
-      result)))
+          (let [obscured? (boolean (:focused-obscured? kb-result))
+                ;; Step 5: evaluate :focus/consumes-keys & focus-scoped InputMap/ActionMap
+                ;; using this packet's validated focus target (nil when :focus-id is nil).
+                claim (policies/resolve-keyboard-policy (:state result)
+                                                        event
+                                                        (:node-id event))
+                with-kb-dispatches
+                (fn [res]
+                  (if (or obscured? (nil? (:focus-id event)))
+                    res
+                    (update res :outputs into
+                            (keyboard/keyboard-dispatches (:state res) event))))]
+            (cond
+              (and (:claimed? claim) (= :input-map (:source claim)))
+              ;; Action binding won: emit action dispatches ONLY (preserving the
+              ;; raw keyboard observation in :outputs, without duplicating editing
+              ;; subscriber dispatch).
+              (let [dispatches (policies/action-dispatches (:state result) event claim)]
+                (update result :outputs into dispatches))
+
+              (:claimed? claim)
+              ;; Claimed by focused node's :focus/consumes-keys — deliver focused
+              ;; keyboard subscriber dispatch and suppress Step 6 navigation.
+              (with-kb-dispatches result)
+
+              :else
+              ;; Step 6: unclaimed — deliver focused keyboard subscriber dispatch,
+              ;; then perform default Tab / spatial navigation.
+              (let [result (with-kb-dispatches result)
+                    code (get-in event [:key :code])
+                    modifiers (:modifiers event)
+                    shift? (contains? modifiers :shift)
+                    direction (when-not (some #{:control :alt :meta} modifiers)
+                                (cond
+                                  (#{:tab :Tab} code) (if shift? :previous :next)
+                                  (not shift?) (arrow-directions code)))]
+                (if direction
+                  (let [held (get-in result [:state :keys-down])
+                        ;; These keys still have physical releases pending after the move.
+                        retained? #(or (= code %) (and shift? (shift-codes %)))
+                        cancellable (assoc-in result [:state :keys-down] (filterv (complement retained?) held))
+                        moved (navigate cancellable (:runtime/seq runtime-input) direction)]
+                    (if (= moved cancellable)
+                      result
+                      (assoc-in moved [:state :keys-down] (filterv retained? held))))
+                  result)))))))))
 
 
 (def ^:private dpad-directions
@@ -187,7 +239,9 @@
                         (and held (nil? direction)) (update-in adopted [:gamepad-held id] dissoc control)
                         :else adopted)
                 event (-> input (dissoc :input/kind) (assoc :event/kind :gamepad))
+                intercepted? (policies/focused-path-intercepts?
+                               state (get-in state [:focus :node-id]) :gamepad)
                 result {:state state, :outputs (conj gap-outs event)}]
-            (if fire?
+            (if (and fire? (not intercepted?))
               (navigate result (:runtime/seq runtime-input) direction)
               result)))))))

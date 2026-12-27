@@ -18,6 +18,7 @@
             [dao.gui.event.navigation :as navigation]
             [dao.gui.event.pointer-lock :as lock]
             [dao.gui.event.pointer :as pointer]
+            [dao.gui.event.policies :as policies]
             [dao.gui.event.text :as text]
             [dao.gui.event.trace :as trace]
             [dao.gui.event.xr :as xr]
@@ -189,7 +190,10 @@
       (and (contains? input-kind-sources source)
            (contains? (get input-kind-sources source) (:input/kind value)))
       (and (= :subscription source)
-           (contains? #{:add :remove :focus/set :focus/clear :ime/set-rect
+           (contains? #{:add :remove :focus/set :focus/clear
+                        :focus/push-scope :focus/pop-scope
+                        :keymap/set-profile
+                        :ime/set-rect
                         :pointer-lock/request :gamepad/rumble}
                       (:subscription/op value)))))
 
@@ -201,7 +205,7 @@
 (defn- legal-event-kind?
   [k]
   (or (contains? #{:pointer :keyboard :wheel :text-commit :ime-preedit
-                   :pointer-delta :pointer-lock-lost} k)
+                   :pointer-delta :pointer-lock-lost :action} k)
       (contains? standard-gesture-kinds k)
       (qualified-keyword? k)))
 
@@ -240,6 +244,89 @@
               {:state state,
                :outputs [(fault/diagnostic :dao.gui.event/malformed-subscription-command
                                            :error :malformed-subscription-command)]}))
+
+          (= :keymap/set-profile op)
+          (let [prof (:keymap/profile value)]
+            (if (or (contains? #{:meta :control :ctrl :macos :darwin :mac
+                                 :windows :linux :default} prof)
+                    (and (map? prof) (keyword? (:primary prof))))
+              {:state (assoc state :keymap-profile (policies/normalize-keymap-profile prof)),
+               :outputs []}
+              {:state state,
+               :outputs [(fault/diagnostic :dao.gui.event/malformed-subscription-command
+                                           :error :malformed-subscription-command)]}))
+
+          (= :focus/push-scope op)
+          (let [scope-id (or (:scope/id value) (:focus/cycle-root value)
+                             (:focus/scope value) (:node-id value))]
+            (if (nil? scope-id)
+              {:state state,
+               :outputs [(fault/diagnostic :dao.gui.event/malformed-subscription-command
+                                           :error :malformed-subscription-command)]}
+              (let [trap {:id scope-id,
+                          :root-id (:node-id value),
+                          :scope (or (:focus/scope value) (:scope/id value)),
+                          :cycle-root (:focus/cycle-root value),
+                          :restore-id (:focus/restore-id value),
+                          :source :command}
+                    pushed-state (update state :focus-trap-stack (fnil conj []) trap)
+                    [cap-state cap-outs] (pointer/cancel-invalidated-captures pushed-state rt-seq)
+                    candidates (filterv #(policies/node-in-trap? cap-state % trap)
+                                        (policies/eligible-focus-nodes cap-state))
+                    initial (policies/select-initial-focus candidates)
+                    [focus-state focus-outs]
+                    (if initial
+                      (keyboard/set-focus cap-state rt-seq
+                                          {:focus/id (:node-id initial),
+                                           :node-id (:node-id initial)})
+                      [cap-state []])
+                    {hover-state :state, hover-outs :outputs}
+                    (pointer/refresh-hovers
+                      focus-state
+                      (get-in focus-state [:geometry :active :frame-id]))]
+                {:state hover-state,
+                 :outputs (-> (vec cap-outs) (into focus-outs) (into hover-outs))})))
+
+          (= :focus/pop-scope op)
+          (let [stack (vec (:focus-trap-stack state))
+                target-id (:scope/id value)]
+            (if (empty? stack)
+              {:state state, :outputs []}
+              (let [[next-stack dismissed]
+                    (if (nil? target-id)
+                      [(pop stack) (peek stack)]
+                      (let [idx (last (keep-indexed (fn [i t]
+                                                      (when (= target-id (:id t)) i))
+                                                    stack))]
+                        (if (some? idx)
+                          [(into (subvec stack 0 idx) (subvec stack (inc idx)))
+                           (nth stack idx)]
+                          [stack nil])))]
+                (if (nil? dismissed)
+                  {:state state, :outputs []}
+                  (let [popped-state (if (seq next-stack)
+                                       (assoc state :focus-trap-stack next-stack)
+                                       (dissoc state :focus-trap-stack))
+                        new-active (policies/active-trap popped-state)
+                        was-top? (= ((juxt :id :source) dismissed)
+                                    ((juxt :id :source) (peek stack)))
+                        [focus-state focus-outs]
+                        (if-not was-top?
+                          [popped-state []]
+                          (if-let [target (policies/resolve-restored-focus
+                                            popped-state dismissed new-active)]
+                            (keyboard/set-focus popped-state rt-seq
+                                                {:focus/id (:node-id target),
+                                                 :node-id (:node-id target)})
+                            (if (some? (get-in popped-state [:focus :id]))
+                              (keyboard/clear-focus-and-keys popped-state rt-seq :focus-lost true)
+                              [popped-state []])))
+                        {hover-state :state, hover-outs :outputs}
+                        (pointer/refresh-hovers
+                          focus-state
+                          (get-in focus-state [:geometry :active :frame-id]))]
+                    {:state hover-state,
+                     :outputs (into (vec focus-outs) hover-outs)})))))
 
           (= :focus/clear op)
           ;; Subscription commands are application-driven, not
@@ -361,6 +448,7 @@
                 (assoc :closed true)
                 (dissoc :gamepad-held)
                 (assoc :focus {:id nil, :node-id nil, :generation-id nil})
+                (dissoc :focus-trap-stack :keymap-profile)
                 (assoc :subscriptions {})
                 (assoc :subscription-order [])
                 (assoc :pointers {})
@@ -416,11 +504,15 @@
         node-meta (:op/meta node)
         path0 (vec (:interaction/path node))
         path (mapv (fn [entry]
-                     (if (= node-id (:node-id entry))
-                       (update entry
-                               :op/meta
-                               (fn [m] (merge node-meta (or m {}))))
-                       entry))
+                     (let [top-policy (select-keys entry policies/policy-meta-keys)
+                           entry' (if (seq top-policy)
+                                    (update entry :op/meta #(merge top-policy (or % {})))
+                                    entry)]
+                       (if (= node-id (:node-id entry'))
+                         (update entry'
+                                 :op/meta
+                                 (fn [m] (merge node-meta (or m {}))))
+                         entry')))
                    path0)
         focus-meta (merge node-meta
                           (:op/meta (first (filter #(= node-id (:node-id %)) path))))
@@ -481,11 +573,13 @@
   (reduce (fn [acc node]
             (as-> acc a
                   (reduce (fn [acc entry]
-                            (if-some [m (:op/meta entry)]
-                              (update acc
-                                      (:node-id entry)
-                                      (fn [prev] (merge (or prev {}) m)))
-                              acc))
+                            (let [top-policy (select-keys entry policies/policy-meta-keys)
+                                  m (merge top-policy (:op/meta entry))]
+                              (if (seq m)
+                                (update acc
+                                        (:node-id entry)
+                                        (fn [prev] (merge (or prev {}) m)))
+                                acc)))
                           a
                           (:interaction/path node))
                   (if-some [m (:op/meta node)]
@@ -537,8 +631,10 @@
 
 
 (defn- step-geometry
-  [state value]
-  (let [{:keys [generation-id coordinate-space-id frame-id]} value
+  [state runtime-input]
+  (let [value (:runtime/value runtime-input)
+        rt-seq (:runtime/seq runtime-input)
+        {:keys [generation-id coordinate-space-id frame-id]} value
         {adopted :state, fault :fault}
         (fault/adopt-or-stale-generation state generation-id)]
     (cond (some? fault) {:state state, :outputs [fault]}
@@ -592,13 +688,83 @@
                                        {:active value,
                                         :regions (:regions validated),
                                         :node-metas (node-meta-index nodes)})
+                      ;; Reconcile declarative :focus/trap? modal stack
+                      {trap-state :state, trap-event :event,
+                       dismissed :dismissed, active-trap :active}
+                      (policies/reconcile-traps-on-geometry installed)
+                      ;; Cancel active pointer captures invalidated by modal
+                      ;; trap appearance or newly intercepting ancestors
+                      [cap-state cap-outputs]
+                      (pointer/cancel-invalidated-captures trap-state rt-seq)
+                      ;; Resolve initial / restored focus on modal push, pop,
+                      ;; or initial :focus/default? when focus is nil
+                      [focus-state focus-outputs]
+                      (case trap-event
+                        :pushed
+                        (let [candidates (filterv #(policies/node-in-trap? cap-state % active-trap)
+                                                  (policies/eligible-focus-nodes cap-state))
+                              initial (policies/select-initial-focus candidates)]
+                          (cond
+                            (and initial
+                                 (not= (:node-id initial) (get-in cap-state [:focus :node-id])))
+                            (keyboard/set-focus cap-state rt-seq
+                                                {:focus/id (:node-id initial),
+                                                 :node-id (:node-id initial)})
+
+                            ;; No eligible target in the incoming modal: clear
+                            ;; stale focus left outside it by the outgoing frame.
+                            (and (nil? initial)
+                                 (some? (get-in cap-state [:focus :id]))
+                                 (not (policies/focus-in-trap? cap-state active-trap)))
+                            (keyboard/clear-focus-and-keys cap-state rt-seq :focus-lost true)
+
+                            :else [cap-state []]))
+
+                        :popped
+                        (if-let [target (policies/resolve-restored-focus
+                                          cap-state dismissed active-trap)]
+                          (if (not= (:node-id target) (get-in cap-state [:focus :node-id]))
+                            (keyboard/set-focus cap-state rt-seq
+                                                {:focus/id (:node-id target),
+                                                 :node-id (:node-id target)})
+                            [cap-state []])
+                          (if (some? (get-in cap-state [:focus :id]))
+                            (keyboard/clear-focus-and-keys cap-state rt-seq :focus-lost true)
+                            [cap-state []]))
+
+                        ;; :unchanged — initialize focus when it is nil or
+                        ;; outside the active trap (e.g. an empty incoming
+                        ;; modal later presents its controls); without a trap,
+                        ;; only nil focus with a :focus/default? initializes.
+                        (if (and active-trap
+                                 (not (policies/focus-in-trap? cap-state active-trap)))
+                          (let [candidates (filterv #(policies/node-in-trap? cap-state % active-trap)
+                                                    (policies/eligible-focus-nodes cap-state))
+                                initial (policies/select-initial-focus candidates)]
+                            (if initial
+                              (keyboard/set-focus cap-state rt-seq
+                                                  {:focus/id (:node-id initial),
+                                                   :node-id (:node-id initial)})
+                              [cap-state []]))
+                          (if (nil? (get-in cap-state [:focus :node-id]))
+                            (let [all-nodes (policies/eligible-focus-nodes cap-state)
+                                  defaults (filter :default? all-nodes)]
+                              (if (seq defaults)
+                                (let [initial (policies/select-initial-focus defaults)]
+                                  (keyboard/set-focus cap-state rt-seq
+                                                      {:focus/id (:node-id initial),
+                                                       :node-id (:node-id initial)}))
+                                [cap-state []]))
+                            [cap-state []])))
                       ;; presentation changes re-resolve tracked hover
                       ;; positions: enter/leave fire without pointer movement
                       {hover-state :state, hover-outputs :outputs}
-                      (pointer/refresh-hovers installed frame-id)]
+                      (pointer/refresh-hovers focus-state frame-id)]
                   {:state hover-state,
-                   :outputs (into (vec (:diagnostics validated))
-                                  hover-outputs)}))))
+                   :outputs (-> (vec (:diagnostics validated))
+                                (into cap-outputs)
+                                (into focus-outputs)
+                                (into hover-outputs))}))))
 
 
 (defn- step-profile
@@ -627,9 +793,11 @@
                                        :profile-id profile-id)]}
           :else {:state (-> adopted
                             (assoc-in [:profiles profile-id]
-                                      {:profile-id profile-id,
-                                       :capabilities (set capabilities),
-                                       :thresholds (or thresholds {})})
+                                      (cond-> {:profile-id profile-id,
+                                               :capabilities (set capabilities),
+                                               :thresholds (or thresholds {})}
+                                        (contains? value :keymap/profile)
+                                        (assoc :keymap/profile (:keymap/profile value))))
                             (assoc :latest-profile-id profile-id)),
                  :outputs []})))
 
@@ -667,7 +835,8 @@
         ;; transitions are observable before the generation state clears
         [h-st h-outs] (pointer/clear-hovers st)
         {gen-st :state, gen-outs :outputs}
-        (clear-generation-state (dissoc h-st :gamepad-held :last-gamepad-seq :last-xr-seq) (:generation-id value))
+        (clear-generation-state (dissoc h-st :gamepad-held :last-gamepad-seq :last-xr-seq
+                                        :focus-trap-stack) (:generation-id value))
         {next-state :state, lock-outs :outputs} (lock/release gen-st :reset (:runtime/seq runtime-input))]
     {:state next-state, :outputs (into (into (into outs h-outs) gen-outs) lock-outs)}))
 
@@ -713,6 +882,12 @@
                                  :viewport {:width (:width viewport),
                                             :height (:height viewport)}})
                         (assoc :geometry {:active nil})
+                        ((fn [s]
+                           (let [kept (filterv #(= :command (:source %))
+                                               (or (:focus-trap-stack s) []))]
+                             (if (seq kept)
+                               (assoc s :focus-trap-stack kept)
+                               (dissoc s :focus-trap-stack)))))
                         (assoc :timers timers)
                         (dissoc :last-xr-seq)))]
               {:state space-state,
@@ -893,12 +1068,13 @@
                                          [(fault/diagnostic :dao.gui.event/malformed-xr-event
                                                             :error :malformed-xr-event)])}
                   (let [handler (get source-handlers source)
-                        ;; All handlers except geometry and profile consume
+                        ;; All handlers except profile and foreign-surface consume
                         ;; the full envelope; those two handlers need only
                         ;; the value.
                         handler-args (if (contains? #{:pointer :keyboard :text :timer
                                                       :subscription :terminal
-                                                      :control :wheel :gamepad :xr}
+                                                      :control :wheel :gamepad :xr
+                                                      :geometry}
                                                     source)
                                        [state runtime-input]
                                        [state value])

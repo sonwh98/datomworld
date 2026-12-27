@@ -1,0 +1,34 @@
+Completed-GMT: 2026-12-27 20:26:48 GMT
+Completed-Local: 2026-12-28 03:26:48 Asia/Ho_Chi_Minh
+Coding-Agent: qwen
+Session-ID: 2a354f64-e1b0-41b2-a5fd-e898787992a1
+
+**R6 edge case fixed: an empty incoming modal clears stale focus, and a later frame presenting its controls initializes focus to the trap's `:focus/default?` (or canonical first).** Nothing committed, pushed, or merged; `collab/` untouched; prior-round fixes intact.
+
+## Fixes
+
+1. **`src/cljc/dao/gui/event/policies.cljc:332-342`** — new public `focus-in-trap?`: resolves the stored focus node's path/meta from active geometry and tests `node-in-trap?` membership; nil/false when focus is absent or its node no longer resolves. Shared by both branches below.
+
+2. **`src/cljc/dao/gui/event.cljc:703-721` (`:pushed`)** — now a `cond`: when the incoming trap has **no eligible target** and the current focus exists **outside** the incoming trap, `clear-focus-and-keys … :focus-lost true` clears stale focus to nil (emitting the explicit `:focus-request :clear` effect). Focus already inside the trap (e.g. a disabled node — R1 #5 semantics) is left untouched.
+
+3. **`src/cljc/dao/gui/event.cljc:735-758` (`:unchanged`)** — when an active trap exists and focus is **nil or outside it**, initializes via `select-initial-focus` over the trap's eligible candidates (`:focus/default?` preferred, canonical §6.2 first otherwise). Without a trap, the legacy nil-focus + `:focus/default?` behavior is preserved exactly.
+
+## Regression test (`test/dao/gui/event/star3_1_policy_test.cljc:1437`)
+
+`empty-incoming-modal-clears-stale-focus-and-later-default-initializes` — modal A (`::old-button`) → frame 43 swaps to modal B presented as a **non-focusable placeholder** (asserts focus `:node-id`/`:id` nil, stack `[::modal-b]`, clear effect emitted) → frame 44 presents `::b-other` + `::b-default` (asserts focus lands on **`::b-default`**, focus-request `[::b-default]`). State access uses bare `s0` from `boot-with` and `(:state r-swap)` / `[:state …]` on step results, per the warning.
+
+## Verification
+
+- **Paren balance:** anchored-regex oracles with negative controls on every new closer. The check caught a real defect during review: restructuring `:unchanged` added a nesting level, and the case clause initially lacked one `)` — fixed (`event.cljc:758` now exactly 3 closers: inner-if + outer-if + case; 2-closer lines counted at 4, no 4-closer line). Helper closer exactly 4; test deftest closer exactly 7; clear-effect assertion exact.
+- Full re-read of all edited forms; hand-traced the new test (fails pre-fix on both stale-focus assertions) and re-checked all prior trap tests: focus-inside-trap `:unchanged` frames remain no-ops, no-trap boot defaults unchanged, all push/pop/restore paths preserved.
+- **Limit:** no shell this session (`run_shell_command`/`monitor` off) — I did not run the suite; `v2_test.cljc` coverage of the broadened `:unchanged` initialization is unverified here.
+
+```bash
+clojure -M:test -n dao.gui.event.star3-1-policy-test \
+  -v dao.gui.event.star3-1-policy-test/empty-incoming-modal-clears-stale-focus-and-later-default-initializes
+clojure -M:test -n dao.gui.event.star3-1-policy-test
+clojure -M:test -n dao.gui.event.v2-test
+```
+
+Merge bar: the previously failing probe/test re-running green.
+Run aborted: wall-clock budget of 240s exceeded (--max-wall-time).

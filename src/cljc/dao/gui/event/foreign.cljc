@@ -76,10 +76,14 @@
         blur (effect before old-id origin :foreign-surface/focus {:focused? false})
         focus (effect after new-id origin :foreign-surface/focus {:focused? true})
         changed? (not= (dissoc blur :focused?) (dissoc focus :focused?))
+        ;; Action bindings that claimed the keystroke prevent forwarding that
+        ;; shortcut to a focused foreign surface.
+        action-claimed?
+        (boolean (some #(= :dao.gui.event/action (:dispatch/kind %)) outputs))
         forwarded (keep (fn [event]
                           (case (:event/kind event)
                             :keyboard
-                            (when (:focus-id event)
+                            (when (and (:focus-id event) (not action-claimed?))
                               (effect before (foreign-id-for-node before (:node-id event))
                                       origin :foreign-surface/input
                                       {:packet (assoc event :input/kind :keyboard

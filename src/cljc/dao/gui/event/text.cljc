@@ -1,5 +1,6 @@
 (ns dao.gui.event.text
-  (:require [dao.gui.event.fault :as fault]))
+  (:require [dao.gui.event.fault :as fault]
+            [dao.gui.event.policies :as policies]))
 
 
 (defn- focused-outputs
@@ -85,19 +86,32 @@
        :outputs (cond-> [] gap-diagnostic (conj gap-diagnostic))}
 
       :else
-      (let [event (cond-> {:event/kind kind,
-                           :event/phase (if preedit? :update :commit),
-                           :runtime/seq (:runtime/seq runtime-input),
-                           :focus-id focus-id,
-                           :node-id (:node-id focus),
-                           :time-us (:time-us value),
-                           :text text}
-                    preedit? (assoc :selection selection))]
-        {:state (cond-> (assoc adopted :last-text-seq input-seq)
-                  (and preedit? (seq text)) (assoc :ime-preedit event)
-                  (or (not preedit?) (empty? text)) (dissoc :ime-preedit)),
-         :outputs (into (cond-> [] gap-diagnostic (conj gap-diagnostic))
-                        (focused-outputs adopted event))}))))
+      (let [focused-node (:node-id focus)
+            intercepted? (policies/focused-path-intercepts? adopted focused-node :text)
+            trap (policies/active-trap adopted)
+            f-path (or (policies/node-path adopted focused-node) [])
+            f-meta (or (when-let [r (policies/node-region adopted focused-node)]
+                         (policies/region-meta adopted r))
+                       (get-in adopted [:geometry :node-metas focused-node])
+                       {})
+            obscured? (and (some? trap)
+                           (not (policies/node-in-trap? adopted focused-node f-path f-meta trap)))]
+        (if (or intercepted? obscured?)
+          {:state (assoc adopted :last-text-seq input-seq),
+           :outputs (cond-> [] gap-diagnostic (conj gap-diagnostic))}
+          (let [event (cond-> {:event/kind kind,
+                               :event/phase (if preedit? :update :commit),
+                               :runtime/seq (:runtime/seq runtime-input),
+                               :focus-id focus-id,
+                               :node-id focused-node,
+                               :time-us (:time-us value),
+                               :text text}
+                        preedit? (assoc :selection selection))]
+            {:state (cond-> (assoc adopted :last-text-seq input-seq)
+                      (and preedit? (seq text)) (assoc :ime-preedit event)
+                      (or (not preedit?) (empty? text)) (dissoc :ime-preedit)),
+             :outputs (into (cond-> [] gap-diagnostic (conj gap-diagnostic))
+                            (focused-outputs adopted event))}))))))
 
 
 (defn step-ime-rect
