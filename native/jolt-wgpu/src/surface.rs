@@ -74,20 +74,22 @@ pub(super) fn win32_handles(b: &[u8]) -> Result<(isize, Option<isize>)> {
             "expected Win32 HWND handle (platform=6) with zero reserved slot",
         );
     }
-    let hwnd_isize = hwnd as isize;
-    if hwnd_isize == 0 {
-        return fail(-7, "invalid zero Win32 HWND");
-    }
+    let hwnd_isize = usize::try_from(hwnd).map_err(|_| (-7, "HWND overflow".into()))? as isize;
     let hinst_opt = if hinstance == 0 {
         None
     } else {
-        Some(hinstance as isize)
+        Some(usize::try_from(hinstance).map_err(|_| (-7, "HINSTANCE overflow".into()))? as isize)
     };
     Ok((hwnd_isize, hinst_opt))
 }
 
 #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
 pub(super) fn xlib_handles(b: &[u8]) -> Result<(std::ffi::c_ulong, usize)> {
+    xlib_handles_for_xid(b)
+}
+
+// Exercise the ILP32 conversion on 64-bit CI as well as native c_ulong.
+fn xlib_handles_for_xid<Xid: TryFrom<u64>>(b: &[u8]) -> Result<(Xid, usize)> {
     descriptor(b, 32)?;
     let window = u64at(b, 8);
     let display = u64at(b, 16);
@@ -97,8 +99,7 @@ pub(super) fn xlib_handles(b: &[u8]) -> Result<(std::ffi::c_ulong, usize)> {
             "expected Xlib Window+Display handle (platform=4) with nonzero handles and zero reserved slot",
         );
     }
-    let window =
-        std::ffi::c_ulong::try_from(window).map_err(|_| (-7, "Xlib Window XID overflow".into()))?;
+    let window = Xid::try_from(window).map_err(|_| (-7, "Xlib Window XID overflow".into()))?;
     let display =
         usize::try_from(display).map_err(|_| (-7, "Xlib Display pointer overflow".into()))?;
     Ok((window, display))
@@ -127,6 +128,9 @@ pub(super) fn normalize_window_descriptor<'a>(
     legacy: &'a mut [u8; 32],
 ) -> Result<(&'a [u8], Option<wgpu::CompositeAlphaMode>)> {
     if b.len() == 40 && u32at(b, 0) == 2 {
+        if u64at(b, 32) != 0 {
+            return fail(-7, "nonzero reserved window bytes");
+        }
         let alpha = match u32at(b, 24) {
             0 => wgpu::CompositeAlphaMode::Opaque,
             1 => wgpu::CompositeAlphaMode::PreMultiplied,
@@ -135,6 +139,7 @@ pub(super) fn normalize_window_descriptor<'a>(
         };
         legacy[..24].copy_from_slice(&b[..24]);
         legacy[..4].copy_from_slice(&1u32.to_le_bytes());
+        legacy[24..].fill(0);
         Ok((legacy.as_slice(), Some(alpha)))
     } else {
         Ok((b, None))
@@ -398,10 +403,7 @@ impl WindowSurface {
             let surface = unsafe { instance.create_surface_unsafe(target) }
                 .map_err(|e| (-5, e.to_string()))?;
             let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
-            Ok(Self {
-                surface,
-                config,
-            })
+            Ok(Self { surface, config })
         }
         #[cfg(target_os = "linux")]
         {
@@ -439,10 +441,7 @@ impl WindowSurface {
             let surface = unsafe { instance.create_surface_unsafe(target) }
                 .map_err(|e| (-5, e.to_string()))?;
             let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
-            Ok(Self {
-                surface,
-                config,
-            })
+            Ok(Self { surface, config })
         }
         #[cfg(not(any(
             target_os = "macos",
@@ -615,10 +614,28 @@ mod tests {
         x40.extend(1u32.to_le_bytes());
         x40.extend(2u32.to_le_bytes());
         x40.extend(0u64.to_le_bytes());
-        let mut legacy = [0u8; 32];
+        let mut legacy = [0xffu8; 32];
         let (norm, alpha) = normalize_window_descriptor(&x40, &mut legacy).unwrap();
         assert_eq!(alpha, Some(wgpu::CompositeAlphaMode::PreMultiplied));
         assert_eq!(xlib_handles(norm).unwrap(), (0x0040_0002, 0x7f00_5678));
+        for mut desc in [x32, x40.clone()] {
+            desc[8..16].copy_from_slice(&(u64::from(u32::MAX) + 1).to_le_bytes());
+            let (b, _) = normalize_window_descriptor(&desc, &mut legacy).unwrap();
+            assert_eq!(xlib_handles_for_xid::<u32>(b).unwrap_err().0, -7);
+            if std::ffi::c_ulong::BITS == 32 {
+                assert_eq!(xlib_handles(b).unwrap_err().0, -7);
+            }
+        }
+        for offset in [24, 32, 39] {
+            let mut bad = x40.clone();
+            bad[offset] = 3;
+            assert_eq!(
+                normalize_window_descriptor(&bad, &mut legacy)
+                    .unwrap_err()
+                    .0,
+                -7
+            );
+        }
         let mut w32 = 1u32.to_le_bytes().to_vec();
         w32.extend(5u32.to_le_bytes());
         w32.extend(0x1000_2000u64.to_le_bytes());
@@ -636,6 +653,12 @@ mod tests {
         let (norm_w, alpha_w) = normalize_window_descriptor(&w40, &mut legacy).unwrap();
         assert_eq!(alpha_w, Some(wgpu::CompositeAlphaMode::Opaque));
         assert_eq!(wayland_handles(norm_w).unwrap(), (0x1000_2001, 0x3000_4001));
+        for offset in [8, 16] {
+            let mut bad = w40.clone();
+            bad[offset..offset + 8].fill(0);
+            let (b, _) = normalize_window_descriptor(&bad, &mut legacy).unwrap();
+            assert_eq!(wayland_handles(b).unwrap_err().0, -7);
+        }
     }
     #[test]
     fn layout2_inherit_only_alpha_returns_minus_8() {
