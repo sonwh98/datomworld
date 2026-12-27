@@ -1181,8 +1181,9 @@
       (let [right (event/step start first-input)]
         (is (= :b (requested-focus right)))
         (is (= :d (requested-focus (event/step (:state right) second-input))))))
-    (is (= :outside (requested-focus
-                      (event/step (focus-at state :c) (nav-key 11 0 :tab #{} :c)))))))
+    ;; Tab stays inside the active :focus/scope (:grid): :c -> :d (not :outside in :other)
+    (is (= :d (requested-focus
+                (event/step (focus-at state :c) (nav-key 11 0 :tab #{} :c)))))))
 
 
 (deftest directional-focus-ties-use-quantized-score-order-and-printed-id

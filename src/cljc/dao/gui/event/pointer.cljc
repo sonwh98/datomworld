@@ -15,6 +15,7 @@
             [dao.gui.event.foreign :as foreign]
             [dao.gui.event.geom :as geom]
             [dao.gui.event.hit :as hit]
+            [dao.gui.event.policies :as policies]
             [dao.gui.event.recognizer :as recognizer]
             [dao.gui.event.trace :as trace]
             [dao.gui.event.xr :as xr]))
@@ -26,7 +27,9 @@
          merge-arenas
          step-one-candidate*
          remove-contact
-         gesture-event)
+         gesture-event
+         raw-pointer-event
+         forward-pointer)
 
 
 (def window-capacity 32)
@@ -196,7 +199,9 @@
        (empty? (get recognizers-by-node node-id))
        (nil? (:foreign/id meta))
        (nil? (:gui/cursor meta))
-       (nil? (:scroll/can-scroll meta))))
+       (nil? (:scroll/can-scroll meta))
+       (empty? (:event/intercept meta))
+       (not (:focus/trap? meta))))
 
 
 (defn- hit-region
@@ -1012,6 +1017,119 @@
      [(assoc cancelled-state :pointers {}) outputs])))
 
 
+(defn- origin-invalidation-reason
+  "Check whether one origin target (arena initial target or one participating
+  contact's own capture origin) is invalidated by the active modal trap or
+  capture-phase :event/intercept policy."
+  [state trap origin-id origin-path]
+  (when (some? origin-id)
+    (let [current-region (policies/node-region state origin-id)
+          effective-path (or (:interaction/path current-region) origin-path [])
+          effective-meta (if current-region
+                           (policies/region-meta state current-region)
+                           (or (get-in state [:geometry :node-metas origin-id]) {}))]
+      (cond
+        (and (some? trap)
+             (not (policies/node-in-trap? state origin-id effective-path effective-meta trap)))
+        :focus-trap
+
+        (or (and current-region
+                 (policies/region-intercepts? state current-region :pointer))
+            (policies/path-intercepts? state effective-path :pointer)
+            (policies/path-intercepts? state origin-path :pointer))
+        :intercepted
+
+        :else nil))))
+
+
+(defn- capture-invalidation-reason
+  "Determine whether an active arena is invalidated because its initial target,
+  any participating contact's own origin target, or any contact's current hit
+  is excluded by the active modal trap or blocked by :event/intercept.
+  Returns a reason keyword (:focus-trap or :intercepted), or nil."
+  [state arena]
+  (let [trap (policies/active-trap state)
+        regions (get-in state [:geometry :regions])
+        pids (trace/edn-sort (:pointer-ids arena))]
+    (or (origin-invalidation-reason state trap (:hit-node-id arena) (:path arena))
+        (some (fn [pid]
+                (when-let [ptr (get-in state [:pointers pid])]
+                  (or (origin-invalidation-reason state trap (:hit-node-id ptr) (:path ptr))
+                      (when-let [pos (:position ptr)]
+                        (let [h (hit-region regions (:x pos) (:y pos))]
+                          (when (and (map? h)
+                                     (not= (:hit-node-id ptr) (get-in h [:region :node-id]))
+                                     (policies/region-intercepts? state (:region h) :pointer))
+                            :intercepted))))))
+              pids))))
+
+
+(defn cancel-invalidated-captures
+  "Cancel any active pointer/gesture captures whose origin target is now
+  outside the active modal trap or blocked by :event/intercept. Never
+  silently reassigns capture; emits explicit cancellation transitions
+  (timer cancels, arena-decision :cancelled, accepted gesture :cancel,
+  raw pointer :cancel, and foreign-surface :cancel where attached).
+  Returns [state outputs]."
+  [state runtime-seq]
+  (let [arena-ids (trace/edn-sort (keys (:arenas state)))
+        time-us (or (:last-runtime-time-us state) 0)]
+    (reduce
+      (fn [[st outs] arena-id]
+        (let [arena (get-in st [:arenas arena-id])]
+          (if-let [reason (and arena (capture-invalidation-reason st arena))]
+            (let [pids (trace/edn-sort (:pointer-ids arena))
+                  captured-pointers (mapv #(get-in st [:pointers %]) pids)
+                  [st' cancel-outs] (cancel-arenas st reason #{arena-id}
+                                                   {:runtime/time-us time-us,
+                                                    :reason reason})
+                  ;; Also emit explicit raw pointer :cancel events and
+                  ;; foreign-surface :cancel effects for each captured contact
+                  ;; so raw pointer & foreign subscribers observe teardown.
+                  raw-acc (reduce
+                            (fn [acc ptr]
+                              (if-not ptr
+                                acc
+                                (let [pos (:position ptr)
+                                      cancel-pkt {:input/kind :pointer,
+                                                  :phase :cancel,
+                                                  :reason reason,
+                                                  :generation-id (:generation-id ptr),
+                                                  :frame-id (:frame-id ptr),
+                                                  :coordinate-space-id (:coordinate-space-id ptr),
+                                                  :profile-id (:profile-id ptr),
+                                                  :input-seq (:last-input-seq st'),
+                                                  :pointer {:id (:pointer/id ptr),
+                                                            :type :touch,
+                                                            :primary? true,
+                                                            :buttons 0,
+                                                            :modifiers #{}},
+                                                  :samples (if pos
+                                                             [{:time-us time-us,
+                                                               :position pos,
+                                                               :sample/kind :actual}]
+                                                             [])}
+                                      raw-ev (assoc (raw-pointer-event cancel-pkt ptr arena)
+                                                    :reason reason)
+                                      freg (:foreign-region ptr)
+                                      fid (get-in freg [:op/meta :foreign/id])
+                                      attached-freg (when (and freg
+                                                               (= (:attachment/gen freg)
+                                                                  (get-in (:state acc)
+                                                                          [:foreign-attachments fid])))
+                                                      freg)]
+                                  (-> acc
+                                      (forward-pointer attached-freg cancel-pkt)
+                                      (acc-event (:subscriptions arena) raw-ev)))))
+                            (assoc (acc-new st') :origin/seq runtime-seq)
+                            captured-pointers)]
+              [(:state raw-acc)
+               (-> (vec outs) (into cancel-outs) (into (acc-outputs raw-acc)))])
+            [st outs])))
+      [state []]
+      arena-ids)))
+
+
 ;; ---------------------------------------------------------------------------
 ;; Pointer record helpers
 ;; ---------------------------------------------------------------------------
@@ -1673,8 +1791,13 @@
                                 :dao.gui.event/unsupported-region
                                 :error :ambiguous-precedence
                                 :frame-id (:frame-id packet)))
-                      (nil? hit)
-                      ;; uncaptured pointer record
+                      (or (nil? hit)
+                          ;; Step 3: capture-phase :event/intercept blocking
+                          (policies/region-intercepts? (:state acc) (:region hit) :pointer)
+                          ;; Step 4: restrict new captures to active modal trap scope
+                          (when-let [trap (policies/active-trap (:state acc))]
+                            (not (policies/node-in-trap? (:state acc) (:region hit) trap))))
+                      ;; uncaptured pointer record (miss, intercepted, or outside active trap)
                       (update acc
                               :state
                               assoc-in
@@ -2078,9 +2201,15 @@
                                     :dao.gui.event/duplicate-pointer-down
                                     :error :hover-for-active-contact
                                     :pointer-id pointer-id))
-          :else (let [h (if (:ray packet) (:xr/hit packet)
-                            (hit-region (get-in (:state acc) [:geometry :regions])
-                                        (:x pos) (:y pos)))
+          :else (let [st (:state acc)
+                      raw-h (if (:ray packet) (:xr/hit packet)
+                                (hit-region (get-in st [:geometry :regions])
+                                            (:x pos) (:y pos)))
+                      blocked? (and (map? raw-h)
+                                    (or (policies/region-intercepts? st (:region raw-h) :pointer)
+                                        (when-let [trap (policies/active-trap st)]
+                                          (not (policies/node-in-trap? st (:region raw-h) trap)))))
+                      h (if blocked? nil raw-h)
                       acc (if (= ::ambiguous h)
                             (update acc :diagnostics conj
                                     (fault/diagnostic
@@ -2112,13 +2241,19 @@
   hit index is installed."
   [state frame-id]
   (let [acc (reduce (fn [acc pid]
-                      (let [record (get-in acc [:state :hovers pid])
+                      (let [st (:state acc)
+                            record (get-in st [:hovers pid])
                             pos (:position record)
                             src (assoc (:src record) :frame-id frame-id)
-                            regions (get-in acc [:state :geometry :regions])
-                            h (if-let [ray (:ray src)]
-                                (xr/raycast (remove pointer-inert? regions) ray)
-                                (hit-region regions (:x pos) (:y pos)))
+                            regions (get-in st [:geometry :regions])
+                            raw-h (if-let [ray (:ray src)]
+                                    (xr/raycast (remove pointer-inert? regions) ray)
+                                    (hit-region regions (:x pos) (:y pos)))
+                            blocked? (and (map? raw-h)
+                                          (or (policies/region-intercepts? st (:region raw-h) :pointer)
+                                              (when-let [trap (policies/active-trap st)]
+                                                (not (policies/node-in-trap? st (:region raw-h) trap)))))
+                            h (if blocked? nil raw-h)
                             pos (if (:ray src) (or (:local h) pos) pos)
                             acc (if (= ::ambiguous h)
                                   (update acc :diagnostics conj
@@ -2284,15 +2419,32 @@
                 {:keys [regions node-metas]} (:geometry base)
                 {:keys [x y]} (:position packet)
                 h (hit-region regions x y)
+                trap (policies/active-trap base)
+                blocked? (and (map? h)
+                              (or (policies/region-intercepts? base (:region h) :wheel)
+                                  (and (some? trap)
+                                       (not (policies/node-in-trap? base (:region h) trap)))))
                 directions (wheel-directions (:delta packet))
-                foreign-id (get-in h [:region :op/meta :foreign/id])
+                foreign-id (when-not blocked? (get-in h [:region :op/meta :foreign/id]))
                 effect (when (and foreign-id (:local h) (seq directions))
                          (foreign/effect base foreign-id (:runtime/seq runtime-input)
                                          :foreign-surface/input
                                          {:packet (assoc packet :position (:local h))}))
-                target (when (and (map? h) (seq directions))
-                         (scroll-target (:interaction/path (:region h))
-                                        node-metas directions))
+                eligible-path (when (and (map? h) (not blocked?))
+                                (let [p (vec (:interaction/path (:region h)))]
+                                  (if trap
+                                    (into []
+                                          (keep-indexed
+                                            (fn [idx entry]
+                                              (let [prefix (subvec p 0 (inc idx))]
+                                                (when (policies/node-in-trap?
+                                                        base (:node-id entry) prefix
+                                                        (policies/entry-meta base entry) trap)
+                                                  entry))))
+                                          p)
+                                    p)))
+                target (when (and (map? h) (not blocked?) (seq directions))
+                         (scroll-target eligible-path node-metas directions))
                 acc (cond (= ::ambiguous h)
                           (-> (acc-new base)
                               (update :diagnostics
@@ -2300,6 +2452,8 @@
                                       (fault/diagnostic
                                         :dao.gui.event/unsupported-region
                                         :error :ambiguous-precedence)))
+                          blocked?
+                          (acc-new base)
                           foreign-id
                           (if effect
                             (-> (acc-new (foreign/remember base effect (:region h) packet))
@@ -2335,12 +2489,28 @@
                          (every? #(fault/finite-number? (get delta % 0)) [:x :y])) delta
                     :else {})
             directions (wheel-directions delta)
-            path (->> (:interaction/path region)
-                      reverse
-                      (drop-while #(not= (:node-id region) (:node-id %)))
-                      rest
-                      (remove #(get-in % [:op/meta :foreign/id]))
-                      reverse)
+            trap (policies/active-trap state)
+            full-path (vec (:interaction/path region))
+            target-idx (or (last (keep-indexed
+                                   (fn [i e]
+                                     (when (= (:node-id region) (:node-id e)) i))
+                                   full-path))
+                           (count full-path))
+            path (loop [i (dec target-idx), acc []]
+                   (if (neg? i)
+                     (vec (reverse acc))
+                     (let [entry (nth full-path i)
+                           prefix (subvec full-path 0 (inc i))
+                           em (policies/entry-meta state entry)]
+                       (if (or (policies/intercepts-family? em :wheel)
+                               (and (some? trap)
+                                    (not (policies/node-in-trap?
+                                           state (:node-id entry) prefix em trap))))
+                         (vec (reverse acc))
+                         (recur (dec i)
+                                (if (get-in entry [:op/meta :foreign/id])
+                                  acc
+                                  (conj acc entry)))))))
             target (when (seq directions) (scroll-target path {} directions))
             {:keys [x y]} (:position wheel)
             target-hit (hit-region (filter #(= target (:node-id %)) regions) x y)

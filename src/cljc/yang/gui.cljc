@@ -6,6 +6,7 @@
     #?(:cljd ["dart:math" :as math])
     [clojure.string :as str]
     [dao.gui.event.decl :as decl]
+    [dao.gui.event.policies :as policies]
     [dao.gui.event.policy :as policy]
     [dao.gui.layout :as layout]
     [dao.gui.text :as text]
@@ -434,9 +435,93 @@
       canonical)))
 
 
+(defn- contains-function?
+  [value]
+  (boolean (some fn? (tree-seq coll? seq value))))
+
+
+(def ^:private legal-input-map-scopes
+  #{:when-focused :WHEN_FOCUSED
+    :when-ancestor :WHEN_ANCESTOR :WHEN_ANCESTOR_OF_FOCUSED_COMPONENT
+    :when-in-window :WHEN_IN_WINDOW :WHEN_IN_FOCUSED_WINDOW})
+
+
+(defn- valid-modifiers-set?
+  [mods]
+  (and (set? mods) (every? keyword? mods)))
+
+
+(defn- valid-input-binding?
+  [b]
+  (and (map? b)
+       (keyword? (or (:key b) (:code b)))
+       (or (not (contains? b :modifiers))
+           (valid-modifiers-set? (:modifiers b)))
+       (keyword? (or (:action b) (:action/id b)))))
+
+
+(defn- valid-input-stroke?
+  [stroke]
+  (cond
+    (keyword? stroke) true
+    (and (vector? stroke) (<= 1 (count stroke) 2))
+    (and (keyword? (first stroke))
+         (or (= 1 (count stroke)) (valid-modifiers-set? (second stroke))))
+    (map? stroke)
+    (and (keyword? (or (:key stroke) (:code stroke)))
+         (or (not (contains? stroke :modifiers))
+             (valid-modifiers-set? (:modifiers stroke))))
+    :else false))
+
+
+(defn- valid-action-value?
+  [v]
+  (or (keyword? v)
+      (boolean? v)
+      (and (map? v)
+           (or (not (contains? v :enabled?)) (boolean? (:enabled? v)))
+           (or (not (contains? v :action/id))
+               (policies/valid-action-id? (:action/id v))))))
+
+
+(defn- valid-focus-input-map?
+  [im]
+  (and (map? im)
+       (not (contains-function? im))
+       (every? (fn [[scope entries]]
+                 (and (contains? legal-input-map-scopes scope)
+                      (cond
+                        (vector? entries) (every? valid-input-binding? entries)
+                        (map? entries) (every? (fn [[stroke action]]
+                                                 (and (valid-input-stroke? stroke)
+                                                      (valid-action-value? action)))
+                                               entries)
+                        :else false)))
+               im)))
+
+
+(defn- valid-focus-action-map?
+  [am]
+  (and (map? am)
+       (not (contains-function? am))
+       (every? (fn [[k v]]
+                 (and (keyword? k)
+                      (or (boolean? v)
+                          (and (map? v)
+                               (or (not (contains? v :enabled?))
+                                   (boolean? (:enabled? v)))
+                               (or (not (contains? v :action/id))
+                                   (policies/valid-action-id? (:action/id v)))))))
+               am)))
+
+
 (def ^:private semantic-attrs
   #{:a11y/role :a11y/label :a11y/value :a11y/states :a11y/actions
-    :focus/order :focus/scope :gui/cursor})
+    :visible? :managed?
+    :focus/order :focus/scope
+    :focus/consumes-keys :focus/input-map :focus/action-map :focus/keymap-profile
+    :focus/cycle-root :focus/trap? :focus/default? :focus/restore-id
+    :event/intercept :gui/cursor})
 
 
 (defn- interaction
@@ -468,6 +553,49 @@
                (not (and (integer? order)
                          (<= -9007199254740991 order 9007199254740991))))
       (interaction-error! :invalid-focus-order {:node-id node-id :focus/order order}))
+    (when (and (contains? semantics :focus/consumes-keys)
+               (not (and (set? (:focus/consumes-keys semantics))
+                         (every? keyword? (:focus/consumes-keys semantics)))))
+      (interaction-error! :invalid-consumes-keys {:node-id node-id}))
+    (when (and (contains? semantics :event/intercept)
+               (not (and (set? (:event/intercept semantics))
+                         (every? keyword? (:event/intercept semantics)))))
+      (interaction-error! :invalid-event-intercept {:node-id node-id}))
+    (when (and (contains? semantics :focus/trap?)
+               (not (boolean? (:focus/trap? semantics))))
+      (interaction-error! :invalid-focus-trap {:node-id node-id}))
+    (when (and (contains? semantics :focus/default?)
+               (not (boolean? (:focus/default? semantics))))
+      (interaction-error! :invalid-focus-default {:node-id node-id}))
+    (when (and (contains? semantics :focus/restore-id)
+               (some? (:focus/restore-id semantics))
+               (not (or (keyword? (:focus/restore-id semantics))
+                        (string? (:focus/restore-id semantics)))))
+      (interaction-error! :invalid-focus-restore-id {:node-id node-id}))
+    (when (and (contains? semantics :focus/cycle-root)
+               (some? (:focus/cycle-root semantics))
+               (not (or (boolean? (:focus/cycle-root semantics))
+                        (keyword? (:focus/cycle-root semantics))
+                        (string? (:focus/cycle-root semantics)))))
+      (interaction-error! :invalid-focus-cycle-root {:node-id node-id}))
+    (when (and (contains? semantics :visible?)
+               (not (boolean? (:visible? semantics))))
+      (interaction-error! :invalid-visible {:node-id node-id}))
+    (when (and (contains? semantics :managed?)
+               (not (boolean? (:managed? semantics))))
+      (interaction-error! :invalid-managed {:node-id node-id}))
+    (when (and (contains? semantics :focus/input-map)
+               (not (valid-focus-input-map? (:focus/input-map semantics))))
+      (interaction-error! :invalid-focus-input-map {:node-id node-id}))
+    (when (and (contains? semantics :focus/action-map)
+               (not (valid-focus-action-map? (:focus/action-map semantics))))
+      (interaction-error! :invalid-focus-action-map {:node-id node-id}))
+    (when (and (contains? semantics :focus/keymap-profile)
+               (or (not (or (keyword? (:focus/keymap-profile semantics))
+                            (and (map? (:focus/keymap-profile semantics))
+                                 (keyword? (get-in semantics [:focus/keymap-profile :primary])))))
+                   (contains-function? (:focus/keymap-profile semantics))))
+      (interaction-error! :invalid-focus-keymap-profile {:node-id node-id}))
     (when (or scroll? (seq gestures) (seq events) focusable? (seq semantics)
               (contains? attrs :gui/touch-action))
       (when (nil? node-id)
@@ -1358,11 +1486,6 @@
 (defn- replay-memo
   [{:keys [flow contribution]} ctx]
   (assoc contribution :flow (map-region-paths flow #(into (:interaction/path ctx) %))))
-
-
-(defn- contains-function?
-  [value]
-  (boolean (some fn? (tree-seq coll? seq value))))
 
 
 (defn- memo-reason
