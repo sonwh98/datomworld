@@ -54,9 +54,11 @@
                (recur (rest rs)))))
          (if (em/done? state1)
            state1
-           (let [fact (stream/next! fc)
-                 state2 (em/consume state1 fact)]
-             (recur state2)))))))
+           (let [fact (stream/next! fc)]
+             (if (nil? fact)
+               state1
+               (let [state2 (em/consume state1 fact)]
+                 (recur state2)))))))))
 
 
 (defn- lower-stream-ops
@@ -815,14 +817,29 @@
         (throw (ex-info "Earth/Moon VM request read failed" res))))))
 
 
+(defn sanitize-and-validate-fact
+  "Project `fact` into strict `yin.vm/machine-data?` plain data and validate it
+   before stream admission. Rejects `nil` (or any payload that sanitizes to
+   `nil`) so ordinary facts can never be conflated with `:dao.stream/end`."
+  [fact]
+  (when (nil? fact)
+    (throw (ex-info "Earth/Moon VM fact must not be nil"
+                    {:reason :nil-fact})))
+  (let [clean (sanitize-fact fact)]
+    (when (nil? clean)
+      (throw (ex-info "Earth/Moon VM fact must not be nil"
+                      {:reason :nil-fact})))
+    (when-not (vm/machine-data? clean)
+      (throw (ex-info "Earth/Moon VM fact must be machine data"
+                      {:fact (when (map? clean) (:fact clean))})))
+    clean))
+
+
 (defn publish-fact!
   "Project `fact` into strict `yin.vm/machine-data?` plain data, validate it
    before stream admission, append onto `facts`, and wake `vm*`."
   [vm* facts fact]
-  (let [clean (sanitize-fact fact)]
-    (when-not (vm/machine-data? clean)
-      (throw (ex-info "Earth/Moon VM fact must be machine data"
-                      {:fact (:fact clean)})))
+  (let [clean (sanitize-and-validate-fact fact)]
     (session/emit! facts clean)
     (swap! vm* step-vm)))
 
