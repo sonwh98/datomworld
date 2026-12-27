@@ -1,0 +1,2376 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-p4-r4-wiring
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2b39d-81eb-7210-bc96-e9675dcf2806
+--------
+user
+Round-2 Lead System Architect read-only review of `feat/p4-r4-gui-l1-l2-wiring` in `/Users/sto/workspace/datomworld-p4-r4-wiring` against `f9a2075de`.
+Do NOT edit any files.
+
+Context: your Round-1 review (`collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.findings.md`) returned REJECT with 0 P0, 0 P1, 3 small P2s: (1) exact Layer 1 descriptor & combination matching (world/node-descriptors and world/node-combinations treating unrelated isolation combinations as interchangeable and omitting :vector/rich-styling for shadows/backdrops: shadow without :vector/rich-styling Layer 1 refused vs Layer 2 :ok; opacity 0.5 with only :shadow combination Layer 1 refused vs Layer 2 :ok; multiply blend with :multiply combination Layer 1 covers vs Layer 2 refused); (2) root identity check in resolve-node-ref; (3) paint-kind check before effect coverage.
+
+Since then: a qwen4-max R4 round wrote edits but was cut off at its wall-time cap with 5 failing tests (47 tests/1,999 assertions, 5 failures in gui_composition_test.cljc:2036,2037,2039,614,615 — nested :approximate child propagation and drop-and-inner-shadow rounding). The GLM-5.4 (Start Plan) R5 round then fixed the implementation: root cause was R4 adding (world/node-descriptors node) to the shape coverage request but keeping a single coverage pass with no re-check after a derivation — :vector/rich-styling has no fallback of its own, so gui-effect-coverage refused it (:effect-unsupported) before the authorized :ui/shadow derivation mattered. R5 changes: profile.cljc gui-effect-coverage gains a 4-arity taking a `carried` map (3-arity delegates nil); after classifying missing items it performs the fresh check (derived effects and every item whose carriers are all derived leave the request, the rest re-evaluated; :ui/isolation is never a derivation and still refuses while any cause is uncovered); ui.cljc adds one request builder per node kind (shape-/group-/text-coverage-request), carried-requirements computes which request items each derivable effect's attribute causes by difference against world/node-descriptors / world/node-combinations (an item with its own cause such as a gradient's :vector/rich-styling or :opacity-group stays mandatory), check-effects-coverage threads `carried`; dropped R4's separate canonical blend-mode conj. New regressions: 12 assertions in gui_composition_test.cljc:2429 + 13 in gui_semantics_test.cljc:352; no existing assertion changed; mutation check forcing carried-requirements to {} made the original 5 + 7 new assertions fail. R1 P2s reported closed (#1 exact matching kept + now coexists with derivation contract; #2 root identity re-verified; #3 paint kind before coverage re-verified). One flagged out-of-scope observation for the Architect: world/node-combinations emits the raw :blend keyword, so :blend :normal becomes a :normal combination request at Layer 1 while Layer 2 does not request it.
+
+Orchestrator verification:
+- 4 namespaces: 47 tests, 2,024 assertions, 0 failures, 0 errors (clojure -M:test -n dao.postgraphics.gui-semantics-test -n yang.postgraphics.wgpu.gui-composition-test -n yang.postgraphics.wgpu.ui-test -n yang.postgraphics.dependency-test).
+- clj-kondo 0/0 on the 4 files; cljstyle exit 0; git diff --check exit 0; git diff --exit-code f9a2075de -- native/jolt-wgpu/ exit 0.
+- Worker also ran neighbors profile-test, world-test, wgpu-test: 104 tests / 1,941 assertions / 0 failures (not orchestrator-re-run).
+
+Please inspect the diff vs f9a2075de (src/cljc/dao/postgraphics/profile.cljc, src/cljc/yang/postgraphics/wgpu/ui.cljc, test/dao/postgraphics/gui_semantics_test.cljc, test/yang/postgraphics/wgpu/gui_composition_test.cljc), independently verify the 3 R1 P2s are resolved and the 5 failures are gone with zero regressions (run your own adversarial probes), assess the flagged out-of-scope observation (is it a defect to fix or note?), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md` (allowed; read-only otherwise).
+codex
+I’ll read the architecture guidance and Round 1 findings, inspect the diff, then run the tests and independent probes. I’ll write only the requested findings file.
+exec
+/bin/zsh -lc "git status --short --branch; git diff --stat f9a2075de; cat collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.findings.md; rg -n '"'^#|Architect|review'"' docs/design/datom.world.md | head -100" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 6197ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-0zT2hhnc' (errno=Operation not permitted)
+2026-12-27 01:29:42.728 xcodebuild[11595:52001037]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:29:42.972 xcodebuild[11595:52001036] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-Q4L0NBMJ' (errno=Operation not permitted)
+2026-12-27 01:29:43.793 xcodebuild[11599:52001091]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:29:43.986 xcodebuild[11599:52001089] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/p4-r4-gui-l1-l2-wiring
+ M src/cljc/dao/postgraphics/profile.cljc
+ M src/cljc/yang/postgraphics/wgpu/ui.cljc
+ M test/dao/postgraphics/gui_semantics_test.cljc
+ M test/yang/postgraphics/wgpu/gui_composition_test.cljc
+?? collab/dao-postgraphics/1798265000-engineer-p4-r4-gui-l1-l2-wiring.qwen4-max.out.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r4-gui-l1-l2-wiring.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798265000-engineer-p4-r4-gui-l1-l2-wiring.qwen4-max.session
+?? collab/dao-postgraphics/1798267200-fix-r2-p4-r4-gui-l1-l2-wiring.qwen4-max.out.md
+?? collab/dao-postgraphics/1798267200-fix-r2-p4-r4-gui-l1-l2-wiring.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798268600-fix-r3-p4-r4-gui-l1-l2-wiring.qwen4-max.out.md
+?? collab/dao-postgraphics/1798268600-fix-r3-p4-r4-gui-l1-l2-wiring.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.findings.md
+?? collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.prompt.md
+?? collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.stderr.log
+?? collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.stdout.log
+?? collab/dao-postgraphics/1798269500-fix-r4-p4-r4-gui-l1-l2-wiring.qwen4-max.out.md
+?? collab/dao-postgraphics/1798269500-fix-r4-p4-r4-gui-l1-l2-wiring.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798307000-fix-r4-p4-r4-gui-l1-l2-wiring.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.prompt.md
+?? collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.stdout.log
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-siGXGYyD' (errno=Operation not permitted)
+2026-12-27 01:29:45.754 xcodebuild[11608:52001171]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:29:45.965 xcodebuild[11608:52001170] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-DstvV6re' (errno=Operation not permitted)
+2026-12-27 01:29:46.756 xcodebuild[11613:52001226]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 01:29:46.947 xcodebuild[11613:52001225] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ src/cljc/dao/postgraphics/profile.cljc             | 297 +++++++++++-----
+ src/cljc/yang/postgraphics/wgpu/ui.cljc            | 376 +++++++++++++++++---
+ test/dao/postgraphics/gui_semantics_test.cljc      | 128 +++++++
+ .../postgraphics/wgpu/gui_composition_test.cljc    | 381 +++++++++++++++++++++
+ 4 files changed, 1047 insertions(+), 135 deletions(-)
+# Lead System Architect — Read-only review
+
+**COMMIT SIGN-OFF: REJECT**
+
+Reviewed the complete four-file diff against `f9a2075de`. No P0 or P1 defects identified. **Three P2 findings remain**, confirmed through independent JVM probes.
+
+## P2 findings
+
+### 1. Sink coverage remains inconsistent between layers
+
+`profile.cljc:1407–1433`, `ui.cljc:3298–3313`
+
+The §3.1 card passes, but the coverage bridge still produces both false acceptance and false refusal.
+
+| Probe | Layer 1 | Layer 2 |
+|---|---|---|
+| Shadow without `:vector/rich-styling` | Refused | `:ok` |
+| Opacity 0.5 with only `:shadow` combination | Refused | `:ok` |
+| Multiply blend with `:multiply` combination | Covered | Refused |
+
+The bridge treats unrelated isolation combinations as interchangeable and omits rich-styling requirements for shadows and backdrops.
+
+**Required fix:** Derive coverage from `world/node-descriptors` and `world/node-combinations`, enforcing the specific requested combinations.
+
+### 2. Scoped references discard root identity
+
+`ui.cljc:3224–3235`
+
+`resolve-node-ref` extracts only the second element of `[root-addr node-id]`.
+
+Independent probe against a `:root/a` World returned:
+
+```clojure
+[:root/b :x] → {:id :x, :status :ok}
+```
+
+This violates the root-matching invariant enforced by `world.cljc:2176–2178` and can silently render the wrong node.
+
+**Required fix:** Validate the reference root against the owning World and refuse mismatches.
+
+### 3. Unsupported paint diagnostics can still be masked
+
+`ui.cljc:3302–3315`
+
+A `:conic` fill combined with a dashed stroke under a sink lacking rich styling produces:
+
+```clojure
+{:status :refused, :reason :effect-unsupported}
+```
+
+Expected `:unsupported-paint`. The new predicate excludes unsupported gradients from coverage requests, but another effect can still trigger coverage refusal first.
+
+**Required fix:** Validate paint kinds before evaluating effect coverage.
+
+## Original finding disposition
+
+| Finding | Assessment |
+|---|---|
+| Canonical Jing digest | Closed on code inspection and JVM |
+| Unified sink coverage | Partially closed |
+| Gradient source/interpolation separation | Closed |
+| Scoped World dereferencing | Partially closed |
+| Paragraph `:id` preservation | Closed |
+
+Cross-host digest execution remains unverified outside the JVM.
+
+## Independent verification
+
+| Check | Result |
+|---|---|
+| Requested JVM command | 44 tests, 1,924 assertions, 0 failures, 0 errors |
+| Actual dependency-test namespace | 2 tests, 57 assertions, 0 failures, 0 errors |
+| Native WGPU diff | Exit 0, unchanged |
+| Tracked diff scope | Exactly four requested files |
+
+The requested command silently skips `dao.postgraphics.dependency-test`. The existing namespace is `yang.postgraphics.dependency-test`, which I ran separately.
+
+No files edited, committed, or staged.
+
+**COMMIT SIGN-OFF: REJECT**5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+130:  leaves to review.
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+
+exec
+/bin/zsh -lc 'clojure -M:test -n dao.postgraphics.gui-semantics-test -n yang.postgraphics.wgpu.gui-composition-test -n yang.postgraphics.wgpu.ui-test -n yang.postgraphics.dependency-test' in /Users/sto/workspace/datomworld-p4-r4-wiring
+exec
+/bin/zsh -lc "sed -n '14,33p;112,149p' docs/design/datom.world.md; git diff -U1 f9a2075de -- src 2>/dev/null | grep -v '"'^-'"'" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 3212ms:
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+diff --git a/src/cljc/dao/postgraphics/profile.cljc b/src/cljc/dao/postgraphics/profile.cljc
+index 0e2e19b0e..65bc4c132 100644
++++ b/src/cljc/dao/postgraphics/profile.cljc
+@@ -1380,2 +1380,94 @@
+ 
++(def ^:private isolation-combinations
++  "The Layer 1 combinations that carry mandatory isolation (v11 §3.1,
++   world/node-combinations): explicit isolation roots, shadow, backdrop,
++   masks and opacity groups. Non-normal blend modes carry it too, each as
++   its own mode keyword."
++  #{:isolation-root :shadow :backdrop :mask :opacity-group})
++
++
++(defn isolation-combination?
++  "True for a Layer 1 combination keyword that carries mandatory isolation
++   (v11 §3.1, world/node-combinations): an explicit isolation root, shadow,
++   backdrop, mask, opacity group, or a non-normal blend mode. Used to derive
++   the exact combinations a node relies on, never interchangeable ones."
++  [c]
++  (boolean
++    (and (keyword? c)
++         (or (contains? isolation-combinations c)
++             (when-let [canon (canonical-blend-mode c)]
++               (not= :source-over canon))))))
++
++
++(defn- layer1-effect-covered?
++  "Whether the sink's Layer 1 projection evidence — the `:capabilities`
++   descriptors and `:combinations` of world/projection and
++   world/sink-coverage — covers one requested GUI effect, so one sink fact
++   set serves both coverage vocabularies (v11 §2.1 rule 3). Matching is
++   exact, derived from world/node-descriptors and world/node-combinations:
++
++   * Semantic descriptors (`:vector/rich-styling`, `:text/outlined`, ...)
++     are covered by `:capabilities` (or the matching `:features` entry).
++   * A combination (`:shadow`, `:backdrop`, `:mask`, `:opacity-group`,
++     `:isolation-root`, a blend mode) is covered only by that exact
++     combination in `:combinations`, or by the `:ui/*` feature that spells
++     the same fact — never by an unrelated combination.
++   * `:ui/shadow` / `:ui/backdrop` need their exact combination AND the
++     `:vector/rich-styling` descriptor world/node-descriptors requests.
++   * `:ui/blend` / `:ui/isolation` need the exact blend-mode / isolation
++     combinations present in `effects` (the node's own, via
++     world/node-combinations) all covered.
++   * `:ui/rounded-rect` is the closed Layer 1 shape grammar: a sink
++     presenting descriptor evidence honors every shape form.
++
++   A sink without Layer 1 evidence covers nothing here; its `:features`
++   remain the only coverage path."
++  [sink effect effects]
++  (let [caps (:capabilities sink)
++        combs (:combinations sink)
++        features (set (:features sink))
++        caps (when (or (set? caps) (sequential? caps)) (set caps))
++        combs (when (or (set? combs) (sequential? combs)) (set combs))
++        effects (set effects)
++        blend-modes (set (filter isolation-combination?
++                                 (filter #(canonical-blend-mode %) effects)))
++        isolation-req (into (set (filter isolation-combination? effects))
++                            (concat (when (contains? effects :ui/shadow) [:shadow])
++                                    (when (contains? effects :ui/backdrop) [:backdrop])
++                                    (when (contains? effects :ui/masks) [:mask])))
++        rich-styling? (or (and caps (contains? caps :vector/rich-styling))
++                          (contains? features :ui/shadow)
++                          (contains? features :ui/backdrop))]
++    (cond
++      (and caps (contains? caps effect))
++      true
++
++      (= :text/outlined effect)
++      (contains? features :text/outlined)
++
++      (= :ui/rounded-rect effect)
++      (some? caps)
++
++      (isolation-combination? effect)
++      (or (and combs (contains? combs effect))
++          (contains? features (case effect
++                                :shadow :ui/shadow
++                                :backdrop :ui/backdrop
++                                :mask :ui/masks
++                                :ui/isolation)))
++
++      (nil? combs)
++      false
++
++      :else
++      (case effect
++        :ui/shadow (and (contains? combs :shadow) rich-styling?)
++        :ui/backdrop (and (contains? combs :backdrop) rich-styling?)
++        :ui/blend (boolean (and (seq blend-modes)
++                                (every? #(contains? combs %) blend-modes)))
++        :ui/isolation (boolean (and (seq isolation-req)
++                                    (every? #(contains? combs %) isolation-req)))
++        false))))
++
++
+ (defn gui-effect-coverage
+@@ -1389,2 +1481,5 @@
+      are enforced before lowering.
++   * An effect is covered by the sink's `:features` or by its Layer 1
++     projection evidence (`:capabilities` descriptors, `:combinations`),
++     the vocabulary world/projection and world/sink-coverage use.
+    * Mandatory isolation (`:ui/isolation`) can never be disabled or downgraded.
+@@ -1392,84 +1487,126 @@
+      explicitly declares `[:derive addr]` AND `addr` is in `(:derivations sink)`.
++   * An authorized downgrade takes a fresh coverage check (v11 §2.1.1): the
++     derived effects leave the request and every other missing item is
++     evaluated again against what remains, so an effect a derivation removes
++     no longer contributes its combination to isolation. `carried` maps a
++     requested item to the set of effects whose node attribute causes it; an
++     item every carrier of which is derived is no longer requested either.
++     `:ui/isolation` is itself never a derivation: it leaves the request only
++     that way, or when the remaining request proves it, and is refused while
++     any cause of it is not covered.
+    * Never silently skips an unsupported effect."
++  ([view sink requested-effects]
++   (gui-effect-coverage view sink requested-effects nil))
++  ([view sink requested-effects carried]
++   (let [effects (vec (sort-by identity-order (set requested-effects)))
++         refuse (fn [source req reason evidence]
++                  (let [d (diagnostic :sink-coverage source [profile-key req]
++                                      req reason evidence)]
++                    {:status :refused :reason reason :diagnostic d :diagnostics [d]}))]
++     (cond
++       (or (not (map? sink))
++           (not (contains? sink :features))
++           (not (or (set? (:features sink))
++                    (sequential? (:features sink))))
++           (not (contains? sink :output-spaces))
++           (not (or (set? (:output-spaces sink))
++                    (sequential? (:output-spaces sink))))
++           (empty? (:output-spaces sink)))
++       (refuse :dao.postgraphics/sink :sink :missing-sink-evidence
++               {:effects effects :sink sink})
+ 
++       :else
++       (let [supported (set (:features sink))
++             authorized (set (:derivations sink))
++             fallback (or (:fallback view) {:default fallback-default})
++             source (:sink sink :dao.postgraphics/sink)
++             feature-levels (when (map? (:features view)) (:features view))
++             missing-required (vec (keep (fn [[f level]]
++                                           (when (and (= :required level)
++                                                      (not (contains? supported f)))
++                                             f))
++                                         (sort-by (comp identity-order first) feature-levels)))
++             target-space (or (:default-color-space view) (:space view))
++             sink-spaces (when (or (set? (:output-spaces sink))
++                                   (sequential? (:output-spaces sink)))
++                           (set (:output-spaces sink)))
++             missing (vec (remove #(or (contains? supported %)
++                                       (layer1-effect-covered? sink % effects))
++                                  effects))]
++         (cond
++           (seq missing-required)
++           (refuse source :features :missing-required-support
++                   {:features missing-required})
++
++           (and target-space (not (contains? working-color-spaces target-space)))
++           (refuse source :default-color-space :color-space-unsupported
++                   {:requested target-space
++                    :supported (vec (sort-by identity-order working-color-spaces))})
++
++           (and target-space
++                (or (nil? sink-spaces) (not (contains? sink-spaces target-space))))
++           (refuse source :default-color-space :output-space-unsupported
++                   {:requested target-space
++                    :available (vec (sort-by identity-order (or sink-spaces #{})))})
++
++           (empty? missing)
++           {:status :covered :effects effects}
++
++           :else
++           (let [classified (mapv (fn [eff]
++                                    (let [fb (get fallback eff (get fallback :default fallback-default))]
++                                      ;; :ui/isolation is never a derivation, whatever the
++                                      ;; profile declares for it: it leaves the request only
++                                      ;; when every cause of it is derived (released) or
++                                      ;; when the remaining request proves it.
++                                      (if (and (not= :ui/isolation eff)
++                                               (vector? fb) (= 2 (count fb)) (= :derive (first fb))
++                                               (contains? authorized (second fb)))
++                                        {:effect eff :derive (second fb)}
++                                        {:effect eff :fallback fb})))
++                                  missing)
++                 derived (set (keep (fn [{:keys [effect derive]}]
++                                      (when derive effect))
++                                    classified))
++                 ;; The fresh coverage check (v11 §2.1.1): a derivation removes
++                 ;; the attribute carrying its effect, so an item every carrier
++                 ;; of which is derived is no longer requested, and the request
++                 ;; minus both is what the remaining items are judged against.
++                 released (set (filter (fn [eff]
++                                         (when-let [carriers (get carried eff)]
++                                           (and (seq carriers)
++                                                (every? derived carriers))))
++                                       missing))
++                 remaining (set (remove #(or (contains? derived %)
++                                             (contains? released %))
++                                        effects))
++                 still-missing (vec (remove #(or (contains? released %)
++                                                 (contains? derived %)
++                                                 (layer1-effect-covered? sink % remaining))
++                                            missing))]
++             (cond
++               (some #(= :ui/isolation %) still-missing)
++               (refuse source :ui/isolation :mandatory-isolation-cannot-be-disabled
++                       {:features [:ui/isolation]})
++
++               :else
++               (let [surviving (set still-missing)
++                     refused (vec (filter (fn [{:keys [effect fallback]}]
++                                            (and fallback (contains? surviving effect)))
++                                          classified))
++                     downgraded (vec (filter :derive classified))]
++                 (if (seq refused)
++                   (let [reason (if (some #(vector? (:fallback %)) refused)
++                                  :derivation-unauthorized
++                                  :effect-unsupported)]
++                     (refuse source :features reason
++                             {:effects (mapv :effect refused)
++                              :default (get fallback :default fallback-default)}))
++                   {:status :approximate
++                    :effects effects
++                    :downgrade downgraded
++                    :diagnostic (diagnostic :sink-coverage source [profile-key :features]
++                                            :features :effect-downgraded
++                                            {:effects (mapv :effect downgraded)
++                                             :derivations (mapv :derive downgraded)})}))))))))))
+ 
+diff --git a/src/cljc/yang/postgraphics/wgpu/ui.cljc b/src/cljc/yang/postgraphics/wgpu/ui.cljc
+index 901151580..6d67ff3b5 100644
++++ b/src/cljc/yang/postgraphics/wgpu/ui.cljc
+@@ -5,2 +5,3 @@
+   (:require [dao.postgraphics.profile :as profile]
++            [dao.postgraphics.world :as world]
+             [yang.postgraphics.wgpu.scene :as m]))
+@@ -1398,17 +1399,21 @@
+ (defn- check-effects-coverage
++  ([context requested]
++   (check-effects-coverage context requested nil))
++  ([context requested carried]
++   (let [base-view (or (:profile-view context)
++                       {:fallback {:default profile/fallback-default}})
++         profile-space (or (:default-color-space base-view) (:space base-view))
++         ctx-space (context-working-space context)]
++     (if (and profile-space (not= profile-space ctx-space))
++       (let [profile-cov (profile/gui-effect-coverage base-view (:sink context) requested carried)]
++         (if (= :refused (:status profile-cov))
++           profile-cov
++           (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
++                                        (:sink context)
++                                        requested
++                                        carried)))
++       (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
++                                    (:sink context)
++                                    requested
++                                    carried)))))
+ 
+@@ -2087,2 +2092,140 @@
+ 
++(defn- gradient-fill?
++  "A map fill lowered as a gradient: the kinds `lower-gradient` supports.
++   Unsupported paint kinds keep their `:unsupported-paint` refusal instead
++   of being masked by a `:vector/rich-styling` coverage refusal."
++  [fill]
++  (and (map? fill) (contains? #{:linear :radial} (:kind fill))))
++
++
++(defn- node-isolation-combinations
++  "The exact mandatory-isolation combinations a node relies on
++   (world/node-combinations), excluding `:shadow`/`:backdrop` (carried by
++   `:ui/shadow`/`:ui/backdrop`) and non-isolation combinations such as clips.
++   Requested alongside `:ui/isolation` so coverage enforces the specific
++   combination (`:opacity-group`, `:isolation-root`, `:mask`, a blend mode),
++   never an unrelated one."
++  [node]
++  (set (filter #(and (profile/isolation-combination? %)
++                     (not (contains? #{:shadow :backdrop} %)))
++               (world/node-combinations node))))
++
++
++(defn- node-layer1-requirements
++  "The exact Layer 1 requirements a node relies on, in the vocabulary
++   world/projection requests and world/sink-coverage proves: its semantic
++   descriptors (world/node-descriptors) and the mandatory-isolation
++   combinations it relies on (world/node-combinations)."
++  [node]
++  (into (world/node-descriptors node) (node-isolation-combinations node)))
++
++
++(defn- non-normal-blend?
++  [node]
++  (and (:blend node)
++       (not= :source-over (profile/canonical-blend-mode (:blend node)))))
++
++
++(defn- shape-coverage-request
++  "What a :vector/shape node asks the sink to cover: its Layer 2 effects
++   together with its exact Layer 1 requirements, never interchangeable ones."
++  [node shape-kind]
++  (into (node-layer1-requirements node)
++        (cond-> #{}
++          (= :rounded-rect shape-kind) (conj :ui/rounded-rect)
++          (profile/mandatory-isolation? node) (conj :ui/isolation)
++          (:shadow node) (conj :ui/shadow)
++          (:backdrop node) (conj :ui/backdrop)
++          (non-normal-blend? node) (conj :ui/blend))))
++
++
++(defn- group-coverage-request
++  "What a :ui/group node asks the sink to cover."
++  [node]
++  (into (node-layer1-requirements node)
++        (cond-> #{}
++          (profile/mandatory-isolation? node) (conj :ui/isolation)
++          (:mask node) (conj :ui/masks)
++          (:blur node) (conj :ui/blur)
++          (non-normal-blend? node) (conj :ui/blend))))
++
++
++(defn- text-coverage-request
++  "What a :text/paragraph node asks the sink to cover."
++  [node]
++  (into (node-layer1-requirements node)
++        (cond-> #{:text/shaping}
++          (profile/mandatory-isolation? node) (conj :ui/isolation)
++          (:outline node) (conj :text/outlined)
++          (:path node) (conj :text/path-placement))))
++
++
++(def ^:private effect-attributes
++  "The node attribute that carries each Layer 2 effect an authorized
++   derivation can downgrade: the derivation lowers the node as if that
++   attribute were absent (v11 §2.1 rule 3: a policy-approved approximation
++   yields a distinct derived root)."
++  {:ui/shadow :shadow
++   :ui/backdrop :backdrop
++   :ui/masks :mask
++   :ui/blur :blur
++   :ui/blend :blend
++   :text/outlined :outline
++   :text/path-placement :path})
++
++
++(defn- carried-requirements
++  "`{request-item #{effect}}` for every item of `request` that only attributes
++   carrying a derivable effect cause, for gui-effect-coverage's fresh check:
++   an item every carrier of which is derived is no longer requested. Found by
++   difference against world/node-descriptors and world/node-combinations
++   themselves (`request-of` of the node without the attribute), never by a
++   second table. An item with any other cause (`:opacity-group`, a gradient's
++   `:vector/rich-styling`) has no entry and stays mandatory."
++  [node request request-of]
++  (let [derivable (keep (fn [[effect attribute]]
++                          (when (and (contains? request effect)
++                                     (contains? node attribute))
++                            [attribute effect]))
++                        effect-attributes)
++        attributes (map first derivable)
++        without (fn [removed] (request-of (apply dissoc node removed)))]
++    (if (empty? derivable)
++      {}
++      (let [base (without attributes)]
++        (into {}
++              (keep (fn [item]
++                      (when-not (contains? base item)
++                        (let [carriers (seq (keep (fn [[attribute effect]]
++                                                    (when (contains? (without (remove #(= attribute %)
++                                                                                      attributes))
++                                                                     item)
++                                                      effect))
++                                                  derivable))]
++                          (when carriers
++                            [item (set carriers)]))))
++                    request))))))
++
++
++(defn- paint-kind-error
++  "Validate fill/stroke paint kinds BEFORE effect coverage so an unsupported
++   paint kind always refuses `:unsupported-paint` ahead of any missing
++   capability coverage. Answers a refusal result or nil. Mirrors
++   lower-fill-paint / lower-gradient / lower-stroke-paint kind support."
++  [node]
++  (let [fill (:fill node)
++        stroke (:stroke node)]
++    (cond
++      (and (map? fill) (not (gradient-fill? fill)))
++      (refuse-result :unsupported-paint {:fill fill})
++
++      (and (some? fill) (not (map? fill)) (not (vector? fill)))
++      (refuse-result :unsupported-paint {:fill fill})
++
++      (and (some? stroke) (not (map? stroke)))
++      (refuse-result :unsupported-stroke {:stroke stroke})
++
++      :else nil)))
++
++
+ (defn- lower-gradient
+@@ -2091,3 +2234,6 @@
+         kind (:kind fill)
++        ;; v11:152 (world.cljc color?): untagged RGBA stops are straight
++        ;; alpha in the profile default source space; :space /
++        ;; :interpolation-space name the interpolation space only.
++        stop-source-space source-default-space
+         interp-space (or (:interpolation-space fill) (:space fill) source-default-space)
+@@ -2475,3 +2621,3 @@
+               (let [needed (cond-> #{}
++                             (:requires-isolation? sem) (conj :ui/blend :ui/isolation (:mode sem)))
+                     cov (check-effects-coverage context needed)]
+@@ -2890,7 +3036,6 @@
+           :else
++          (let [request (text-coverage-request node)
++                cov (check-effects-coverage
++                      context request
++                      (carried-requirements node request text-coverage-request))]
+             (case (:status cov)
+@@ -2898,2 +3043,3 @@
+               :approximate {:status :approximate
++                            :id (:id node)
+                             :kind :styled-runs
+@@ -3070,2 +3216,3 @@
+                                           {:status :ok
++                                           :id (:id node)
+                                            :kind :styled-runs
+@@ -3179,2 +3326,72 @@
+ 
++(defn- content-digest
++  "Authoritative cross-host prefix reuse-key digest (v11 §2.1): Jing
++   canonical bytes plus BLAKE3-256 (`world/digest`). Normalization puts
++   every number, key and collection into the one form every host encodes
++   alike (-0.0 to +0.0, integral floats to exact integers, nonintegral
++   reals binary64), so identical lowering input yields identical backdrop
++   prefix keys on JVM, CLJS, CLJD and Jolt. Nonfinite or unsafe-integer
++   content refuses fail-closed through the caller's structured refusal."
++  [payload]
++  (world/digest payload))
++
++
++(defn- scoped-node-ref?
++  "A Layer 1 scoped child reference `[root-addr node-id]`: a 2-vector whose
++   second element is an unqualified keyword or string (world/scoped-ref?)."
++  [x]
++  (and (vector? x)
++       (= 2 (count x))
++       (let [id (second x)]
++         (or (string? id) (and (keyword? id) (nil? (namespace id)))))))
++
++
++(defn- context-nodes
++  "The scoped node table a context carries and its owning root:
++   `{:nodes table :root root-addr}`. `:nodes` may be a bare table (root
++   unknown) or a scoped World map; `:world` carries a scoped World whose
++   `:dao.postgraphics/world` names the root."
++  [context]
++  (let [nodes (:nodes context)
++        world (:world context)]
++    (cond
++      (and (map? nodes) (contains? nodes :nodes))
++      {:nodes (:nodes nodes) :root (:dao.postgraphics/world nodes)}
++
++      (map? nodes)
++      {:nodes nodes :root (or (:root context) (:dao.postgraphics/world context))}
++
++      (map? world)
++      {:nodes (:nodes world) :root (:dao.postgraphics/world world)}
++
++      :else nil)))
++
++
++(defn- resolve-node-ref
++  "Dereference a scoped child reference against the context's node table.
++   Answers the node map; `::root-mismatch` when the reference root differs
++   from the owning World's root (world.cljc :child-root-mismatch);
++   `::unresolved-node-ref` when the table or id is absent. Non-references
++   pass through unchanged."
++  [node context]
++  (if (scoped-node-ref? node)
++    (let [{:keys [nodes root]} (context-nodes context)
++          [ref-root id] node]
++      (cond
++        (and (some? root) (not= root ref-root)) ::root-mismatch
++        (and nodes (contains? nodes id)) (get nodes id)
++        :else ::unresolved-node-ref))
++    node))
++
++
++(defn- scoped-world-map?
++  "A scoped Layer 1 World: a `:nodes` table and ordered `:roots`, with no
++   `:op/kind` of its own."
++  [x]
++  (and (map? x)
++       (nil? (:op/kind x))
++       (map? (:nodes x))
++       (vector? (:roots x))))
++
++
+ (defn- lower-ui-node*
+@@ -3228,11 +3445,12 @@
+                         space (context-working-space context)
++                        paint-err (paint-kind-error node)
++                        request-of (fn [n] (shape-coverage-request n shape-kind))
++                        request (request-of node)
++                        ;; Paint kinds validate before coverage: an unsupported
++                        ;; paint refuses :unsupported-paint ahead of any missing
++                        ;; capability coverage.
++                        cov (or paint-err
++                                (check-effects-coverage
++                                  context request
++                                  (carried-requirements node request request-of)))]
+                     (case (:status cov)
+@@ -3306,3 +3524,4 @@
+                                      :prefix-revision (inc cur-rev)
++                                     :prefix-digest (when (:prefix context)
++                                                      (content-digest [cur-digest res]))}))))))))))))
+ 
+@@ -3321,3 +3540,4 @@
+                      :prefix-revision (inc cur-rev)
++                     :prefix-digest (when (:prefix context)
++                                      (content-digest [cur-digest out]))})
+                   {:result res
+@@ -3345,10 +3565,6 @@
+                   (let [isolated? (profile/mandatory-isolation? node)
++                        request (group-coverage-request node)
++                        cov (check-effects-coverage
++                              context request
++                              (carried-requirements node request group-coverage-request))]
+                     (case (:status cov)
+@@ -3443,10 +3659,11 @@
+                                                                              (:revision pfx))
++                                                              init-digest (content-digest
++                                                                            [cur-digest
++                                                                             (:id node)
++                                                                             group-m
++                                                                             opacity
++                                                                             (:mask node)
++                                                                             blur-plan
++                                                                             effective-clip-desc
++                                                                             blend-res])]
+                                                           (assoc pfx
+@@ -3467,3 +3684,21 @@
+                                       (if-let [c (first cs)]
++                                        (let [child (resolve-node-ref c ctx)
++                                              {:keys [result prefix-revision prefix-digest]}
++                                              (cond
++                                                (= ::root-mismatch child)
++                                                {:result (refuse-result :child-root-mismatch
++                                                                        {:node c
++                                                                         :root (:root (context-nodes ctx))})
++                                                 :prefix-revision cur-rev
++                                                 :prefix-digest cur-digest}
++
++                                                (= ::unresolved-node-ref child)
++                                                {:result (refuse-result :invalid-node
++                                                                        {:node c
++                                                                         :reason :unresolved-node-reference})
++                                                 :prefix-revision cur-rev
++                                                 :prefix-digest cur-digest}
++
++                                                :else
++                                                (lower-ui-node* child ctx))]
+                                           (if (= :refused (:status result))
+@@ -3497,3 +3732,4 @@
+                                                :prefix-digest (if isolated?
++                                                                (when (:prefix context)
++                                                                  (content-digest [cur-digest final-child-digest res]))
+                                                                 final-child-digest)})
+@@ -3516,3 +3752,4 @@
+                                                :prefix-digest (if isolated?
++                                                                (when (:prefix context)
++                                                                  (content-digest [cur-digest final-child-digest res]))
+                                                                 final-child-digest)})))))))))))))))))
+@@ -3557,3 +3794,4 @@
+                      :prefix-revision (inc cur-rev)
++                     :prefix-digest (when (:prefix context)
++                                      (content-digest [cur-digest res]))}))))
+ 
+@@ -3581,6 +3819,34 @@
+    coverage. Refuses missing sink evidence or unsupported effects unless an
++   authorized derivation is declared; never silently skips.
++
++   Also accepts a scoped Layer 1 World (a `:nodes` table with ordered
++   `:roots`), lowered as its roots under an implicit pass-through group,
++   and a scoped child reference `[root-addr node-id]`, dereferenced against
++   the context's `:nodes` table (or the `:nodes` of its `:world`). Group
++   children that are scoped references resolve through the same table."
+   [node context]
+   (try
++    (cond
++      (scoped-world-map? node)
++      (let [root-addr (:dao.postgraphics/world node)
++            group {:id root-addr
++                   :op/kind :ui/group
++                   :children (mapv (fn [id] [root-addr id]) (:roots node))}
++            ctx (assoc context :nodes (:nodes node) :root root-addr)]
++        (:result (lower-ui-node* group ctx)))
++
++      (scoped-node-ref? node)
++      (let [resolved (resolve-node-ref node context)]
++        (cond
++          (= ::root-mismatch resolved)
++          (refuse-result :child-root-mismatch {:node node :root (:root (context-nodes context))})
++
++          (= ::unresolved-node-ref resolved)
++          (refuse-result :invalid-node {:node node :reason :unresolved-node-reference})
++
++          :else
++          (:result (lower-ui-node* resolved context))))
++
++      :else
++      (:result (lower-ui-node* node context)))
+     (catch #?(:cljd Object :cljs :default :clj Throwable) e
+
+exec
+/bin/zsh -lc "sed -n '3458,3500p;3570,3599p' src/cljc/yang/postgraphics/wgpu/ui.cljc; rg -A45 '"'^'"\\(defn node-(combinations|descriptors)' src/cljc/dao/postgraphics/world.cljc; tail -155 test/yang/postgraphics/wgpu/gui_composition_test.cljc; tail -100 test/dao/postgraphics/gui_semantics_test.cljc; rg -n ':test ' deps.edn" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+                      :approximate {:result {:status :approximate
+                                             :id (:id node)
+                                             :downgrade (:downgrade cov)
+                                             :diagnostic (:diagnostic cov)}
+                                    :prefix-revision cur-rev
+                                    :prefix-digest cur-digest}
+                      (let [effect-ctx (assoc context :model-m model-m ::transform-applied? true)
+                            backdrop-res (when (:backdrop node) (lower-backdrop node effect-ctx))
+                            shadow-res (when (:shadow node) (lower-shadow node effect-ctx))
+                            blend-res (if (:blend node)
+                                        (lower-blend node effect-ctx)
+                                        {:status :ok :kind :blend :mode :source-over
+                                         :space space
+                                         :compositing :premultiplied-coverage
+                                         :requires-isolation? false})
+                            effect-results [backdrop-res shadow-res blend-res]
+                            first-err (first (filter #(= :refused (:status %)) effect-results))
+                            first-approx (first (filter #(= :approximate (:status %)) effect-results))]
+                        (cond
+                          first-err
+                          {:result first-err :prefix-revision cur-rev :prefix-digest cur-digest}
+
+                          first-approx
+                          {:result (assoc first-approx :id (:id node))
+                           :prefix-revision cur-rev
+                           :prefix-digest cur-digest}
+
+                          :else
+                          (let [sp-res (project-shape-subpaths shape model-m)]
+                            (if (= :refused (:status sp-res))
+                              {:result sp-res :prefix-revision cur-rev :prefix-digest cur-digest}
+                              (let [fill-subpaths (:fill-subpaths sp-res)
+                                    stroke-subpaths (:stroke-subpaths sp-res)
+                                    src-space (context-source-color-space context)
+                                    fill-res (lower-fill-paint (:fill node) fill-subpaths
+                                                               fill-rule
+                                                               src-space space model-m opacity)
+                                    stroke-res (lower-stroke-paint (:stroke node) stroke-subpaths
+                                                                   src-space space opacity)
+                                    paint-err (first (filter #(= :refused (:status %)) [fill-res stroke-res]))]
+                                (if paint-err
+                                  {:result paint-err :prefix-revision cur-rev :prefix-digest cur-digest}
+                                  (let [fill-pass (:pass fill-res)
+                    (case (:status cov)
+                      :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest}
+                      :approximate {:result {:status :approximate
+                                             :id (:id node)
+                                             :downgrade (:downgrade cov)
+                                             :diagnostic (:diagnostic cov)}
+                                    :prefix-revision cur-rev
+                                    :prefix-digest cur-digest}
+                      (let [xf-res (resolve-node-transform node context)
+                            blur-sigma (when (contains? node :blur) (extract-blur-sigma (:blur node)))
+                            blur-oversized? (and (contains? node :blur) (profile/blur-sigma-oversized? blur-sigma))
+                            blur-sem (when (and (contains? node :blur) (not blur-oversized?))
+                                       (profile/blur-semantic (:blur node)))]
+                        (cond
+                          (= :refused (:status xf-res))
+                          {:result xf-res :prefix-revision cur-rev :prefix-digest cur-digest}
+
+                          blur-oversized?
+                          {:result (refuse-result :blur-sigma-exceeds-limit
+                                                  {:blur (:blur node)
+                                                   :sigma (double blur-sigma)
+                                                   :max-sigma profile/max-blur-sigma})
+                           :prefix-revision cur-rev
+                           :prefix-digest cur-digest}
+
+                          (and (contains? node :blur) (nil? blur-sem))
+                          {:result (refuse-result :blur-invalid {:blur (:blur node)})
+                           :prefix-revision cur-rev
+                           :prefix-digest cur-digest}
+
+(defn node-descriptors
+  "The semantic descriptors a node requests (v11:87), as a set."
+  [node]
+  (let [kind (:op/kind node)
+        material (:material node)
+        fill (:fill node)]
+    (set (concat
+           (when (= :ui/image kind) [:ui/image])
+           (when (and (= :vector/shape kind)
+                      (or (:shadow node) (:backdrop node) (map? fill)
+                          (and (map? (:stroke node)) (contains? (:stroke node) :dash))))
+             [:vector/rich-styling])
+           (when (and (= :text/paragraph kind) (:outline node)) [:text/outlined])
+           (when (and material (some material [:clearcoat :transmission :sheen :emissive]))
+             [:scene/multilayer-pbr])
+           (when (and (= :media/picture kind) (= :live (:mode node))) [:media/live-frames])))))
+
+
+(defn node-features
+  "The profile features a node uses, as a set."
+  [node]
+  (let [material (:material node)
+        kind (:op/kind node)]
+    (set (concat
+           (keep (fn [[attribute feature]] (when (contains? node attribute) feature))
+                 attribute-features)
+           (when (= :text/paragraph kind) [:text/shaping])
+           (when (= :view/portal kind) [:view/portals])
+           (when (= :view/surface kind) [:view/foreign-surface])
+           (when (= :scene/panel kind) [:scene/panels])
+           (when (= :scene/instances kind) [:scene/bulk-instances])
+           (when (= :media/picture kind) [:media/picture])
+           (when (and (= :scene/camera kind) (or (:focus-m node) (:aperture-f node)))
+             [:camera/depth-of-field])
+           (when (and (= :scene/camera kind) (:tone node)) [:camera/tonemapping])
+           (when (and (= :scene/camera kind) (:exposure-ev node)) [:camera/exposure])
+           (when (and (= :scene/environment kind) (:fog node)) [:scene/fog])
+           (when (and (= :scene/environment kind) (:bloom node)) [:scene/bloom])
+           (when (and (= :scene/environment kind) (:ambient-occlusion node)) [:scene/ambient-occlusion])
+           (when (and (= :scene/environment kind) (:grade node)) [:scene/grading])
+           (when (and (= :scene/environment kind) (:probe node)) [:scene/image-based-lighting])
+           (when (and (= :scene/camera kind) (= :orthographic (:projection node)))
+             [:camera/orthographic])
+           (keep (fn [[k feature]] (when (contains? material k) feature)) material-features)))))
+
+
+(defn node-combinations
+  "The orderings and combinations a node relies on a sink to honor
+   (v11:87): each needs its own coverage, never a silent skip."
+  [node]
+  (set (concat
+         (when (and (contains? node :blend) (not= :source-over (:blend node))) [(:blend node)])
+         (when (and (contains? node :opacity) (not= 1 (:opacity node))) [:opacity-group])
+         (when (:mask node) [:mask])
+         (when (:backdrop node) [:backdrop])
+         (when (:clip node) (if (= :path (first (:clip node))) [:clip-path] [:clip-rect]))
+         (when (or (:isolated? node) (:backdrop-root? node)) [:isolation-root])
+         (when (:shadow node) [:shadow]))))
+
+
+(defn- key-order
+  "A host-independent sort key for keywords."
+  [k]
+  (str (namespace k) "/" (name k)))
+
+
+(defn- reachable
+  "{node-id depth} for every node reachable from roots through children."
+  [nodes roots]
+  (let [walk (fn walk
+               [acc id depth]
+               (if (contains? acc id)
+                 acc
+                 (let [deeper (assoc acc id depth)]
+                   (reduce (fn [a child] (walk a child (inc depth)))
+                           deeper
+                           (child-ids (get nodes id))))))]
+    (reduce (fn [acc id] (walk acc id 0)) {} roots)))
+
+
+(defn node-chain
+  "The node path of node id: the scoped references from its root down to
+   it, root first, as diagnostics report them. parents is `parents-of` of
+   the same world. A broken graph (a parent loop) ends the chain where it
+   repeats rather than hanging."
+  [root parents id]
+  (loop [chain []
+         at id
+         seen #{}]
+    (if (or (nil? at) (contains? seen at))
+      chain
+      (recur (into [[root at]] chain) (get parents at) (conj seen at)))))
+          group {:id :g
+                 :op/kind :ui/group
+                 :children [[:root/menu :panel] [:root/menu :glass]]}
+          group-res (ui/lower-ui-node group (assoc ctx :nodes nodes))
+          unresolved (ui/lower-ui-node {:id :g2
+                                        :op/kind :ui/group
+                                        :children [[:root/menu :nope]]}
+                                       (assoc ctx :nodes nodes))]
+      (is (= :ok (:status res)))
+      (is (= :root/menu (:id res)))
+      (is (= [:panel :glass] (mapv :id (:children res))))
+      (is (= [:backdrop :fill] (mapv :phase (:passes (second (:children res))))))
+      (is (= :ok (:status by-world)))
+      (is (= :glass (:id by-world)))
+      (is (= :ok (:status by-nodes)))
+      (is (= :panel (:id by-nodes)))
+      (is (= :ok (:status group-res)))
+      (is (= [:panel :glass] (mapv :id (:children group-res))))
+      (is (= :refused (:status unresolved)))
+      (is (= :invalid-node (:reason unresolved))))))
+
+
+(deftest p4-r4-r3-p2-fixes-regressions
+  (testing "coverage enforces exact Layer 1 descriptors and combinations, never interchangeable ones"
+    (let [layer1-sink {:sink :display/a
+                       :features #{:text/shaping :text/path-placement}
+                       :capabilities #{:vector/rich-styling :text/outlined}
+                       :combinations #{:shadow :backdrop}
+                       :ordering #{:painter}
+                       :output-spaces #{:linear-srgb}}
+          shadow-shape {:id :sh
+                        :op/kind :vector/shape
+                        :shape [:rounded-rect [0 0 40 40] 8]
+                        :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}
+                        :fill [1 0 0 1]}
+          opacity-shape {:id :op
+                         :op/kind :vector/shape
+                         :shape [:rect [0 0 40 40]]
+                         :opacity 0.5
+                         :fill [1 0 0 1]}
+          multiply-shape {:id :mul
+                          :op/kind :vector/shape
+                          :shape [:rect [0 0 40 40]]
+                          :blend :multiply
+                          :fill [1 0 0 1]}]
+      (testing "shadow requires the :vector/rich-styling descriptor world/node-descriptors requests"
+        (let [no-rich (update layer1-sink :capabilities disj :vector/rich-styling)
+              refused (ui/lower-ui-node shadow-shape {:sink no-rich})
+              covered (ui/lower-ui-node shadow-shape {:sink layer1-sink})]
+          (is (= :refused (:status refused)))
+          (is (= :ok (:status covered)))))
+      (testing "opacity 0.5 needs :opacity-group, not an unrelated :shadow combination"
+        (let [refused (ui/lower-ui-node opacity-shape {:sink layer1-sink})
+              iso-sink (update layer1-sink :combinations conj :opacity-group)
+              covered (ui/lower-ui-node opacity-shape {:sink iso-sink})]
+          (is (= :refused (:status refused)))
+          (is (= :ok (:status covered)))))
+      (testing "multiply blend is covered by the exact :multiply combination"
+        (let [refused (ui/lower-ui-node multiply-shape {:sink layer1-sink})
+              mul-sink (update layer1-sink :combinations conj :multiply)
+              covered (ui/lower-ui-node multiply-shape {:sink mul-sink})]
+          (is (= :refused (:status refused)))
+          (is (= :ok (:status covered)))))))
+
+  (testing "scoped references validate the owning World root identity"
+    (let [nodes {:x {:id :x
+                     :op/kind :vector/shape
+                     :shape [:rect [0 0 10 10]]
+                     :fill [1 0 0 1]}}
+          world {:dao.postgraphics/world :root/a
+                 :roots [:x]
+                 :nodes nodes}
+          ctx {:sink full-sink :surface-extent [240 160]}]
+      (is (= :ok (:status (ui/lower-ui-node [:root/a :x] (assoc ctx :world world)))))
+      (let [res (ui/lower-ui-node [:root/b :x] (assoc ctx :world world))]
+        (is (= :refused (:status res)))
+        (is (= :child-root-mismatch (:reason res))))
+      (let [res (ui/lower-ui-node {:id :g
+                                   :op/kind :ui/group
+                                   :children [[:root/b :x]]}
+                                  (assoc ctx :world world))]
+        (is (= :refused (:status res)))
+        (is (= :child-root-mismatch (:reason res))))
+      ;; a bare :nodes table with no known root still resolves by id
+      (is (= :ok (:status (ui/lower-ui-node [:root/any :x] (assoc ctx :nodes nodes)))))))
+
+  (testing "unsupported paint kinds refuse :unsupported-paint ahead of capability coverage"
+    (let [no-rich {:sink :wgpu/min
+                   :features #{:ui/isolation :ui/rounded-rect}
+                   :output-spaces #{:linear-srgb}}
+          conic-dash {:id :cd
+                      :op/kind :vector/shape
+                      :shape [:rect [0 0 40 40]]
+                      :fill {:kind :conic
+                             :center [20 20]
+                             :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}
+                      :stroke {:width 2 :color [0 0 0 1] :dash [6 4]}}
+          res (ui/lower-ui-node conic-dash {:sink no-rich})]
+      (is (= :refused (:status res)))
+      (is (= :unsupported-paint (:reason res)))))
+
+  (testing "an authorized derivation takes a fresh coverage check against the derived node (v11 §2.1.1)"
+    (let [layer1-sink {:sink :display/a
+                       :features #{:text/shaping :text/path-placement}
+                       :capabilities #{}
+                       :combinations #{}
+                       :output-spaces #{:linear-srgb}}
+          shadow-view {:fallback {:default :refuse
+                                  :ui/shadow [:derive :hash/no-shadow]}}
+          derive-shadow #{:hash/no-shadow}
+          downgrade [{:effect :ui/shadow :derive :hash/no-shadow}]
+          shadowed {:id :sh
+                    :op/kind :vector/shape
+                    :shape [:rect [0 0 40 40]]
+                    :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}
+                    :fill [1 0 0 1]}
+          gradient {:kind :linear
+                    :from [0 0]
+                    :to [40 0]
+                    :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}
+          lower (fn [node sink]
+                  (ui/lower-ui-node node {:sink sink :profile-view shadow-view}))]
+      (testing "the requirements the shadow alone caused leave the request with it"
+        (let [res (lower shadowed (assoc layer1-sink :derivations derive-shadow))]
+          (is (= :approximate (:status res)))
+          (is (= downgrade (:downgrade res))))
+        ;; declared in the profile but not authorized by the sink: nothing is released
+        (let [res (lower shadowed layer1-sink)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res)))))
+      (testing "a requirement with a cause of its own stays mandatory"
+        ;; the gradient needs :vector/rich-styling whether or not the shadow is derived
+        (let [no-rich (-> layer1-sink
+                          (update :capabilities disj :vector/rich-styling)
+                          (assoc :derivations derive-shadow))
+              refused (lower (assoc shadowed :fill gradient) no-rich)
+              covered (lower (assoc shadowed :fill gradient)
+                             (assoc no-rich :capabilities #{:vector/rich-styling}))]
+          (is (= :refused (:status refused)))
+          (is (= :effect-unsupported (:reason refused)))
+          ;; with rich-styling covered the gradient no longer refuses: only the
+          ;; shadow is derived
+          (is (= :approximate (:status covered)))
+          (is (= downgrade (:downgrade covered)))))
+      (testing "isolation keeps the causes the derivation does not remove"
+        ;; opacity 0.5 keeps isolation mandatory: its :opacity-group must be covered
+        (let [opaque (assoc shadowed :opacity 0.5)
+              covered (lower opaque (assoc layer1-sink
+                                           :combinations #{:opacity-group}
+                                           :derivations derive-shadow))
+              refused (lower opaque (assoc layer1-sink :derivations derive-shadow))]
+          (is (= :approximate (:status covered)))
+          (is (= downgrade (:downgrade covered)))
+          (is (= :refused (:status refused)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason refused))))))))
+                                 #{:ui/isolation :opacity-group}))))
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view (assoc layer1-sink :combinations #{:multiply})
+                                 #{:ui/isolation :multiply}))))
+      ;; :ui/shadow implies the :shadow isolation combination
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view layer1-sink #{:ui/isolation :ui/shadow}))))
+      ;; an unrelated combination never covers isolation (no interchangeability)
+      (let [shadow-only (assoc layer1-sink :combinations #{:shadow})
+            res (profile/gui-effect-coverage view shadow-only #{:ui/isolation :opacity-group})]
+        (is (= :refused (:status res)))
+        (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+      (let [no-iso (assoc layer1-sink :combinations #{:clip-rect})
+            res (profile/gui-effect-coverage view no-iso #{:ui/isolation :opacity-group})]
+        (is (= :refused (:status res)))
+        (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+      ;; bare :ui/isolation without the node's specific combination is not provable
+      (let [res (profile/gui-effect-coverage view layer1-sink #{:ui/isolation})]
+        (is (= :refused (:status res)))
+        (is (= :mandatory-isolation-cannot-be-disabled (:reason res)))))
+
+    (testing "a shadow combination does not cover backdrop, and vice versa"
+      (let [shadow-only (assoc layer1-sink :combinations #{:shadow})
+            res (profile/gui-effect-coverage view shadow-only #{:ui/backdrop})]
+        (is (= :refused (:status res)))
+        (is (= :effect-unsupported (:reason res)))))
+
+    (testing "rounded-rect is the closed shape grammar proven by descriptor evidence"
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view (assoc layer1-sink :capabilities #{})
+                                 #{:ui/rounded-rect}))))
+      (let [no-caps (dissoc layer1-sink :capabilities)
+            res (profile/gui-effect-coverage view no-caps #{:ui/rounded-rect})]
+        (is (= :refused (:status res)))
+        (is (= :effect-unsupported (:reason res)))))
+
+    (testing "a sink without Layer 1 evidence keeps the features-only refuse policy"
+      (let [features-only {:sink :display/min
+                           :features #{:ui/isolation}
+                           :output-spaces #{:linear-srgb}}
+            res (profile/gui-effect-coverage view features-only #{:ui/backdrop :ui/isolation})]
+        (is (= :refused (:status res)))
+        (is (= :effect-unsupported (:reason res)))))
+
+    (testing "an authorized derivation takes a fresh coverage check: carried items are released, the rest re-evaluated"
+      (let [derive-view {:fallback {:default :refuse
+                                    :ui/shadow [:derive :hash/no-shadow]}}
+            ;; a bare sink: nothing but the derivation is covered
+            bare {:sink :display/bare
+                  :features #{}
+                  :capabilities #{}
+                  :combinations #{}
+                  :output-spaces #{:linear-srgb}
+                  :derivations #{:hash/no-shadow}}
+            request #{:ui/isolation :ui/shadow :vector/rich-styling}
+            ;; the shadow attribute alone causes the descriptor, and is the
+            ;; node's only cause of isolation
+            shadow-caused {:vector/rich-styling #{:ui/shadow}
+                           :ui/isolation #{:ui/shadow}}
+            downgrade [{:effect :ui/shadow :derive :hash/no-shadow}]]
+        ;; without the node facts nothing is known to be released: fail closed
+        (let [res (profile/gui-effect-coverage derive-view bare request)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        (let [res (profile/gui-effect-coverage derive-view bare request shadow-caused)]
+          (is (= :approximate (:status res)))
+          (is (= downgrade (:downgrade res))))
+        ;; a carrier that is not derived by the sink releases nothing
+        (let [res (profile/gui-effect-coverage derive-view
+                                               (dissoc bare :derivations)
+                                               request
+                                               shadow-caused)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; while another cause remains, isolation is judged against it alone:
+        ;; the derived shadow no longer contributes its combination
+        (let [with-opacity (conj request :opacity-group)
+              covered (profile/gui-effect-coverage derive-view
+                                                   (assoc bare :combinations #{:opacity-group})
+                                                   with-opacity
+                                                   {:vector/rich-styling #{:ui/shadow}})
+              absent (profile/gui-effect-coverage derive-view
+                                                  bare
+                                                  with-opacity
+                                                  {:vector/rich-styling #{:ui/shadow}})]
+          (is (= :approximate (:status covered)))
+          (is (= downgrade (:downgrade covered)))
+          (is (= :refused (:status absent)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason absent))))
+        ;; a Layer 2 vocabulary sink proving :ui/isolation: the descriptor is the
+        ;; only item the shadow carried
+        (let [l2 {:sink :wgpu/min
+                  :features #{:ui/isolation}
+                  :output-spaces #{:linear-srgb}
+                  :derivations #{:hash/no-shadow}}]
+          (is (= :refused (:status (profile/gui-effect-coverage derive-view l2 request))))
+          (let [res (profile/gui-effect-coverage derive-view l2 request
+                                                 {:vector/rich-styling #{:ui/shadow}})]
+            (is (= :approximate (:status res)))
+            (is (= downgrade (:downgrade res)))))))))
+32:           :test {:extra-paths ["test"]
+154:;; clj -M:test -n yin.vm-literal-test
+155:;; clj -M:test -n yin.vm-continuation-test
+156:;; clj -M:test -n yin.repl.python-antlr-test
+157:;; clj -X:test :nses '[yin.vm-literal-test yin.vm-test]'
+158:;; clj -M:test -v yin.vm-addition-test/test-lambda-with-multiple-operations
+
+exec
+/bin/zsh -lc "rg -n 'blend|sink-coverage|:combinations|scoped-ref\\?' src/cljc/dao/postgraphics/world.cljc; rg -n 'check-effects-coverage|:ui/isolation' src/cljc/yang/postgraphics/wgpu/ui.cljc; rg -n 'mandatory-isolation\\?|canonical-blend-mode|:normal' src/cljc/dao/postgraphics/profile.cljc; sed -n '2090,2205p' test/yang/postgraphics/wgpu/gui_composition_test.cljc; cat collab/dao-postgraphics/1798335000*prompt* | head -40" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+566:  "The two adjacent physics samples a display at now-us blends, and alpha.
+568:   Physics alpha in [0, 1) blends explicitly pinned adjacent samples with
+574:   lagging tick, when no earlier sample exists to blend."
+632:(defn- scoped-ref?
+642:  (vec (keep (fn [child] (when (scoped-ref? child) (second child)))
+1474:  [:structural :semantic :sink-coverage :physical])
+1765:           (contains? #{:opaque :mask :blend} (:alpha-mode m)))
+1788:   :blend [keyword? :blend-required]
+1810:   :root [#(or (qualified-keyword? %) (scoped-ref? %)) :address-required]
+1875:  {:ui/group #{:blend :clip :mask :isolated? :backdrop-root?}
+1877:   :vector/shape #{:shape :fill :stroke :shadow :backdrop :blend :fill-rule}
+2003:         (when (and (contains? node :blend) (not= :source-over (:blend node))) [(:blend node)])
+2174:                                    (if (scoped-ref? reference)
+2455:      (when (and (= :view/portal kind) (scoped-ref? (:root node)))
+2569:      :combinations (set (mapcat node-combinations observed))
+2583:(defn sink-coverage
+2588:   :features #{feature} :combinations #{kw} :ordering #{:painter}
+2603:                 (let [diagnostic (profile/diagnostic :sink-coverage source
+2607:                    :stage :sink-coverage
+2616:        missing-combinations (set/difference (:combinations requested)
+2617:                                             (set (:combinations sink)))
+2621:          (assoc :effect :preserve-last-presented-geometry :stage :sink-coverage)
+2633:        (refuse :combinations :combination-unsupported
+2634:                {:combinations (vec (sort-by key-order missing-combinations))})
+2672:  "Stage 3 for a world that passed stages 1 and 2: the sink-coverage
+2675:  (let [covered (sink-coverage requested view sink)]
+2681:                 :sink-coverage (:status covered)
+2683:                 :stages [:structural :semantic :sink-coverage])
+2692:      :sink-coverage :covered | :not-requested | :approximate}
+2735:                       :sink-coverage :not-requested
+2759:  (select-keys (:projection admitted) [:limits :features :descriptors :combinations]))
+1399:(defn- check-effects-coverage
+1401:   (check-effects-coverage context requested nil))
+2105:   Requested alongside `:ui/isolation` so coverage enforces the specific
+2136:          (profile/mandatory-isolation? node) (conj :ui/isolation)
+2147:          (profile/mandatory-isolation? node) (conj :ui/isolation)
+2158:          (profile/mandatory-isolation? node) (conj :ui/isolation)
+2526:                  (let [cov (check-effects-coverage context #{:ui/shadow :ui/isolation})]
+2608:              (let [cov (check-effects-coverage context #{:ui/blend})]
+2622:                             (:requires-isolation? sem) (conj :ui/blend :ui/isolation (:mode sem)))
+2623:                    cov (check-effects-coverage context needed)]
+2695:                  (let [cov (check-effects-coverage context #{:ui/backdrop :ui/isolation})]
+3038:                cov (check-effects-coverage
+3453:                                (check-effects-coverage
+3567:                        cov (check-effects-coverage
+3763:              (let [cov (check-effects-coverage context #{:ui/isolation})]
+3804:              (let [cov (check-effects-coverage context #{})]
+954:  "Canonical alias map for blend modes (`:normal` aliases `:source-over`)."
+955:  {:normal :source-over})
+995:(defn canonical-blend-mode
+996:  "Resolve a blend mode keyword (mapping `:normal` -> `:source-over`), or
+1010:   (when-let [canon (canonical-blend-mode mode)]
+1033:  (when-let [canon (canonical-blend-mode mode)]
+1084:       (when-not (canonical-blend-mode mode)
+1344:(defn mandatory-isolation?
+1355:                  (let [canon (canonical-blend-mode (:blend node))]
+1374:            (mandatory-isolation? (dissoc node :isolated?)))
+1398:             (when-let [canon (canonical-blend-mode c)]
+1433:                                 (filter #(canonical-blend-mode %) effects)))
+                                         :cached-prefix-plan red-glass-plan
+                                         :surface-extent [240 160]})
+            blue-strict (ui/lower-ui-node (mk-scene [0.0 0.0 1.0 1.0])
+                                          {:sink full-sink
+                                           :prefix base-prefix
+                                           :cached-prefix-plan red-glass-plan
+                                           :reject-stale-prefix? true
+                                           :surface-extent [240 160]})]
+        (is (= :ok (:status red-res) (:status red-again) (:status blue-res) (:status rev99-res)))
+        (is (true? (get-in red-again [:children 1 :passes 0 :plan :reused?])))
+        (is (false? (get-in blue-res [:children 1 :passes 0 :plan :reused?])))
+        (is (true? (get-in blue-res [:children 1 :passes 0 :plan :invalidated-stale?])))
+        (is (not= (:key red-glass-plan)
+                  (get-in blue-res [:children 1 :passes 0 :plan :prefix-plan :key])))
+        (is (false? (get-in rev99-res [:children 1 :passes 0 :plan :reused?])))
+        (is (= :refused (:status blue-strict)))
+        (is (= :stale-prefix-snapshot (:reason blue-strict)))))))
+
+
+(deftest p4-r4-r2-p2-fixes-regressions
+  (testing "backdrop prefix reuse keys carry the deterministic Jing canonical BLAKE3-256 digest"
+    (let [scene {:id :iso-scene
+                 :op/kind :ui/group
+                 :backdrop-root? true
+                 :children [{:id :sibling
+                             :op/kind :vector/shape
+                             :shape [:rect [0 0 80 80]]
+                             :fill [1.0 0.0 0.0 1.0]}
+                            {:id :glass
+                             :op/kind :vector/shape
+                             :shape [:rect [10 10 60 60]]
+                             :backdrop {:blur 4}
+                             :fill [1 1 1 0.2]}]}
+          ctx {:sink full-sink :prefix base-prefix :surface-extent [240 160]}
+          res (ui/lower-ui-node scene ctx)
+          plan (get-in res [:children 1 :passes 0 :plan :prefix-plan])
+          digest (peek (:key plan))
+          again (ui/lower-ui-node scene (assoc ctx :cached-prefix-plan plan))
+          blue (ui/lower-ui-node (assoc-in scene [:children 0 :fill] [0.0 0.0 1.0 1.0])
+                                 (assoc ctx :cached-prefix-plan plan))]
+      (is (= :ok (:status res)))
+      ;; BLAKE3-256 hex (v11 §2.1 authoritative identity), not a host-specific
+      ;; 32-bit clojure.core/hash int: identical input keys alike on every host.
+      (is (string? digest))
+      (is (some? (re-matches #"[0-9a-f]{64}" digest)))
+      (is (= "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+             (jing/blake3 ""))
+          "known-answer BLAKE3 vector pins the algorithm")
+      (is (= (world/digest [1.0 2.0 0.0]) (world/digest [1 2 0]))
+          "integral floats and exact integers normalize to one canonical value")
+      (is (= (world/digest -0.0) (world/digest 0))
+          "-0.0 and 0 normalize to one canonical value")
+      (is (true? (get-in again [:children 1 :passes 0 :plan :reused?])))
+      (is (= (:key plan) (get-in again [:children 1 :passes 0 :plan :prefix-plan :key])))
+      (is (false? (get-in blue [:children 1 :passes 0 :plan :reused?])))
+      (is (not= digest (peek (:key (get-in blue [:children 1 :passes 0 :plan :prefix-plan])))))))
+
+  (testing "the Layer 1-admitted §3.1 card lowers :ok under a sink proving exactly its projection"
+    (let [panel {:id :panel
+                 :op/kind :vector/shape
+                 :shape [:rounded-rect [0 0 240 96] 16]
+                 :shadow {:kind :drop :offset [0 4] :blur 12 :color [0 0 0 0.28]}
+                 :backdrop {:blur 8}
+                 :blend :source-over
+                 :fill {:kind :linear
+                        :from [0 0]
+                        :to [240 96]
+                        :space :linear-srgb
+                        :stops [[0 [0.1 0.2 0.5 0.8]] [1 [0.2 0.5 0.7 0.9]]]}}
+          label {:id :label
+                 :op/kind :text/paragraph
+                 :align :center
+                 :path {:segments [[:move 20 64] [:quad 120 4 220 64]] :offset 0}
+                 :runs [{:text "Lưu " :font :font/ui :size 22 :weight 600}
+                        {:text "hồ sơ" :font :font/ui :size 22 :italic? true}]
+                 :language "vi"
+                 :fill [1 1 1 1]
+                 :outline {:width 1.25 :color [0 0 0 1]}}
+          action {:id :action
+                  :op/kind :meta/region
+                  :rect [0 0 240 96]
+                  :op/meta {:node-id :menu/save
+                            :a11y/role :button
+                            :a11y/label "Lưu hồ sơ"}}
+          card {:id :card
+                :op/kind :ui/group
+                :transform [:translate 36 24]
+                :children [panel label action]}
+          authored {:dao.postgraphics/world :root/menu
+                    :frame 71
+                    :dao.postgraphics/profile :profile/menu
+                    :space {:id :space/main :units :dp :origin :top-left :extent [800 600]}
+                    :roots [card]
+                    :definitions [:font/ui]
+                    :source :src/menu}
+          scoped (world/scoped authored)
+          view {:default-color-space :linear-srgb
+                :features {:text/shaping :required :text/path-placement :required}
+                :fallback {:default :refuse}}
+          layer1-sink {:sink :display/a
+                       :features #{:text/shaping :text/path-placement}
+                       :capabilities #{:vector/rich-styling :text/outlined}
+                       :combinations #{:shadow :backdrop}
+                       :ordering #{:painter}
+                       :output-spaces #{:linear-srgb}
+                       :resolved #{:font/ui}}
+          requested (world/projection scoped view)
+          shaped {:shaper-id :harfbuzz/pinned-8.3
+                  :glyphs [{:glyph-id 101 :cluster 0 :run-index 0 :x-advance 12.0}
+                           {:glyph-id 102 :cluster 1 :run-index 0 :x-advance 11.5}
+                           {:glyph-id 103 :cluster 2 :run-index 0 :x-advance 11.0}
+                           {:glyph-id 32 :cluster 3 :run-index 0 :x-advance 6.0}
+                           {:glyph-id 412 :cluster 4 :run-index 1 :x-advance 18.0}
+                           {:glyph-id 32 :cluster 6 :run-index 1 :x-advance 6.0}
+                           {:glyph-id 201 :cluster 7 :run-index 1 :x-advance 10.0}
+                           {:glyph-id 202 :cluster 8 :run-index 1 :x-advance 11.0}]
+Round-2 Lead System Architect read-only review of `feat/p4-r4-gui-l1-l2-wiring` in `/Users/sto/workspace/datomworld-p4-r4-wiring` against `f9a2075de`.
+Do NOT edit any files.
+
+Context: your Round-1 review (`collab/dao-postgraphics/1798269200-architect-review-p4-r4-gui-l1-l2-wiring.codex.findings.md`) returned REJECT with 0 P0, 0 P1, 3 small P2s: (1) exact Layer 1 descriptor & combination matching (world/node-descriptors and world/node-combinations treating unrelated isolation combinations as interchangeable and omitting :vector/rich-styling for shadows/backdrops: shadow without :vector/rich-styling Layer 1 refused vs Layer 2 :ok; opacity 0.5 with only :shadow combination Layer 1 refused vs Layer 2 :ok; multiply blend with :multiply combination Layer 1 covers vs Layer 2 refused); (2) root identity check in resolve-node-ref; (3) paint-kind check before effect coverage.
+
+Since then: a qwen4-max R4 round wrote edits but was cut off at its wall-time cap with 5 failing tests (47 tests/1,999 assertions, 5 failures in gui_composition_test.cljc:2036,2037,2039,614,615 — nested :approximate child propagation and drop-and-inner-shadow rounding). The GLM-5.4 (Start Plan) R5 round then fixed the implementation: root cause was R4 adding (world/node-descriptors node) to the shape coverage request but keeping a single coverage pass with no re-check after a derivation — :vector/rich-styling has no fallback of its own, so gui-effect-coverage refused it (:effect-unsupported) before the authorized :ui/shadow derivation mattered. R5 changes: profile.cljc gui-effect-coverage gains a 4-arity taking a `carried` map (3-arity delegates nil); after classifying missing items it performs the fresh check (derived effects and every item whose carriers are all derived leave the request, the rest re-evaluated; :ui/isolation is never a derivation and still refuses while any cause is uncovered); ui.cljc adds one request builder per node kind (shape-/group-/text-coverage-request), carried-requirements computes which request items each derivable effect's attribute causes by difference against world/node-descriptors / world/node-combinations (an item with its own cause such as a gradient's :vector/rich-styling or :opacity-group stays mandatory), check-effects-coverage threads `carried`; dropped R4's separate canonical blend-mode conj. New regressions: 12 assertions in gui_composition_test.cljc:2429 + 13 in gui_semantics_test.cljc:352; no existing assertion changed; mutation check forcing carried-requirements to {} made the original 5 + 7 new assertions fail. R1 P2s reported closed (#1 exact matching kept + now coexists with derivation contract; #2 root identity re-verified; #3 paint kind before coverage re-verified). One flagged out-of-scope observation for the Architect: world/node-combinations emits the raw :blend keyword, so :blend :normal becomes a :normal combination request at Layer 1 while Layer 2 does not request it.
+
+Orchestrator verification:
+- 4 namespaces: 47 tests, 2,024 assertions, 0 failures, 0 errors (clojure -M:test -n dao.postgraphics.gui-semantics-test -n yang.postgraphics.wgpu.gui-composition-test -n yang.postgraphics.wgpu.ui-test -n yang.postgraphics.dependency-test).
+- clj-kondo 0/0 on the 4 files; cljstyle exit 0; git diff --check exit 0; git diff --exit-code f9a2075de -- native/jolt-wgpu/ exit 0.
+- Worker also ran neighbors profile-test, world-test, wgpu-test: 104 tests / 1,941 assertions / 0 failures (not orchestrator-re-run).
+
+Please inspect the diff vs f9a2075de (src/cljc/dao/postgraphics/profile.cljc, src/cljc/yang/postgraphics/wgpu/ui.cljc, test/dao/postgraphics/gui_semantics_test.cljc, test/yang/postgraphics/wgpu/gui_composition_test.cljc), independently verify the 3 R1 P2s are resolved and the 5 failures are gone with zero regressions (run your own adversarial probes), assess the flagged out-of-scope observation (is it a defect to fix or note?), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md` (allowed; read-only otherwise).
+
+exec
+/bin/zsh -lc "sed -n '2583,2642p;626,641p' src/cljc/dao/postgraphics/world.cljc; sed -n '1344,1365p' src/cljc/dao/postgraphics/profile.cljc; head -50 test/yang/postgraphics/wgpu/gui_composition_test.cljc; sed -n '28,43p' deps.edn; rg '"'^'"\\(ns ' test/{dao/postgraphics/{profile,world},yang/postgraphics/wgpu}_test.cljc" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+(defn node-id?
+  "True for a node ID: an unqualified keyword or a string."
+  [x]
+  (or (string? x) (and (keyword? x) (nil? (namespace x)))))
+
+
+(defn- scoped-ref?
+  "A scoped reference `[root-addr node-id]`."
+  [x]
+  (and (vector? x) (= 2 (count x)) (node-id? (second x))))
+
+
+(defn child-ids
+  "The node IDs of node's ordered scoped references. Total: a child that is
+   not a scoped reference contributes nothing (stage 1 reports it)."
+  [node]
+(defn sink-coverage
+  "Stage 3 (v11:87): whether sink covers the whole requested projection
+   (`projection` of the World for this sink).
+
+   sink is evidence, a value: `{:sink id :capabilities #{descriptor}
+   :features #{feature} :combinations #{kw} :ordering #{:painter}
+   :output-spaces #{kw} :derivations #{address} :resolved #{address}
+   :observes #{domain} :limits {kw n}}`.
+
+   Every requested ordering, descriptor and combination must be covered
+   before any visible effect. An opaque node, an unresolved reference or an
+   unsupported descriptor refuses the frame, preserving the last presented
+   geometry. The profile's feature gates follow `profile/coverage`: a
+   missing required feature refuses, and an optional one downgrades only
+   through an authorized derivation, which answers `:approximate` with a
+   diagnostic: the caller derives a distinct root and re-checks coverage
+   against it."
+  [requested view sink]
+  (let [source (:sink sink ::sink)
+        refuse (fn [requirement reason evidence]
+                 (let [diagnostic (profile/diagnostic :sink-coverage source
+                                                      [profile-key requirement]
+                                                      requirement reason evidence)]
+                   {:status :refused
+                    :stage :sink-coverage
+                    :diagnostic diagnostic
+                    :diagnostics [diagnostic]
+                    :effect :preserve-last-presented-geometry}))
+        requested-features (select-keys (:features view) (keys (:features requested)))
+        base (profile/coverage (assoc view :features requested-features) sink)
+        missing-ordering (set/difference (:ordering requested)
+                                         (set (get sink :ordering [:painter])))
+        unsupported (set/difference (:descriptors requested) (set (:capabilities sink)))
+        missing-combinations (set/difference (:combinations requested)
+                                             (set (:combinations sink)))
+        unresolved (set/difference (:references requested) (set (:resolved sink)))]
+    (if (= :refused (:status base))
+      (-> base
+          (assoc :effect :preserve-last-presented-geometry :stage :sink-coverage)
+          (update :diagnostic assoc :source source))
+      (cond
+        (seq missing-ordering)
+        (refuse :ordering :ordering-unsupported
+                {:ordering (vec (sort-by key-order missing-ordering))})
+
+        (seq unsupported)
+        (refuse :capabilities :descriptor-unsupported
+                {:descriptors (vec (sort-by key-order unsupported))})
+
+        (seq missing-combinations)
+        (refuse :combinations :combination-unsupported
+                {:combinations (vec (sort-by key-order missing-combinations))})
+
+        (seq (:opaque requested))
+        (refuse :op/kind :opaque-uncovered {:nodes (vec (:opaque requested))})
+
+        (seq unresolved)
+        (refuse :definitions :definition-unresolved
+                {:addresses (vec (sort-by key-order unresolved))})
+
+(defn mandatory-isolation?
+  "True when `node` requires a mandatory isolation root per v11 §3.1:
+   root node, opacity < 1, non-normal blend, mask, layer blur, shadow,
+   backdrop, or explicit `:backdrop-root?` / `:isolated?`."
+  [node]
+  (boolean
+    (and (map? node)
+         (or (:root? node)
+             (and (contains? node :opacity) (finite-num? (:opacity node))
+                  (< (double (:opacity node)) 1.0))
+             (and (contains? node :blend)
+                  (let [canon (canonical-blend-mode (:blend node))]
+                    (or (nil? canon) (not= :source-over canon))))
+             (some? (:mask node))
+             (some? (:blur node))
+             (some? (:shadow node))
+             (some? (:backdrop node))
+             (true? (:backdrop-root? node))
+             (true? (:isolated? node))))))
+
+
+(defn validate-isolation
+(ns yang.postgraphics.wgpu.gui-composition-test
+  "P4-R4 (D3) WGPU UI-branch semantic effects lowering, CPU-oracle parity,
+   software coverage parity, and v11 §9 Composition fixtures."
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.jing :as jing]
+            [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.world :as world]
+            [yang.postgraphics.software :as software]
+            [yang.postgraphics.wgpu.scene :as m]
+            [yang.postgraphics.wgpu.ui :as ui]))
+
+
+(defn- near?
+  [a b]
+  (< (m/mabs (- (double a) (double b))) 1.0e-5))
+
+
+(def ^:private full-sink
+  {:sink :wgpu/ui
+   :features #{:ui/rounded-rect :ui/shadow :ui/blend :ui/backdrop :ui/blur
+               :ui/isolation :ui/masks :text/shaping :text/outlined
+               :text/path-placement}
+   ;; Layer 1 projection vocabulary (world/projection, world/sink-coverage):
+   ;; the full sink proves the semantic descriptors as well as the features.
+   :capabilities #{:vector/rich-styling :text/outlined}
+   :output-spaces #{:linear-srgb :display-p3 :srgb}})
+
+
+(def ^:private base-prefix
+  {:root :root/main
+   :revision 1
+   :view :view/left
+   :generation 10
+   :extent [240 160]
+   :format :rgba8unorm
+   :space :linear-srgb
+   :samples 4
+   :invertible? true})
+
+
+;; Independent W3C Compositing & Blending Level 1 reference evaluator used to
+;; verify lowered pass output without sharing profile/blend-pixel.
+(defn- ref-blend-separable
+  [mode cs cd]
+  (case mode
+    :source-over cs
+    :multiply (* cs cd)
+    :screen (+ cs cd (- (* cs cd)))
+    :overlay (if (<= cd 0.5)
+               (* 2.0 cs cd)
+           :profile-btree {:extra-paths ["src/dev"]
+                           :extra-deps {persistent-sorted-set/persistent-sorted-set
+                                        {:mvn/version "0.3.0"}}
+                           :main-opts ["-m" "btree-bench"]}
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                               {:git/tag "v0.5.1" :git/sha "dfb30dd"}
+                               ;; latte-kernel: the LaTTe proof assistant's kernel,
+                               ;; the differential oracle for the yang.clojure gap
+                               ;; program (pinned; MIT; dependency-free)
+                               latte-kernel/latte-kernel
+                               {:git/url "https://github.com/latte-central/latte-kernel"
+                                :git/sha "86fca0d1d054af005cb37395eae04500d45e6279"}}
+                  ;; The guest recursion limit allows depth that needs more than the
+                  ;; JVM's platform default thread stack (1024 KB on Linux, 2048 KB on
+                  ;; macOS): under 1 MB the guard loses to a JVM StackOverflowError
+test/yang/postgraphics/wgpu_test.cljc:(ns yang.postgraphics.wgpu-test
+test/dao/postgraphics/profile_test.cljc:(ns dao.postgraphics.profile-test
+test/dao/postgraphics/world_test.cljc:(ns dao.postgraphics.world-test
+
+exec
+/bin/zsh -lc 'clojure -M:test -n dao.postgraphics.profile-test -n dao.postgraphics.world-test -n yang.postgraphics.wgpu-test' in /Users/sto/workspace/datomworld-p4-r4-wiring
+codex
+The new tests cover the three original examples. I’m checking nearby cases where the same logic could fail, including mixed sink evidence and a valid node whose ID is `:nodes`.
+ succeeded in 51687ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.postgraphics.gui-semantics-test
+
+Testing yang.postgraphics.dependency-test
+
+Testing yang.postgraphics.wgpu.gui-composition-test
+
+Testing yang.postgraphics.wgpu.ui-test
+
+Ran 47 tests containing 2024 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "clojure -M -e '(require (quote [dao.postgraphics.world :as w]) (quote [yang.postgraphics.wgpu.ui :as u]))
+(let [x {:id :x :op/kind :vector/shape :shape [:rect [0 0 20 20]] :fill [1 0 0 1]}
+ sh {:kind :drop :offset [0 1] :blur 3 :color [0 0 0 0.5]}
+ s {:sink :display/a :features #{} :capabilities #{} :combinations #{} :ordering #{:painter} :output-spaces #{:linear-srgb}}
+ v {:default-color-space :linear-srgb :features {} :fallback {:default :refuse}}
+ world (fn [roots] (w/scoped {:dao.postgraphics/world :root/a :frame 1 :dao.postgraphics/profile :profile/a :space {:id :space/a :units :dp :origin :top-left :extent [100 100]} :roots roots :definitions [] :source :src/a}))
+ lower (fn [n ctx] (select-keys (u/lower-ui-node n (merge {:sink s :surface-extent [100 100]} ctx)) [:id :status :reason :downgrade]))
+ check (fn [n sink] (let [p (w/projection (world [n]) v)] (prn (select-keys p [:descriptors :combinations]) (:status (w/sink-coverage p v sink)) (lower n {:sink sink}))))
+ a (world [x]) b (world [x (assoc x :id :nodes)])]
+(check (assoc x :shadow sh) (assoc s :combinations #{:shadow}))
+(check (assoc x :opacity 0.5) (assoc s :combinations #{:shadow}))
+(check (assoc x :blend :multiply) (assoc s :combinations #{:multiply}))
+(check (assoc x :blend :normal) s)
+(check (assoc x :blend :source-over) s)
+(check (assoc x :opacity 0.5) (assoc s :features #{:ui/isolation} :combinations #{:shadow}))
+(check {:id :g :op/kind :ui/group :children [x] :clip [:rect [0 0 10 10]]} s)
+(prn :roots (lower [:root/b :x] {:world a}) (lower [:root/b :x] {:world a :nodes (:nodes a)}) (lower a {}) (lower b {}) (lower [:root/a :x] {:world b}) (lower [:root/a :x] {:nodes (:nodes b) :root :root/a}))
+(prn :paint (lower (assoc x :fill {:kind :conic} :stroke {:width 2 :color [0 0 0 1] :dash [6 4]}) {}))
+(doseq [attrs [{} {:opacity 0.5} {:stroke {:width 2 :color [0 0 0 1] :dash [6 4]}} {:backdrop {:blur 4}}] cs [#{} #{:opacity-group}]]
+(prn attrs cs (lower (merge x {:shadow sh} attrs) {:profile-view (assoc v :fallback {:default :refuse :ui/shadow [:derive :hash/s] :ui/backdrop [:derive :hash/b]}) :sink (assoc s :derivations #{:hash/s :hash/b} :combinations cs)}))))'" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 3173ms:
+Loading initial Timbre config from: :default
+{:descriptors #{:vector/rich-styling}, :combinations #{:shadow}} :refused {:status :refused, :reason :effect-unsupported}
+{:descriptors #{}, :combinations #{:opacity-group}} :refused {:status :refused, :reason :mandatory-isolation-cannot-be-disabled}
+{:descriptors #{}, :combinations #{:multiply}} :covered {:id :x, :status :ok}
+{:descriptors #{}, :combinations #{:normal}} :refused {:id :x, :status :ok}
+{:descriptors #{}, :combinations #{}} :covered {:id :x, :status :ok}
+{:descriptors #{}, :combinations #{:opacity-group}} :refused {:id :x, :status :ok}
+{:descriptors #{}, :combinations #{:clip-rect}} :refused {:id :g, :status :ok}
+:roots {:status :refused, :reason :child-root-mismatch} {:id :x, :status :ok} {:id :root/a, :status :ok} {:status :refused, :reason :invalid-node} {:id :x, :status :ok} {:status :refused, :reason :invalid-node}
+:paint {:status :refused, :reason :unsupported-paint}
+{} #{} {:id :x, :status :approximate, :downgrade [{:effect :ui/shadow, :derive :hash/s}]}
+{} #{:opacity-group} {:id :x, :status :approximate, :downgrade [{:effect :ui/shadow, :derive :hash/s}]}
+{:opacity 0.5} #{} {:status :refused, :reason :mandatory-isolation-cannot-be-disabled}
+{:opacity 0.5} #{:opacity-group} {:id :x, :status :approximate, :downgrade [{:effect :ui/shadow, :derive :hash/s}]}
+{:stroke {:width 2, :color [0 0 0 1], :dash [6 4]}} #{} {:status :refused, :reason :effect-unsupported}
+{:stroke {:width 2, :color [0 0 0 1], :dash [6 4]}} #{:opacity-group} {:status :refused, :reason :effect-unsupported}
+{:backdrop {:blur 4}} #{} {:id :x, :status :approximate, :downgrade [{:effect :ui/backdrop, :derive :hash/b} {:effect :ui/shadow, :derive :hash/s}]}
+{:backdrop {:blur 4}} #{:opacity-group} {:id :x, :status :approximate, :downgrade [{:effect :ui/backdrop, :derive :hash/b} {:effect :ui/shadow, :derive :hash/s}]}
+
+exec
+/bin/zsh -lc "rg -n 'clip\\?|:clip |defn (validate|admit)' src/cljc/dao/postgraphics/world.cljc; nl -ba src/cljc/dao/postgraphics/profile.cljc | sed -n '1440,1468p'; nl -ba src/cljc/yang/postgraphics/wgpu/ui.cljc | sed -n '3350,3394p'; git diff -U0 f9a2075de 2>/dev/null | grep -E '"'^(@@|-[''^-]|'"\\+\\(deftest)' | tail -105; git diff --check f9a2075de 2>/dev/null; echo check="'$?; git diff --exit-code f9a2075de -- native/jolt-wgpu/ 2>/dev/null; echo native=$?' in /Users/sto/workspace/datomworld-p4-r4-wiring
+exec
+/bin/zsh -lc "sed -n '1624,1638p;2690,2708p;2743,2758p' src/cljc/dao/postgraphics/world.cljc; sed -n '2210,2310p' test/yang/postgraphics/wgpu/gui_composition_test.cljc; rg -n 'scope|coverage|clip' collab/dao-postgraphics/1798269500*prompt* | head -12" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+(defn- clip?
+  [c]
+  (and (vector? c)
+       (case (first c)
+         :rect (and (= 2 (count c)) (positive-rect? (second c)))
+         :path (and (= 2 (count c)) (path? (second c)))
+         false)))
+
+
+(defn- transform?
+  [t]
+  (and (vector? t)
+       (let [n (dec (count t))
+             nums (every? num? (rest t))]
+         (case (first t)
+
+     {:status :admitted :world w :projection p :stages [...]
+      :sink-coverage :covered | :not-requested | :approximate}
+     {:status :approximate :world w :projection p :downgrade [...] :diagnostic d}
+     {:status :refused :stage s :diagnostic d :diagnostics [...]
+      :effect :preserve-last-presented-geometry}
+
+   context supplies the pinned facts the stages read, all of it values:
+
+     {:profile manifest :profile-registry {address entry}   the profile to
+      :profile-address a :profile-select {..}                resolve (v11:104)
+      :profile-view view                                    or a resolved view
+      :closure {address definition}                         prototypes, rigs
+      :sink sink-evidence                                   stage 3; absent
+                                                            leaves it unrequested
+      :limits {keyword n}                                   tightens the budget}
+
+   A diagnostic's `:source` is what it diagnoses: the World's root address
+   for the structural and semantic stages, the sink for coverage, the
+(defn admit
+  "The admitted World, or the first diagnostic of the stage that refused
+   it (v11:83): a value or a diagnostic, each distinguishable with
+   `profile/diagnostic?`. `admission` answers the whole result."
+  [world context]
+  (let [result (admission world context)]
+    (if (= :admitted (:status result))
+      (:world result)
+      (:diagnostic result))))
+
+
+(defn physical-request
+  "What the lowerers must prove against current terminal facts before any
+   effect (v11:88): the admitted projection's limits, features, descriptors
+   and combinations."
+  [admitted]
+                             {:logical-start 4 :logical-end 6 :x 40.5 :advance 18.0}
+                             {:logical-start 6 :logical-end 7 :x 58.5 :advance 6.0}
+                             {:logical-start 7 :logical-end 8 :x 64.5 :advance 10.0}
+                             {:logical-start 8 :logical-end 9 :x 74.5 :advance 11.0}]
+                  :caret-stops [{:logical-index 0 :x 0.0 :y 64.0}
+                                {:logical-index 9 :x 85.5 :y 64.0}]}
+          ctx {:sink layer1-sink
+               :space :linear-srgb
+               :prefix base-prefix
+               :surface-extent [240 160]
+               :isolation-root :root/main
+               :origin [20 64]
+               :shaped shaped}
+          res (ui/lower-ui-node scoped ctx)
+          card-res (first (:children res))]
+      (is (= #{:vector/rich-styling :text/outlined} (:descriptors requested)))
+      (is (= #{:shadow :backdrop} (:combinations requested)))
+      (is (= :covered (:status (world/sink-coverage requested view layer1-sink)))
+          "Layer 1 stage 3 admits the card under exactly this sink")
+      (is (= :ok (:status res)))
+      (is (= :root/menu (:id res)))
+      (is (= :card (:id card-res)))
+      (is (= [:panel :label :action] (mapv :id (:children card-res))))
+      (is (every? #(= :ok (:status %)) (:children card-res)))
+      (is (= [:backdrop :drop-shadow :fill]
+             (mapv :phase (:passes (first (:children card-res))))))
+      (testing "scoped references resolve through a context :world or :nodes table"
+        (let [by-ref (ui/lower-ui-node [:root/menu :card] (assoc ctx :world scoped))
+              by-nodes (ui/lower-ui-node {:id :wrap
+                                          :op/kind :ui/group
+                                          :children [[:root/menu :panel]]}
+                                         (assoc ctx :nodes (:nodes scoped)))]
+          (is (= :ok (:status by-ref)))
+          (is (= :card (:id by-ref)))
+          (is (= :ok (:status by-nodes)))
+          (is (= :panel (:id (first (:children by-nodes)))))))
+      (testing "an unresolved scoped reference refuses :invalid-node"
+        (let [bad (ui/lower-ui-node [:root/menu :missing] ctx)]
+          (is (= :refused (:status bad)))
+          (is (= :invalid-node (:reason bad)))))))
+
+  (testing "gradients and dashed strokes require :vector/rich-styling; unsupported paint kinds keep :unsupported-paint"
+    (let [grad-dash {:id :gd
+                     :op/kind :vector/shape
+                     :shape [:rect [0 0 100 20]]
+                     :fill {:kind :linear
+                            :from [0 0]
+                            :to [100 0]
+                            :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}
+                     :stroke {:width 2 :color [0 0 0 1] :dash [6 4]}}
+          no-rich {:sink :wgpu/min
+                   :features #{:ui/isolation :ui/rounded-rect}
+                   :output-spaces #{:linear-srgb}}
+          refused (ui/lower-ui-node grad-dash {:sink no-rich})
+          rich-sink (assoc no-rich :capabilities #{:vector/rich-styling})
+          covered (ui/lower-ui-node grad-dash {:sink rich-sink})
+          conic {:id :conic
+                 :op/kind :vector/shape
+                 :shape [:rect [0 0 20 20]]
+                 :fill {:kind :conic :center [10 10] :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}}
+          conic-res (ui/lower-ui-node conic {:sink no-rich})]
+      (is (= :refused (:status refused)))
+      (is (= :effect-unsupported (:reason refused)))
+      (is (= :ok (:status covered)))
+      (is (= :refused (:status conic-res)))
+      (is (= :unsupported-paint (:reason conic-res))
+          "paint-kind validation is never masked by a :vector/rich-styling coverage refusal")))
+
+  (testing "untagged gradient stops decode in the profile default source space; :space is interpolation only"
+    (let [ctx {:sink full-sink
+               :profile-view {:default-color-space :linear-srgb :fallback {:default :refuse}}
+               :space :linear-srgb}
+          gray {:id :gray
+                :op/kind :vector/shape
+                :shape [:rect [0 0 100 20]]
+                :fill {:kind :linear
+                       :from [0 0]
+                       :to [100 0]
+                       :space :srgb
+                       :stops [[0.0 [0.5 0.5 0.5 1.0]] [1.0 [0.5 0.5 0.5 1.0]]]}}
+          res (ui/lower-ui-node gray ctx)
+          grad (get-in res [:passes 0 :gradient])
+          mid-px (eval-lowered-tree res [0.0 0.0 0.0 0.0] [50.0 10.0])
+          tagged (assoc-in gray [:fill :stops]
+                           [[0.0 [:encoded :srgb [0.5 0.5 0.5 1.0]]]
+                            [1.0 [:encoded :srgb [0.5 0.5 0.5 1.0]]]])
+          tagged-res (ui/lower-ui-node tagged ctx)
+          tagged-mid (eval-lowered-tree tagged-res [0.0 0.0 0.0 0.0] [50.0 10.0])]
+      (is (= :ok (:status res)))
+      (is (= :linear-srgb (:source-space grad)))
+      (is (= :srgb (:interpolation-space grad)))
+      (is (= :linear-srgb (:space grad)))
+      ;; v11:152: untagged [0.5 0.5 0.5 1] is linear-sRGB 0.5, NOT srgb->linear 0.214
+      (is (every? true? (map near? [0.5 0.5 0.5 1.0] mid-px)))
+      (is (= :ok (:status tagged-res)))
+      ;; explicitly tagged sRGB 0.5 still decodes to linear 0.21404114
+      (is (near? 0.21404114 (nth tagged-mid 0)))))
+
+  (testing "scoped Layer 1 Worlds dereference in lower-ui-node instead of refusing :invalid-node"
+    (let [nodes {:panel {:id :panel
+                         :op/kind :vector/shape
+4:   - Currently the coverage bridge treats unrelated isolation combinations as interchangeable and omits `:vector/rich-styling` for shadows/backdrops:
+12:3. **P2 #3 (`ui.cljc:3302-3315`) — Validate paint kinds BEFORE evaluating effect coverage**:
+14:   - Fix: Validate fill/stroke paint kinds FIRST before calling `gui-effect-coverage` so `:unsupported-paint` is always reported ahead of missing capability coverage!
+
+ succeeded in 15613ms:
+484:(defn validate-clocks
+1624:(defn- clip?
+1789:   :clip [clip? :clip-invalid]
+1875:  {:ui/group #{:blend :clip :mask :isolated? :backdrop-root?}
+1880:   :view/portal #{:root :camera :extent :clip :cache-layer?}
+2007:         (when (:clip node) (if (= :path (first (:clip node))) [:clip-path] [:clip-rect]))
+2743:(defn admit
+  1440	                          (contains? features :ui/backdrop))]
+  1441	    (cond
+  1442	      (and caps (contains? caps effect))
+  1443	      true
+  1444	
+  1445	      (= :text/outlined effect)
+  1446	      (contains? features :text/outlined)
+  1447	
+  1448	      (= :ui/rounded-rect effect)
+  1449	      (some? caps)
+  1450	
+  1451	      (isolation-combination? effect)
+  1452	      (or (and combs (contains? combs effect))
+  1453	          (contains? features (case effect
+  1454	                                :shadow :ui/shadow
+  1455	                                :backdrop :ui/backdrop
+  1456	                                :mask :ui/masks
+  1457	                                :ui/isolation)))
+  1458	
+  1459	      (nil? combs)
+  1460	      false
+  1461	
+  1462	      :else
+  1463	      (case effect
+  1464	        :ui/shadow (and (contains? combs :shadow) rich-styling?)
+  1465	        :ui/backdrop (and (contains? combs :backdrop) rich-styling?)
+  1466	        :ui/blend (boolean (and (seq blend-modes)
+  1467	                                (every? #(contains? combs %) blend-modes)))
+  1468	        :ui/isolation (boolean (and (seq isolation-req)
+  3350	  "The scoped node table a context carries and its owning root:
+  3351	   `{:nodes table :root root-addr}`. `:nodes` may be a bare table (root
+  3352	   unknown) or a scoped World map; `:world` carries a scoped World whose
+  3353	   `:dao.postgraphics/world` names the root."
+  3354	  [context]
+  3355	  (let [nodes (:nodes context)
+  3356	        world (:world context)]
+  3357	    (cond
+  3358	      (and (map? nodes) (contains? nodes :nodes))
+  3359	      {:nodes (:nodes nodes) :root (:dao.postgraphics/world nodes)}
+  3360	
+  3361	      (map? nodes)
+  3362	      {:nodes nodes :root (or (:root context) (:dao.postgraphics/world context))}
+  3363	
+  3364	      (map? world)
+  3365	      {:nodes (:nodes world) :root (:dao.postgraphics/world world)}
+  3366	
+  3367	      :else nil)))
+  3368	
+  3369	
+  3370	(defn- resolve-node-ref
+  3371	  "Dereference a scoped child reference against the context's node table.
+  3372	   Answers the node map; `::root-mismatch` when the reference root differs
+  3373	   from the owning World's root (world.cljc :child-root-mismatch);
+  3374	   `::unresolved-node-ref` when the table or id is absent. Non-references
+  3375	   pass through unchanged."
+  3376	  [node context]
+  3377	  (if (scoped-node-ref? node)
+  3378	    (let [{:keys [nodes root]} (context-nodes context)
+  3379	          [ref-root id] node]
+  3380	      (cond
+  3381	        (and (some? root) (not= root ref-root)) ::root-mismatch
+  3382	        (and nodes (contains? nodes id)) (get nodes id)
+  3383	        :else ::unresolved-node-ref))
+  3384	    node))
+  3385	
+  3386	
+  3387	(defn- scoped-world-map?
+  3388	  "A scoped Layer 1 World: a `:nodes` table and ordered `:roots`, with no
+  3389	   `:op/kind` of its own."
+  3390	  [x]
+  3391	  (and (map? x)
+  3392	       (nil? (:op/kind x))
+  3393	       (map? (:nodes x))
+  3394	       (vector? (:roots x))))
+-                                   (let [fb (get fallback eff (get fallback :default fallback-default))]
+-                                     (if (and (vector? fb) (= 2 (count fb)) (= :derive (first fb))
+-                                              (contains? authorized (second fb)))
+-                                       {:effect eff :derive (second fb)}
+-                                       {:effect eff :fallback fb})))
+-                                 missing)
+-                refused (vec (filter :fallback classified))
+-                downgraded (vec (filter :derive classified))]
+-            (if (seq refused)
+-              (let [reason (if (some #(vector? (:fallback %)) refused)
+-                             :derivation-unauthorized
+-                             :effect-unsupported)]
+-                (refuse source :features reason
+-                        {:effects (mapv :effect refused)
+-                         :default (get fallback :default fallback-default)}))
+-              {:status :approximate
+-               :effects effects
+-               :downgrade downgraded
+-               :diagnostic (diagnostic :sink-coverage source [profile-key :features]
+-                                       :features :effect-downgraded
+-                                       {:effects (mapv :effect downgraded)
+-                                        :derivations (mapv :derive downgraded)})})))))))
+@@ -5,0 +6 @@
+@@ -1399,15 +1400,19 @@
+-  [context requested]
+-  (let [base-view (or (:profile-view context)
+-                      {:fallback {:default profile/fallback-default}})
+-        profile-space (or (:default-color-space base-view) (:space base-view))
+-        ctx-space (context-working-space context)]
+-    (if (and profile-space (not= profile-space ctx-space))
+-      (let [profile-cov (profile/gui-effect-coverage base-view (:sink context) requested)]
+-        (if (= :refused (:status profile-cov))
+-          profile-cov
+-          (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
+-                                       (:sink context)
+-                                       requested)))
+-      (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
+-                                   (:sink context)
+-                                   requested))))
+@@ -2087,0 +2093,138 @@
+@@ -2092 +2235,4 @@
+-        stop-source-space (or (:space fill) source-default-space)
+@@ -2476 +2622 @@
+-                             (:requires-isolation? sem) (conj :ui/blend :ui/isolation))
+@@ -2891,5 +3037,4 @@
+-          (let [needed (cond-> #{:text/shaping}
+-                         (profile/mandatory-isolation? node) (conj :ui/isolation)
+-                         (:outline node) (conj :text/outlined)
+-                         (:path node) (conj :text/path-placement))
+-                cov (check-effects-coverage context needed)]
+@@ -2898,0 +3044 @@
+@@ -3070,0 +3217 @@
+@@ -3179,0 +3327,70 @@
+@@ -3229,9 +3446,10 @@
+-                        base-effects (cond-> #{}
+-                                       (= :rounded-rect shape-kind) (conj :ui/rounded-rect)
+-                                       (profile/mandatory-isolation? node) (conj :ui/isolation)
+-                                       (:shadow node) (conj :ui/shadow :ui/isolation)
+-                                       (:backdrop node) (conj :ui/backdrop :ui/isolation)
+-                                       (and (:blend node)
+-                                            (not= :source-over (profile/canonical-blend-mode (:blend node))))
+-                                       (conj :ui/blend :ui/isolation))
+-                        cov (check-effects-coverage context base-effects)]
+@@ -3307 +3525,2 @@
+-                                     :prefix-digest (hash [cur-digest res])}))))))))))))
+@@ -3322 +3541,2 @@
+-                     :prefix-digest (hash [cur-digest out])})
+@@ -3346,8 +3566,4 @@
+-                        needed (cond-> #{}
+-                                 isolated? (conj :ui/isolation)
+-                                 (:mask node) (conj :ui/masks)
+-                                 (:blur node) (conj :ui/blur)
+-                                 (and (:blend node)
+-                                      (not= :source-over (profile/canonical-blend-mode (:blend node))))
+-                                 (conj :ui/blend))
+-                        cov (check-effects-coverage context needed)]
+@@ -3444,8 +3660,9 @@
+-                                                              init-digest (hash [cur-digest
+-                                                                                 (:id node)
+-                                                                                 group-m
+-                                                                                 opacity
+-                                                                                 (:mask node)
+-                                                                                 blur-plan
+-                                                                                 effective-clip-desc
+-                                                                                 blend-res])]
+@@ -3468 +3685,19 @@
+-                                        (let [{:keys [result prefix-revision prefix-digest]} (lower-ui-node* c ctx)]
+@@ -3498 +3733,2 @@
+-                                                                (hash [cur-digest final-child-digest res])
+@@ -3517 +3753,2 @@
+-                                                                (hash [cur-digest final-child-digest res])
+@@ -3558 +3795,2 @@
+-                     :prefix-digest (hash [cur-digest res])}))))
+@@ -3582 +3820,7 @@
+-   authorized derivation is declared; never silently skips."
+@@ -3585 +3829,23 @@
+-    (:result (lower-ui-node* node context))
+@@ -279,0 +280,128 @@
++(deftest gui-effect-coverage-layer1-projection-bridge
+@@ -4,0 +5 @@
+@@ -5,0 +7 @@
+@@ -20,0 +23,3 @@
+@@ -2101,0 +2107,376 @@
++(deftest p4-r4-r2-p2-fixes-regressions
++(deftest p4-r4-r3-p2-fixes-regressions
+check=0
+native=0
+
+exec
+/bin/zsh -lc "clojure -M -e '(require (quote [dao.postgraphics.world :as w]) (quote [yang.postgraphics.wgpu.ui :as u]))
+(let [x {:id :x :op/kind :vector/shape :shape [:rect [0 0 20 20]] :fill [1 0 0 1]}
+ sh {:kind :drop :offset [0 1] :blur 3 :color [0 0 0 0.5]}
+ s {:sink :display/a :features #{} :capabilities #{} :combinations #{} :ordering #{:painter} :output-spaces #{:linear-srgb}}
+ v {:default-color-space :linear-srgb :features {} :fallback {:default :refuse}}
+ world (fn [roots] (w/scoped {:dao.postgraphics/world :root/a :frame 1 :dao.postgraphics/profile :profile/a :space {:id :space/a :units :dp :origin :top-left :extent [100 100]} :roots roots :definitions [] :source :src/a}))
+ lower (fn [n ctx] (select-keys (u/lower-ui-node n (merge {:sink s :surface-extent [100 100]} ctx)) [:id :status :reason :downgrade]))
+ check (fn [n sink] (let [p (w/projection (world [n]) v)] (prn (select-keys p [:descriptors :combinations]) (:status (w/sink-coverage p v sink)) (lower n {:sink sink}))))
+ a (world [x]) b (world [x (assoc x :id :nodes)])]
+(doseq [[n sink] [[b s] [(world [(assoc x :opacity 0.5)]) (assoc s :features #{:ui/isolation} :combinations #{:shadow})] [(world [{:id :g :op/kind :ui/group :children [x] :clip [:rect [0 0 10 10]]}]) s] [(world [(assoc x :blend :normal)]) s]]]
+(let [r (w/admission n {:profile-view v :sink sink})] (prn (:status r) (:diagnostic r) (lower n {:sink sink}))))
+(prn (lower {:id :g :op/kind :ui/group :children [[:root/b :x]]} {:nodes (:nodes a) :world a})))'" in /Users/sto/workspace/datomworld-p4-r4-wiring
+codex
+All 2,024 assertions passed, including the five that failed in R4. Independent probes still found coverage and root-resolution gaps. I’m checking them through full World admission so the report can distinguish valid inputs from malformed ones.
+ succeeded in 7544ms:
+Loading initial Timbre config from: :default
+:refused {:dao.postgraphics/diagnostic true, :stage :structural, :source :root/a, :node-path [:clocks], :requirement :clocks, :reason :field-required, :evidence {:value nil}} {:status :refused, :reason :invalid-node}
+:refused {:dao.postgraphics/diagnostic true, :stage :structural, :source :root/a, :node-path [:clocks], :requirement :clocks, :reason :field-required, :evidence {:value nil}} {:id :root/a, :status :ok}
+:refused {:dao.postgraphics/diagnostic true, :stage :structural, :source :root/a, :node-path [:clocks], :requirement :clocks, :reason :field-required, :evidence {:value nil}} {:id :root/a, :status :ok}
+:refused {:dao.postgraphics/diagnostic true, :stage :structural, :source :root/a, :node-path [:clocks], :requirement :clocks, :reason :field-required, :evidence {:value nil}} {:id :root/a, :status :ok}
+{:id :g, :status :ok}
+
+exec
+/bin/zsh -lc "head -110 test/dao/postgraphics/world_test.cljc; sed -n '2708,2738p' src/cljc/dao/postgraphics/world.cljc" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+(ns dao.postgraphics.world-test
+  "dao.postgraphics.world against v11 §2.1: canonical values and identity,
+   clocks, scoped nodes, the Merkle DAG, local publication, single-owner
+   assembly and the four-stage admission pipeline.
+
+   Gate rows (dao.postgraphics.v11.md:520, :525-526): the same EDN answers
+   the same canonical Jing vectors on every host (1 = 1.0, -0.0 = 0, 0.28,
+   the safe-integer limit and rejection above it); digest hits verify
+   canonical equality and fail closed; dirty-subtree revalidation reuses
+   child digests to exactly the root of a full rebuild; a revision reference
+   is never a content hash; no transient or writable handle escapes
+   publication; cycles, singular shapes and §2.2 leaks are rejected."
+  (:refer-clojure :exclude [ancestors])
+  (:require [clojure.set :as set]
+            [clojure.test :refer [are deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.jing :as jing]
+            [dao.jing.cbor :as cbor]
+            [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.profile-test :as ft]
+            [dao.postgraphics.world :as w]
+            #?@(:cljd [["dart:typed_data" :as typed]])))
+
+
+(defn menu
+  "The §3.1 UI root, authored (inline children)."
+  []
+  (ft/read-fixture "world/menu.edn"))
+
+
+(defn hangar
+  "The §3.2 scene root, authored."
+  []
+  (ft/read-fixture "world/hangar.edn"))
+
+
+(def menu-context
+  "The profile the menu root is pinned to."
+  {:profile (ft/fixture-profile "menu")
+   :profile-registry (ft/fixture-registry "base")})
+
+
+(def hangar-closure
+  "What evaluating the hangar needs beyond its own nodes: the shapes of the
+   two physics revisions it pins."
+  {[:field/dust 240] {:shape [240 4]}
+   [:field/dust 239] {:shape [240 4]}})
+
+
+(def hangar-context
+  {:profile (ft/fixture-profile "stage")
+   :profile-registry (ft/fixture-registry "base" "scene" "stage")
+   :closure hangar-closure})
+
+
+(def hangar-features
+  "Every feature the hangar uses."
+  #{:scene/skin :scene/morphs :material/coat :material/transmission :material/sheen
+    :material/emissive :material/normal-map :material/occlusion-map :material/double-sided
+    :light/shadows :scene/bulk-instances :scene/panels :camera/depth-of-field
+    :camera/tonemapping :camera/exposure :scene/fog :scene/bloom :scene/ambient-occlusion
+    :scene/grading :scene/image-based-lighting})
+
+
+(defn hangar-sink
+  []
+  {:sink :display/stage
+   :features hangar-features
+   :capabilities #{:scene/multilayer-pbr}
+   :resolved (conj (set (:definitions (hangar))) :hash/pbr)})
+
+
+(defn menu-sink
+  []
+  {:sink :display/a
+   :features #{:text/shaping :text/path-placement}
+   :capabilities #{:vector/rich-styling :text/outlined}
+   :combinations #{:backdrop :shadow}
+   :resolved #{:font/ui}})
+
+
+(defn reason-of
+  "The refusal class thunk throws with, or nil when it answers."
+  [thunk]
+  (w/refusal-reason (ft/refusal-of thunk)))
+
+
+(defn admission-for
+  "The admission of world under context (and an optional sink)."
+  ([world context]
+   (w/admission world context))
+  ([world context sink]
+   (w/admission world (assoc context :sink sink))))
+
+
+(defn menu-clocks
+  []
+  (:clocks (menu)))
+
+
+(defn reasons
+  "The distinct [reason node-path] pairs of a refusal, as a set."
+  [result]
+  (set (map (juxt :reason :node-path) (:diagnostics result))))
+
+
+(defn some-reason
+  "True when at least one diagnostic of result carries reason."
+  [result reason]
+  (boolean (some #(= reason (:reason %)) (:diagnostics result))))
+   for the structural and semantic stages, the sink for coverage, the
+   terminal for physical feasibility.
+
+   Stage 1 is structural, stage 2 the profile contract (each refusing with
+   its diagnostics), stage 3 the sink coverage. Stage 4 is the lowerers':
+   `physical-request` states what they must check against current terminal
+   facts (`check-physical`), which never changes the semantic result."
+  [world context]
+  (let [source (if (map? world) (get world world-key) ::world)
+        scoped-world (if (and (map? world) (some map? (:roots world []))) (scoped world) world)]
+    (try
+      (let [w (norm scoped-world nil)
+            view (profile-view-of context (get w world-key ::world))]
+        (if (profile/diagnostic? view)
+          (refused [view])
+          (let [stage-1 (structure w (limits-of view context))]
+            (if (seq stage-1)
+              (refused stage-1)
+              (let [stage-2 (semantic w view (:closure context))]
+                (if (seq stage-2)
+                  (refused stage-2)
+                  (let [requested (projection w view (get-in context [:sink :observes] :*))]
+                    (if-some [sink (:sink context)]
+                      (cover w requested view sink)
+                      {:status :admitted
+                       :world w
+                       :projection requested
+                       :sink-coverage :not-requested
+                       :stages [:structural :semantic]}))))))))
+      (catch #?(:cljd Object :clj Throwable :cljs :default) e
+        (if (refusal-reason e)
+
+exec
+/bin/zsh -lc "rg --files | grep 'world/menu.edn' | xargs head -22" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+;; dao.postgraphics v11 World fixture: the §2.1 root (docs/design/
+;; dao.postgraphics.v11.md:58-67) carrying the §3.1 card (:131-150), in
+;; authored form: the root node is inline and its children nest.
+;;
+;; Addresses such as :root/menu, :profile/menu, :font/ui and :asset/arc are
+;; readable aliases for immutable addresses in this fixture manifest; a
+;; production producer resolves and verifies them before admission. The
+;; clocks read the same instant at one master anchor; the physics clock is
+;; 0.24 of the way into its next tick.
+{:dao.postgraphics/world :root/menu
+ :frame 71
+ :dao.postgraphics/profile :profile/menu
+ :clocks {:master :clock/audio
+          :anchor-us 2002000
+          :clock/audio {:tick 96096 :hz 48000}
+          :clock/app {:tick 120120 :hz 60000}
+          :clock/physics {:tick 240 :hz 120 :alpha 0.24}
+          :clock/media {:tick 180180 :hz 90000 :rate [1 1] :generation 9}}
+ :space {:id :space/main :units :dp :origin :top-left :extent [800 600]}
+ :roots
+ [{:id :card
+   :op/kind :ui/group
+
+exec
+/bin/zsh -lc "clojure -M -e '(require (quote [dao.postgraphics.world :as w]) (quote [yang.postgraphics.wgpu.ui :as u]))
+(let [x {:id :x :op/kind :vector/shape :shape [:rect [0 0 20 20]] :fill [1 0 0 1]}
+ sh {:kind :drop :offset [0 1] :blur 3 :color [0 0 0 0.5]}
+ s {:sink :display/a :features #{} :capabilities #{} :combinations #{} :ordering #{:painter} :output-spaces #{:linear-srgb}}
+ v {:default-color-space :linear-srgb :features {} :fallback {:default :refuse}}
+ world (fn [roots] (w/scoped {:dao.postgraphics/world :root/a :frame 1 :clocks {:master :clock/audio :anchor-us 2002000 :clock/audio {:tick 96096 :hz 48000} :clock/app {:tick 120120 :hz 60000} :clock/physics {:tick 240 :hz 120 :alpha 0.24} :clock/media {:tick 180180 :hz 90000 :rate [1 1] :generation 9}} :dao.postgraphics/profile :profile/a :space {:id :space/a :units :dp :origin :top-left :extent [100 100]} :roots roots :definitions [] :source :src/a}))
+ lower (fn [n ctx] (select-keys (u/lower-ui-node n (merge {:sink s :surface-extent [100 100]} ctx)) [:id :status :reason :downgrade]))
+ check (fn [n sink] (let [p (w/projection (world [n]) v)] (prn (select-keys p [:descriptors :combinations]) (:status (w/sink-coverage p v sink)) (lower n {:sink sink}))))
+ a (world [x]) b (world [x (assoc x :id :nodes)])]
+(doseq [[n sink] [[b s] [(world [(assoc x :opacity 0.5)]) (assoc s :features #{:ui/isolation} :combinations #{:shadow})] [(world [{:id :g :op/kind :ui/group :children [x] :clip [:rect [0 0 10 10]]}]) s] [(world [(assoc x :blend :normal)]) s]]]
+(let [r (w/admission n {:profile-view v :sink sink})] (prn (:status r) (:diagnostic r) (lower n {:sink sink})))))'" in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 5472ms:
+Loading initial Timbre config from: :default
+:admitted nil {:status :refused, :reason :invalid-node}
+:refused {:dao.postgraphics/diagnostic true, :stage :sink-coverage, :source :display/a, :node-path [:dao.postgraphics/profile :combinations], :requirement :combinations, :reason :combination-unsupported, :evidence {:combinations [:opacity-group]}} {:id :root/a, :status :ok}
+:refused {:dao.postgraphics/diagnostic true, :stage :sink-coverage, :source :display/a, :node-path [:dao.postgraphics/profile :combinations], :requirement :combinations, :reason :combination-unsupported, :evidence {:combinations [:clip-rect]}} {:id :root/a, :status :ok}
+:refused {:dao.postgraphics/diagnostic true, :stage :sink-coverage, :source :display/a, :node-path [:dao.postgraphics/profile :combinations], :requirement :combinations, :reason :combination-unsupported, :evidence {:combinations [:normal]}} {:id :root/a, :status :ok}
+
+ succeeded in 107835ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.postgraphics.profile-test
+
+Testing dao.postgraphics.world-test
+
+Testing yang.postgraphics.wgpu-test
+
+Ran 104 tests containing 1941 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "set -C; cat > collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md <<'REPORT'
+# Round 2 Lead System Architect review
+
+Reviewed the four tracked changes on "'`feat/p4-r4-gui-l1-l2-wiring` against `f9a2075de`. All original reproductions now pass. Two P2 findings remain open under additional inputs. No P0 or P1 found.
+
+## P2 — Explicit combination evidence can still be bypassed
+
+In `profile.cljc:1451–1457` the default feature for a combination is `:ui/isolation`. In `ui.cljc:2102–2120` the request drops clip combinations altogether. With an empty capability set, painter ordering, linear-sRGB output and no fallback, I compared `world/admission` and `ui/lower-ui-node` on the same scoped Worlds and sinks.
+
+| Input | Sink features and combinations | Layer 1 | Layer 2 |
+| --- | --- | --- | --- |
+| Filled rect with opacity 0.5 | `#{:ui/isolation}` and `#{:shadow}` | Refused, missing `:opacity-group` | `:ok` |
+| Group with `:clip [:rect [0 0 10 10]]` and one rect child | Both empty sets | Refused, missing `:clip-rect` | `:ok` |
+
+Require exact membership when the sink supplies a combination set, including an explicitly empty set. Preserve the legacy features-only path for sinks omitting that evidence. Include clip combinations in the request and check them independently of isolation. Test the two cases above with and without the exact evidence.
+
+## P2 — Scoped lookup can lose an available root or misread a legal ID
+
+In `ui.cljc:3354–3365`, the bare table branch ignores the owning World in the same context. Given World `w` rooted at `:root/a` with rect `:x`, adding `:nodes (:nodes w)` to a context already containing `:world w` changes the answer for `[:root/b :x]` from `:child-root-mismatch` to `{:status :ok :id :x}`. A group containing that reference also returns `:ok`.
+
+The first branch also treats any table with a key named `:nodes` as a World. I scoped two valid rect roots with IDs `:x` and `:nodes`. Layer 1 admitted the World. Whole-World lowering returned `:invalid-node`, although looking up `:x` through `:world` succeeded. Whole-World lowering passes the bare table at `ui.cljc:3830–3835`.
+
+Discriminate the World wrapper by its structure and preserve the owning root when both inputs are present. Refuse conflicting ownership. Retain ID-only lookup for genuinely unscoped tables. Add direct, nested and whole-World regressions.
+
+## Round 1 and derivation checks
+
+- The original shadow without rich styling and opacity with only a shadow combination both refused at both layers. Multiply with exact evidence was covered and lowered successfully.
+- A foreign reference with only the owning World supplied refused with `:child-root-mismatch`. The mixed context above remains open.
+- Conic fill with dashed stroke and missing rich styling returned `:unsupported-paint`. Paint precedence is closed.
+- Authorized shadow removal returned only the shadow downgrade. Independent dashed stroke still refused without rich styling. Opacity still required its own combination. Joint shadow and backdrop removal returned both authorized downgrades.
+- The five prior failures at `gui_composition_test.cljc:614–615,2036–2037,2039` are gone. The test diff is additive, including new capability evidence on the shared full sink. Passing suites alone do not establish parity across sink configurations.
+
+## Separate Layer 1 follow-up
+
+Confirmed a pre-existing alias defect in `world.cljc:2003`. With no blend combination, admission refused `:normal` while lowering succeeded. Explicit `:source-over` passed both checks. The profile defines the two as aliases. Fix the projection in a separate Layer 1 change by excluding the normal alias from combination requests while retaining unknown modes for validation. Add a parity test for both spellings. This issue alone does not block this change.
+
+## Independent verification
+
+| JVM suites or check | Result |
+| --- | --- |
+| GUI semantics, GUI composition, UI, Yang dependency | 47 tests, 2,024 assertions, zero failures or errors |
+| Profile, World, WGPU | 104 tests, 1,941 assertions, zero failures or errors |
+| Base-relative whitespace check and native WGPU diff | Both exit 0 |
+
+Execution was JVM-only. Cross-host digest behavior remains unverified. Only this report was written.
+
+COMMIT SIGN-OFF: REJECT
+REPORT
+wc -c collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md; tail -1 collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md' in /Users/sto/workspace/datomworld-p4-r4-wiring
+ succeeded in 0ms:
+    4206 collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md
+COMMIT SIGN-OFF: REJECT
+
+codex
+## Round 2 — REJECT
+
+**0 P0, 0 P1, 2 P2 findings remain.**
+
+All original reproductions pass, and the five R4 failures are gone. Independent adversarial probes exposed two remaining gaps.
+
+- **Coverage parity** — Generic `:ui/isolation` can bypass explicit combination requirements. Clip combinations are also omitted.
+- **Scoped resolution** — Supplying both `:world` and `:nodes` can bypass root validation. A legal node ID of `:nodes` also breaks whole-World lowering.
+
+The paint-kind finding is closed. The `:normal` alias discrepancy is a confirmed pre-existing Layer 1 defect suitable for separate follow-up.
+
+| Independent verification | Result |
+|---|---|
+| Four requested namespaces | 47 tests, 2,024 assertions passed |
+| Three neighboring namespaces | 104 tests, 1,941 assertions passed |
+| Whitespace and native WGPU checks | Passed |
+
+[Full findings report](collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md)
+
+Only the requested report was written. Cross-host execution remains unverified.
+
+**COMMIT SIGN-OFF: REJECT**
+tokens used
+42,847
+## Round 2 — REJECT
+
+**0 P0, 0 P1, 2 P2 findings remain.**
+
+All original reproductions pass, and the five R4 failures are gone. Independent adversarial probes exposed two remaining gaps.
+
+- **Coverage parity** — Generic `:ui/isolation` can bypass explicit combination requirements. Clip combinations are also omitted.
+- **Scoped resolution** — Supplying both `:world` and `:nodes` can bypass root validation. A legal node ID of `:nodes` also breaks whole-World lowering.
+
+The paint-kind finding is closed. The `:normal` alias discrepancy is a confirmed pre-existing Layer 1 defect suitable for separate follow-up.
+
+| Independent verification | Result |
+|---|---|
+| Four requested namespaces | 47 tests, 2,024 assertions passed |
+| Three neighboring namespaces | 104 tests, 1,941 assertions passed |
+| Whitespace and native WGPU checks | Passed |
+
+[Full findings report](collab/dao-postgraphics/1798335000-architect-review-r2-p4-r4-gui-l1-l2-wiring.codex.findings.md)
+
+Only the requested report was written. Cross-host execution remains unverified.
+
+**COMMIT SIGN-OFF: REJECT**

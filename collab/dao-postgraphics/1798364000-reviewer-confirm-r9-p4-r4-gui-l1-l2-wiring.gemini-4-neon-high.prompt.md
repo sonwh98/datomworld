@@ -1,0 +1,12 @@
+Independent cross-family CONFIRM review of the R9 continuation on `feat/p4-r4-gui-l1-l2-wiring` in `/Users/sto/workspace/datomworld-p4-r4-wiring` against `f9a2075de`.
+READ-ONLY except your findings file. Do NOT commit/merge/push.
+
+Context: the round went through many codex review cycles; the GLM-5.4 R9 fix died mid-edit on a balance error; a codex (gpt-6.3-astra) continuation round completed it: the interrupted edit had already fixed the production code; the continuation added the missing regression tests covering capability-only, feature-only and absent evidence with :combinations omitted, empty and nil. Round-5 review (collab/dao-postgraphics/1798356000-architect-review-r5-p4-r4-gui-l1-l2-wiring.codex.findings.md) had ONE P2: 'Omitting combinations hides a valid outlined-text descriptor' (profile.cljc:1550-1558 omitted-combinations branch returned the feature check for :text/outlined before checking the supplied descriptor).
+
+Orchestrator verification: 4 namespaces (dao.postgraphics.gui-semantics-test, yang.postgraphics.wgpu.gui-composition-test, yang.postgraphics.wgpu.ui-test, yang.postgraphics.dependency-test) -> 51 tests / 2,447 assertions / 0 failures, 0 errors (was 50/2,396 at R8); kondo 0/0; cljstyle exit 0; git diff --check exit 0; native diff empty.
+
+Please read collab/dao-postgraphics/1798360000-fix-r9-continuation.codex.findings.md and the diff vs f9a2075de (profile.cljc, ui.cljc, gui_semantics_test.cljc, gui_composition_test.cljc). Adversarially verify:
+1. The Round-5 P2 scenario now passes: a single scoped paragraph with shaped A, resolved font, black 1px outline, no combination requirements, default refusal, profile :capabilities #{:text/outlined} :features {:text/shaping :required}; sink {:sink :display/x :features #{:text/shaping} :capabilities #{:text/outlined} :resolved #{:font/ui} :ordering #{:painter} :output-spaces #{:linear-srgb}} lowers :ok via ui/lower-ui-node with :combinations omitted, #{} and nil; and a negative control with neither evidence form still refuses.
+2. No regression in the previously verified areas (evidence separation, blur isolation, legacy shadow, malformed evidence, scoped ownership, clip parsing).
+3. No vacuous tests; portability (reader conditionals).
+Conclude `CONFIRM: CLEAN` or `CONFIRM: ISSUES` (severity-ranked). Write findings to collab/dao-postgraphics/1798364000-reviewer-confirm-r9-p4-r4-gui-l1-l2-wiring.gemini-4-neon-high.findings.md inside the worktree.
