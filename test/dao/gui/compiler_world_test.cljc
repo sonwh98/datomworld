@@ -255,9 +255,9 @@
   (let [dup [:row {}
              [:rect {:width 20 :height 20 :node-id :same :on-tap true}]
              [:rect {:width 20 :height 20 :node-id :same :on-tap true}]]]
-    (is (thrown? #?(:clj clojure.lang.ExceptionInfo
-                    :cljs js/Error
-                    :cljd Object)
+    (is (thrown? #?(:cljd Object
+                    :clj clojure.lang.ExceptionInfo
+                    :cljs js/Error)
           (compiler/compile-world dup nil {} base-caps)))))
 
 

@@ -817,9 +817,9 @@
 
 (defn- log-quantity
   [x]
-  #?(:clj (Math/log x)
-     :cljs (js/Math.log x)
-     :cljd (math/log x)))
+  #?(:cljd (math/log x)
+     :clj (Math/log x)
+     :cljs (js/Math.log x)))
 
 
 (defn- transform-accept-qualified?

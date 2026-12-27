@@ -8,22 +8,22 @@
 
 (defn sqrt
   [x]
-  #?(:clj (Math/sqrt x)
-     :cljs (js/Math.sqrt x)
-     :cljd (math/sqrt x)))
+  #?(:cljd (math/sqrt x)
+     :clj (Math/sqrt x)
+     :cljs (js/Math.sqrt x)))
 
 
 (defn atan2
   [y x]
-  #?(:clj (Math/atan2 y x)
-     :cljs (js/Math.atan2 y x)
-     :cljd (math/atan2 y x)))
+  #?(:cljd (math/atan2 y x)
+     :clj (Math/atan2 y x)
+     :cljs (js/Math.atan2 y x)))
 
 
 (def pi
-  #?(:clj Math/PI
-     :cljs js/Math.PI
-     :cljd math/pi))
+  #?(:cljd math/pi
+     :clj Math/PI
+     :cljs js/Math.PI))
 
 
 (defn contact-ids
