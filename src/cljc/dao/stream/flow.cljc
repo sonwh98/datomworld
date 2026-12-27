@@ -905,11 +905,12 @@
                 (forward/emit-step streams {:items items :accepted (:accepted pending)}
                                    {:write-budget writes})
                 advanced? (pos? forwarded)
-                stage (if (and advanced? (not= status :complete))
-                        (-> stage
-                            (assoc-in [:pending :accepted] accepted)
-                            (update :pending dissoc :retrying?))
-                        stage)]
+                stage (cond-> stage
+                        (and advanced? (not= status :complete))
+                        (assoc-in [:pending :accepted] accepted)
+
+                        (and (not= status :retry) (not= status :complete))
+                        (update :pending dissoc :retrying?))]
             (case status
               :complete
               (recur (-> stage

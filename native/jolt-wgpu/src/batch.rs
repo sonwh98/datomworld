@@ -989,14 +989,19 @@ pub unsafe fn close(ctx: u64) -> i64 {
 /// `attach_surface(ctx, blob, blob_len)`. Binds a host-local surface object to a symbolic
 /// slot. The 8-byte blob is `version u32, slot u8, kind u8, reserved u16`. Kind 1 is offscreen.
 /// Kind 2 appends a local window descriptor and requires owner-thread access.
+/// A layout-2 window descriptor must carry the same slot as the batch header.
 pub unsafe fn attach_surface(ctx: u64, blob: *const u8, blob_len: usize) -> i64 {
+    const WINDOW_ATTACHMENT_SIZE: usize = SURFACE_DESCRIPTOR + surface::WINDOW_DESCRIPTOR_SIZE;
     guard(|| {
         let held = context(ctx)?;
         let mut c = lock(&held);
-        if !matches!(blob_len, SURFACE_DESCRIPTOR | 40 | 48) || blob.is_null() {
+        if blob.is_null() {
+            return fail(INVALID_ARGUMENT, "attach_surface: null descriptor");
+        }
+        if !matches!(blob_len, SURFACE_DESCRIPTOR | WINDOW_ATTACHMENT_SIZE) {
             return fail(
-                INVALID_ARGUMENT,
-                "attach_surface: expected 8 bytes with optional 32 or 40 byte window handle",
+                UNAVAILABLE,
+                "attach_surface: expected 8 bytes with an optional 40-byte window descriptor",
             );
         }
         range(blob as usize, blob_len)?;
@@ -1010,7 +1015,13 @@ pub unsafe fn attach_surface(ctx: u64, blob: *const u8, blob_len: usize) -> i64 
         }
         let (slot, kind) = (copy[4], copy[5]);
         let reserved = u16::from_le_bytes([copy[6], copy[7]]);
-        if slot == 0 || reserved != 0 || !matches!((kind, blob_len), (1, 8) | (2, 40 | 48)) {
+        if slot == 0
+            || reserved != 0
+            || !matches!(
+                (kind, blob_len),
+                (1, SURFACE_DESCRIPTOR) | (2, WINDOW_ATTACHMENT_SIZE)
+            )
+        {
             return fail(
                 INVALID_ARGUMENT,
                 "attach_surface: invalid slot, kind, reserved bits or descriptor length",
@@ -1023,10 +1034,23 @@ pub unsafe fn attach_surface(ctx: u64, blob: *const u8, blob_len: usize) -> i64 
             );
         }
         if kind == 2 {
+            let window_descriptor = &copy[SURFACE_DESCRIPTOR..];
+            surface::window_descriptor_alpha(window_descriptor)?;
+            if u32at(window_descriptor, 28) != u32::from(slot) {
+                return fail(
+                    UNAVAILABLE,
+                    "attach_surface: window surface slot must match batch slot",
+                );
+            }
             surface::main_thread()?;
-            let window =
-                surface::WindowSurface::new(&c.gpu.instance, &c.gpu.adapter, 1, 1, &copy[8..])
-                    .map_err(|(_, detail)| (REFUSED, detail))?;
+            let window = surface::WindowSurface::new(
+                &c.gpu.instance,
+                &c.gpu.adapter,
+                1,
+                1,
+                window_descriptor,
+            )
+            .map_err(|(_, detail)| (REFUSED, detail))?;
             c.windows.insert(
                 u32::from(slot),
                 AttachedWindow {

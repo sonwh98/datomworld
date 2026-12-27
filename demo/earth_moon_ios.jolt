@@ -67,12 +67,12 @@
 ;; Surface handoff and host clock
 ;; ---------------------------------------------------------------------------
 
-;; SURF_WINDOW handle descriptor for UIKit (surface.rs): 32 bytes, u32 version 1,
-;; u32 platform 2, u64 UIView*, u64 display 0, u64 reserved 0.
+;; UIKit layout-2 window descriptor with opaque alpha and batch slot 1.
 (defn- uikit-descriptor
   [view]
-  (binary/frozen (concat (binary/u32 1) (binary/u32 2) (mapcat binary/u32 view)
-                         (repeat 8 0) (repeat 8 0))))
+  (binary/frozen (concat (binary/u32 2) (binary/u32 2) (mapcat binary/u32 view)
+                         (repeat 8 0) (binary/u32 0) (binary/u32 1)
+                         (repeat 8 0))))
 
 ;; The view the host handed off, as {:state 0|1 :view [lo hi] :width :height
 ;; :epoch :scale}. Widths and epochs fit 32 bits, so the low half is read; the

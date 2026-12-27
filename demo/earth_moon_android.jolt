@@ -35,7 +35,9 @@
 ;; host substitutes the live ANativeWindow, so the program never holds it.
 (defn- android-surface-descriptor
   []
-  (binary/frozen (concat (binary/u32 1) (binary/u32 3) (binary/uint 8 0) (repeat 16 0))))
+  (binary/frozen (concat (binary/u32 2) (binary/u32 3)
+                         (repeat 16 0) (binary/u32 0) (binary/u32 1)
+                         (repeat 8 0))))
 
 (defn- now-ms
   []

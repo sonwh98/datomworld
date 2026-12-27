@@ -37,9 +37,3 @@ fn u32at(b: &[u8], n: usize) -> u32 {
 fn u64at(b: &[u8], n: usize) -> u64 {
     u64::from_le_bytes(b[n..n + 8].try_into().unwrap())
 }
-fn descriptor(b: &[u8], len: usize) -> Result<()> {
-    if b.len() != len || u32at(b, 0) != 1 {
-        return fail(-7, "invalid descriptor size/version");
-    }
-    Ok(())
-}

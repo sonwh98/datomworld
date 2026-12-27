@@ -2,11 +2,11 @@
   "Host-agnostic, caller-stepped delivery over DaoStream writers.
 
   `forward-step` copies one stream to another, advancing a source cursor only
-  after an append answers ok. `emit-step` delivers an ordered vector of
-  destination/value pairs to explicit writer handles — the shared ordered-append
-  loop used by `dao.stream.flow` for pending publications and available to a
-  standalone publisher without a flow graph. `append-class` is the single
-  classification of an append answer they share.
+  after an append answers ok, using `observe/step` to interpret outcomes.
+  `emit-step` delivers an ordered sequence of destination/value pairs to explicit
+  writer handles. Standalone publishers and `dao.stream.flow` use that loop
+  for pending publications. `emit-step` and `dao.stream.flow` also share
+  `append-class` to classify append answers.
 
   None of these owns a scheduler, callback, registry, or mutable state. A caller
   supplies the cursor or progress map and calls the step again with the returned
@@ -162,12 +162,13 @@
 
 
 (defn- attempt
-  "Run an append thunk, folding a thrown host exception into the contract's
-   `transport-error` outcome so classification stays total over host defects."
+  "Run an append thunk, marking a thrown host exception as a transport error
+   with unknown acceptance."
   [f]
   (try (f)
        (catch #?(:cljd Object :clj Exception :default :default) _
-         {:dao.stream/outcome :dao.stream/transport-error})))
+         {:dao.stream/outcome :dao.stream/transport-error
+          ::thrown? true})))
 
 
 (defn append-class
@@ -182,20 +183,20 @@
    * `:terminal` — a known, unaccepted, non-retryable refusal (`closed`,
      `invalid-value`, or `full`/`refused`/clean `transport-error` without the
      retry flag).
-   * `:uncertain` — an outcome outside the append set, a malformed answer, or a
-     `transport-error` on a transport that does not declare clean failure;
-     whether the value landed is unknown and it must never be replayed
-     automatically.
+   * `:uncertain` — a thrown host exception, a malformed or unrecognized answer,
+     or a `transport-error` on a transport that does not declare clean failure.
+     Whether the value landed is unknown and it must never be replayed automatically.
 
    A bare `:dao.stream/full` is `:terminal`; only an explicit
    `:dao.stream/retry? true` makes a full retryable. This is the single
    classification shared by `emit-step` and Flow's lifecycle settlement."
   [r clean?]
-  (let [outcome (:dao.stream/outcome r)]
+  (let [outcome (when (map? r) (:dao.stream/outcome r))]
     (cond
+      (and (map? r) (true? (::thrown? r))) :uncertain
       (= outcome :dao.stream/ok) :accepted
       (or (not (contains? stream/outcomes-append outcome))
-          (and (= outcome :dao.stream/transport-error) (not clean?))) :uncertain
+          (and (= outcome :dao.stream/transport-error) (not (true? clean?)))) :uncertain
       (and (#{:dao.stream/full :dao.stream/refused :dao.stream/transport-error} outcome)
            (true? (:dao.stream/retry? r))) :retry
       :else :terminal)))
@@ -214,8 +215,8 @@
 
 
 (defn- destination-writer
-  [{:keys [writer-handle handle]} sid accepted]
-  (let [writer (or writer-handle handle)]
+  [{:keys [writer-handle handle] :as destination} sid accepted]
+  (let [writer (if (contains? destination :writer-handle) writer-handle handle)]
     (when-not (stream/writer? writer)
       (throw (ex-info "Expected a destination with a DaoStream writer"
                       {:code :dao.stream.forward/invalid-destination
@@ -235,10 +236,13 @@
    `destinations` maps a destination id to `{:handle h :capabilities caps}`,
    where `h` implements the writer surface and `caps` carries the transport's
    `:clean-failure?` capability. Flow may override `:handle` with `:writer-handle`.
-   `progress` is `{:items [[dest value] ...] :accepted n}`: an ordered vector of
-   pairs and the cumulative count already accepted (default 0). `options`
+   `progress` is `{:items [[dest value] ...] :accepted n}`: a sequential collection
+   of pairs and the cumulative count already accepted, from zero through the
+   item count. A missing or nil count defaults to zero. Invalid progress
+   throws ex-info with code `:dao.stream.forward/invalid-progress`. `options`
    carries `:write-budget`, a non-negative integer counting accepted appends
-   only; a retryable or failed attempt consumes no budget.
+   only. An omitted budget defaults to one, and an invalid budget allows zero
+   writes. A retryable or failed attempt consumes no budget.
 
    One writer, manifest last:
 
@@ -272,12 +276,20 @@
    recovery after process loss belong to the composition, and no exactly-once
    or durability claim is made."
   [destinations progress options]
-  (let [items (:items progress)
-        options (merge emit-defaults (or options {}))]
-    (loop [accepted (get progress :accepted 0)
-           remaining (write-budget options)
+  (let [{:keys [items accepted]} progress
+        accepted (if (nil? accepted) 0 accepted)
+        items (if (sequential? items)
+                (vec items)
+                (throw (ex-info "Expected sequential publication items"
+                                {:code ::invalid-progress :items items})))
+        n (count items)]
+    (when-not (and (integer? accepted) (<= 0 accepted n))
+      (throw (ex-info "Expected an accepted count within the publication"
+                      {:code ::invalid-progress :accepted accepted :item-count n})))
+    (loop [accepted accepted
+           remaining (write-budget (merge emit-defaults options))
            forwarded 0]
-      (if (= accepted (count items))
+      (if (= accepted n)
         {:status :complete :accepted accepted :forwarded forwarded}
         (if (zero? remaining)
           {:status :continue :accepted accepted :forwarded forwarded}
@@ -292,5 +304,5 @@
                :accepted accepted
                :forwarded forwarded
                :item item
-               :outcome (:dao.stream/outcome r)
+               :outcome (when (map? r) (:dao.stream/outcome r))
                :result r})))))))

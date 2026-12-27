@@ -185,11 +185,16 @@ static void set_shim_error(const char *message) {
     S.error_valid = 1;
 }
 
-/* Render thread only. SURF_WINDOW descriptor for the live window; the program
- * never sees the pointer (its relayed attach carries zero). */
+/* Batch header and opaque Android layout-2 descriptor at slot 1.
+ * The program's relayed attach carries a zero window pointer. */
+static const uint8_t window_attachment[48] = {
+    [0] = 1, [4] = 1, [5] = 2, [8] = 2, [12] = 3, [36] = 1,
+};
+
+/* Render thread only. Insert the live window pointer before calling wgpu. */
 static int64_t attach_window(ANativeWindow *window) {
-    /* Batch descriptor, slot 1, window kind, Android window v1. */
-    uint8_t desc[40] = {1, 0, 0, 0, 1, 2, 0, 0, 1, 0, 0, 0, 3};
+    uint8_t desc[sizeof window_attachment];
+    memcpy(desc, window_attachment, sizeof desc);
     relay_put_u64(desc + 16, (uint64_t)(uintptr_t)window);
     int64_t rc = jolt_wgpu_attach_surface(S.ctx, desc, sizeof desc);
     S.attached = rc == 0;
@@ -425,7 +430,12 @@ static int serve_client(int fd) {
         goto respond;
     }
     if (fn == RELAY_FN_4) {
-        if (in_len != 40 || in[4] != 1 || in[5] != 2) { rc = -1; goto respond; }
+        if (in_len != sizeof window_attachment ||
+            memcmp(in, window_attachment, sizeof window_attachment) != 0) {
+            set_shim_error("relay: expected the Android slot 1 window attachment");
+            rc = -7;
+            goto respond;
+        }
         rc = relay_attach(a);
         goto respond;
     }

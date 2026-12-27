@@ -194,20 +194,49 @@
 
 
 (deftest emit-step-rejects-invalid-destinations
-  (doseq [bad [{} {:bad {:handle {} :capabilities {:clean-failure? true}}}]]
-    (let [attempts (atom [])
-          writer (scripted-writer [] attempts (atom []))
-          dests (assoc bad :good writer)
-          items [[:good :a] [:bad :b] [:good :c]]
-          data (try
-                 (emit dests items 0 3)
-                 nil
-                 (catch #?(:cljd Object :clj Exception :default :default) e
-                   (ex-data e)))]
-      (is (= :dao.stream.forward/invalid-destination (:code data)))
-      (is (= :bad (:destination data)))
-      (is (= 1 (:accepted data)))
-      (is (= [:a] @attempts)))))
+  (let [attempts (atom [])
+        writer (scripted-writer [] attempts (atom []))]
+    (doseq [bad [{} {:bad {:handle {}}} {:bad (assoc writer :writer-handle false)}]]
+      (reset! attempts [])
+      (let [dests (assoc bad :good writer)
+            items [[:good :a] [:bad :b] [:good :c]]
+            data (try
+                   (emit dests items 0 3)
+                   nil
+                   (catch #?(:cljd Object :clj Exception :default :default) e
+                     (ex-data e)))]
+        (is (= :dao.stream.forward/invalid-destination (:code data)))
+        (is (= :bad (:destination data)))
+        (is (= 1 (:accepted data)))
+        (is (= [:a] @attempts))))))
+
+
+(deftest emit-step-validates-and-normalizes-progress
+  (let [attempts (atom [])
+        dests (destinations true (scripted-writer [] attempts (atom [])))
+        items (list [:w0 :a] [:w0 :b])]
+    (doseq [progress [{:items items :accepted nil} {:items items}]
+            options [nil {}]]
+      (is (= {:status :continue :accepted 1 :forwarded 1}
+             (forward/emit-step dests progress options))))
+    (is (= {:status :complete :accepted 2 :forwarded 1}
+           (emit dests items 1 1)))
+    (is (= {:status :continue :accepted 0 :forwarded 0}
+           (emit dests items 0 -1)))
+    (doseq [progress [{:items items :accepted -1}
+                      {:items items :accepted 3}
+                      {:items items :accepted 0.5}
+                      {:items items :accepted false}
+                      {:items #{[:w0 :a]}}
+                      {:items nil}
+                      {}]]
+      (let [data (try
+                   (forward/emit-step dests progress {:write-budget 0})
+                   nil
+                   (catch #?(:cljd Object :clj Exception :default :default) e
+                     (ex-data e)))]
+        (is (= :dao.stream.forward/invalid-progress (:code data)))))
+    (is (= [:a :a :a :a :b] @attempts))))
 
 
 (deftest emit-step-orders-across-writers-and-resumes-retry
@@ -296,9 +325,11 @@
            ["clean-transport-error-retry" {:dao.stream/outcome :dao.stream/transport-error :dao.stream/retry? true} true :retry :dao.stream/transport-error]
            ["uncertain-transport-error" {:dao.stream/outcome :dao.stream/transport-error} false :uncertain :dao.stream/transport-error]
            ["uncertain-transport-error-retry" {:dao.stream/outcome :dao.stream/transport-error :dao.stream/retry? true} false :uncertain :dao.stream/transport-error]
-           ["thrown-clean" (fn [_] (throw (ex-info "boom" {}))) true :terminal :dao.stream/transport-error]
+           ["truthy-transport-error-retry" {:dao.stream/outcome :dao.stream/transport-error :dao.stream/retry? true} :yes :uncertain :dao.stream/transport-error]
+           ["thrown-clean" (fn [_] (throw (ex-info "boom" {}))) true :uncertain :dao.stream/transport-error]
            ["thrown-uncertain" (fn [_] (throw (ex-info "boom" {}))) false :uncertain :dao.stream/transport-error]
            ["malformed-non-map" "not-a-map" true :uncertain nil]
+           ["malformed-set" #{:dao.stream/outcome} true :uncertain nil]
            ["malformed-nil" nil true :uncertain nil]
            ["unknown-outcome" {:dao.stream/outcome :dao.stream/blocked} true :uncertain :dao.stream/blocked]
            ["foreign-outcome" {:dao.stream/outcome :app/new-contract} true :uncertain :app/new-contract]]]

@@ -1006,10 +1006,11 @@
           [["retryable-full" {:second [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
                                        {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}]}
             true :complete nil]
-           ["terminal-full" {:second [{:dao.stream/outcome :dao.stream/full}]}
+           ["terminal-full" {:second [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                                      {:dao.stream/outcome :dao.stream/full}]}
             true :faulted :dao.stream/full]
-           ["uncertain-transport" {:first [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}]
-                                   :second [{:dao.stream/outcome :dao.stream/transport-error :dao.stream/retry? true}]}
+           ["uncertain-transport" {:second [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                                            {:dao.stream/outcome :dao.stream/transport-error :dao.stream/retry? true}]}
             false :faulted :dao.stream/transport-error]]]
     (testing label
       (let [items [[:app/o :first] [:app/o :second] [:app/o :third]]
@@ -1031,8 +1032,11 @@
             writer (get-in boundary [:app/i :writer])]
         (stream/append! writer :event)
         (signal! settlement :app/i writer {})
-        (let [rt (run-steps runtime 8)
+        (let [retrying (:runtime (flow/step! runtime))
+              rt (run-steps retrying 7)
               stage (stage-record rt 0)]
+          (is (= 1 (get-in (stage-record retrying 0) [:pending :accepted])))
+          (is (true? (get-in (stage-record retrying 0) [:pending :retrying?])))
           (is (= @direct-attempts @flow-attempts))
           (if (= :complete expected-status)
             (do (is (= :complete (:status direct-result)))

@@ -291,6 +291,32 @@ fn loss_fences_submit_and_is_delivered() {
 }
 
 #[test]
+fn window_attachment_rejects_retired_descriptors_and_mismatched_slots() {
+    let mut native = Native::open([0, 0]);
+    let mut descriptor = [0; 48];
+    descriptor[..8].copy_from_slice(&[1, 0, 0, 0, 1, 2, 0, 0]);
+    descriptor[8] = 1;
+    descriptor[12] = 1;
+    descriptor[16] = 1;
+    assert_eq!(
+        unsafe { ffi::jolt_wgpu_attach_surface(native.ctx, descriptor.as_ptr(), 40) },
+        -7
+    );
+    assert_eq!(
+        unsafe { ffi::jolt_wgpu_attach_surface(native.ctx, descriptor.as_ptr(), 48) },
+        -7
+    );
+    descriptor[8] = 2;
+    descriptor[36] = 2;
+    assert_eq!(
+        unsafe { ffi::jolt_wgpu_attach_surface(native.ctx, descriptor.as_ptr(), 48) },
+        -7
+    );
+    assert!(error_text().contains("window surface slot must match batch slot"));
+    native.close("rejected-window-attachment");
+}
+
+#[test]
 fn present_failure_follows_acceptance() {
     let mut native = Native::open([0, 0]);
     let descriptor = [1, 0, 0, 0, 1, 1, 0, 0];

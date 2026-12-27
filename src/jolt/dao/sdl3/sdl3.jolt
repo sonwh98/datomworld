@@ -104,11 +104,12 @@
 
 
 (defn- window-descriptor
-  "Window payload for the batch surface descriptor. Two pointer slots, then reserved bytes."
+  "Layout-2 payload for the desktop's single window at batch slot 1."
   [platform view instance]
-  (let [out (bytes/alloc 32)]
-    (bytes/set! out 0 1)
+  (let [out (bytes/alloc 40)]
+    (bytes/set! out 0 2)
     (bytes/set! out 4 platform)
+    (bytes/set! out 28 1)
     (doseq [[offset value] [[8 view] [16 instance]]]
       (loop [i 0 n value]
         (when (< i 8)

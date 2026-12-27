@@ -1,19 +1,18 @@
 //! Platform window ownership and display-independent surface policy.
 //!
-//! `SURF_WINDOW` handle descriptor layout (32 bytes, little-endian, per
-//! `docs/design/dao.postgraphics.wgpu.md` §5.4):
-//! - bytes `0..4`:   `u32 version`  (must be `1`)
-//! - bytes `4..8`:   `u32 platform` (`1` = macOS AppKit `NSView*`, `2` = iOS UIKit `UIView*`,
-//!   `3` = Android `ANativeWindow*`, `4` = Xlib, `5` = Wayland,
-//!   `6` = Windows Win32 `HWND` + optional `HINSTANCE`)
-//! - bytes `8..16`:  `u64 object`   (nonzero native pointer/handle bits)
-//! - bytes `16..24`: `u64 display`  (must be `0` for AppKit/UIKit/Android; optional `HINSTANCE` for Win32)
-//! - bytes `24..32`: `u64 reserved` (must be `0`)
-//!
-//! Layout 2 retains the platform, window and display fields. It instead
-//! carries alpha mode at `24..28`, surface slot at `28..32`, and reserved
-//! zero bytes at `32..40`.
+//! The 40-byte little-endian window descriptor contains:
+//! - bytes `0..4`: `u32 version` (2)
+//! - bytes `4..8`: `u32 platform` (1 AppKit, 2 UIKit, 3 Android, 4 Xlib,
+//!   5 Wayland, 6 Win32)
+//! - bytes `8..16`: `u64 object` (nonzero native pointer or handle bits)
+//! - bytes `16..24`: `u64 display` (zero for AppKit/UIKit/Android,
+//!   required for Xlib/Wayland, optional HINSTANCE for Win32)
+//! - bytes `24..28`: `u32 alpha_mode` (0 Opaque, 1 PreMultiplied, 2 PostMultiplied)
+//! - bytes `28..32`: `u32 surface_slot` (1 through 255, matching the batch slot)
+//! - bytes `32..40`: `u64 reserved` (zero)
 use super::*;
+
+pub(super) const WINDOW_DESCRIPTOR_SIZE: usize = 40;
 
 pub(super) struct WindowSurface {
     // Drop the surface before releasing the retained view/window it was created from.
@@ -29,23 +28,20 @@ pub(super) struct WindowSurface {
 
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(super) fn appkit_pointer(b: &[u8]) -> Result<usize> {
-    descriptor(b, 32)?;
-    if u32at(b, 4) != 1 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
-        return fail(
-            -7,
-            "expected AppKit NSView handle with zero display/reserved slots",
-        );
+    window_descriptor_alpha(b)?;
+    if u32at(b, 4) != 1 || u64at(b, 8) == 0 || u64at(b, 16) != 0 {
+        return fail(-7, "expected AppKit NSView handle with zero display slot");
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "NSView pointer overflow".into()))
 }
 
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 pub(super) fn android_pointer(b: &[u8]) -> Result<usize> {
-    descriptor(b, 32)?;
-    if u32at(b, 4) != 3 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
+    window_descriptor_alpha(b)?;
+    if u32at(b, 4) != 3 || u64at(b, 8) == 0 || u64at(b, 16) != 0 {
         return fail(
             -7,
-            "expected Android ANativeWindow handle with zero display/reserved slots",
+            "expected Android ANativeWindow handle with zero display slot",
         );
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "ANativeWindow pointer overflow".into()))
@@ -53,34 +49,35 @@ pub(super) fn android_pointer(b: &[u8]) -> Result<usize> {
 
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(super) fn uikit_pointer(b: &[u8]) -> Result<usize> {
-    descriptor(b, 32)?;
-    if u32at(b, 4) != 2 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
-        return fail(
-            -7,
-            "expected UIKit UIView handle with zero display/reserved slots",
-        );
+    window_descriptor_alpha(b)?;
+    if u32at(b, 4) != 2 || u64at(b, 8) == 0 || u64at(b, 16) != 0 {
+        return fail(-7, "expected UIKit UIView handle with zero display slot");
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "UIView pointer overflow".into()))
 }
 
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub(super) fn win32_handles(b: &[u8]) -> Result<(isize, Option<isize>)> {
-    descriptor(b, 32)?;
+    let (hwnd, hinstance) = win32_handles_for_pointer::<usize>(b)?;
+    Ok((hwnd as isize, hinstance.map(|value| value as isize)))
+}
+
+fn win32_handles_for_pointer<Pointer: TryFrom<u64>>(
+    b: &[u8],
+) -> Result<(Pointer, Option<Pointer>)> {
+    window_descriptor_alpha(b)?;
     let hwnd = u64at(b, 8);
     let hinstance = u64at(b, 16);
-    if u32at(b, 4) != 6 || hwnd == 0 || u64at(b, 24) != 0 {
-        return fail(
-            -7,
-            "expected Win32 HWND handle (platform=6) with zero reserved slot",
-        );
+    if u32at(b, 4) != 6 || hwnd == 0 {
+        return fail(-7, "expected Win32 HWND handle (platform=6)");
     }
-    let hwnd_isize = usize::try_from(hwnd).map_err(|_| (-7, "HWND overflow".into()))? as isize;
+    let hwnd = Pointer::try_from(hwnd).map_err(|_| (-7, "HWND overflow".into()))?;
     let hinst_opt = if hinstance == 0 {
         None
     } else {
-        Some(usize::try_from(hinstance).map_err(|_| (-7, "HINSTANCE overflow".into()))? as isize)
+        Some(Pointer::try_from(hinstance).map_err(|_| (-7, "HINSTANCE overflow".into()))?)
     };
-    Ok((hwnd_isize, hinst_opt))
+    Ok((hwnd, hinst_opt))
 }
 
 #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
@@ -88,61 +85,62 @@ pub(super) fn xlib_handles(b: &[u8]) -> Result<(std::ffi::c_ulong, usize)> {
     xlib_handles_for_xid(b)
 }
 
-// Exercise the ILP32 conversion on 64-bit CI as well as native c_ulong.
-fn xlib_handles_for_xid<Xid: TryFrom<u64>>(b: &[u8]) -> Result<(Xid, usize)> {
-    descriptor(b, 32)?;
+// Exercise 32-bit XIDs and pointers on hosts where the native types are wider.
+fn xlib_handles_for_xid<Xid: TryFrom<u64>, Pointer: TryFrom<u64>>(
+    b: &[u8],
+) -> Result<(Xid, Pointer)> {
+    window_descriptor_alpha(b)?;
     let window = u64at(b, 8);
     let display = u64at(b, 16);
-    if u32at(b, 4) != 4 || window == 0 || display == 0 || u64at(b, 24) != 0 {
+    if u32at(b, 4) != 4 || window == 0 || display == 0 {
         return fail(
             -7,
-            "expected Xlib Window+Display handle (platform=4) with nonzero handles and zero reserved slot",
+            "expected Xlib Window+Display handle (platform=4) with nonzero handles",
         );
     }
     let window = Xid::try_from(window).map_err(|_| (-7, "Xlib Window XID overflow".into()))?;
     let display =
-        usize::try_from(display).map_err(|_| (-7, "Xlib Display pointer overflow".into()))?;
+        Pointer::try_from(display).map_err(|_| (-7, "Xlib Display pointer overflow".into()))?;
     Ok((window, display))
 }
 
 #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
 pub(super) fn wayland_handles(b: &[u8]) -> Result<(usize, usize)> {
-    descriptor(b, 32)?;
+    wayland_handles_for_pointer(b)
+}
+
+fn wayland_handles_for_pointer<Pointer: TryFrom<u64>>(b: &[u8]) -> Result<(Pointer, Pointer)> {
+    window_descriptor_alpha(b)?;
     let surface = u64at(b, 8);
     let display = u64at(b, 16);
-    if u32at(b, 4) != 5 || surface == 0 || display == 0 || u64at(b, 24) != 0 {
+    if u32at(b, 4) != 5 || surface == 0 || display == 0 {
         return fail(
             -7,
-            "expected Wayland surface+display handle (platform=5) with nonzero handles and zero reserved slot",
+            "expected Wayland surface+display handle (platform=5) with nonzero handles",
         );
     }
     let surface =
-        usize::try_from(surface).map_err(|_| (-7, "Wayland surface pointer overflow".into()))?;
+        Pointer::try_from(surface).map_err(|_| (-7, "Wayland surface pointer overflow".into()))?;
     let display =
-        usize::try_from(display).map_err(|_| (-7, "Wayland display pointer overflow".into()))?;
+        Pointer::try_from(display).map_err(|_| (-7, "Wayland display pointer overflow".into()))?;
     Ok((surface, display))
 }
 
-pub(super) fn normalize_window_descriptor<'a>(
-    b: &'a [u8],
-    legacy: &'a mut [u8; 32],
-) -> Result<(&'a [u8], Option<wgpu::CompositeAlphaMode>)> {
-    if b.len() == 40 && u32at(b, 0) == 2 {
-        if u64at(b, 32) != 0 {
-            return fail(-7, "nonzero reserved window bytes");
-        }
-        let alpha = match u32at(b, 24) {
-            0 => wgpu::CompositeAlphaMode::Opaque,
-            1 => wgpu::CompositeAlphaMode::PreMultiplied,
-            2 => wgpu::CompositeAlphaMode::PostMultiplied,
-            _ => return fail(-7, "invalid surface alpha mode"),
-        };
-        legacy[..24].copy_from_slice(&b[..24]);
-        legacy[..4].copy_from_slice(&1u32.to_le_bytes());
-        legacy[24..].fill(0);
-        Ok((legacy.as_slice(), Some(alpha)))
-    } else {
-        Ok((b, None))
+pub(super) fn window_descriptor_alpha(b: &[u8]) -> Result<wgpu::CompositeAlphaMode> {
+    if b.len() != WINDOW_DESCRIPTOR_SIZE || u32at(b, 0) != 2 {
+        return fail(-7, "expected a 40-byte version 2 window descriptor");
+    }
+    if !(1..=255).contains(&u32at(b, 28)) {
+        return fail(-7, "invalid window surface slot");
+    }
+    if u64at(b, 32) != 0 {
+        return fail(-7, "nonzero reserved window bytes");
+    }
+    match u32at(b, 24) {
+        0 => Ok(wgpu::CompositeAlphaMode::Opaque),
+        1 => Ok(wgpu::CompositeAlphaMode::PreMultiplied),
+        2 => Ok(wgpu::CompositeAlphaMode::PostMultiplied),
+        _ => fail(-7, "invalid surface alpha mode"),
     }
 }
 
@@ -150,7 +148,7 @@ fn configuration(
     caps: &wgpu::SurfaceCapabilities,
     w: u32,
     h: u32,
-    requested_alpha: Option<wgpu::CompositeAlphaMode>,
+    alpha_mode: wgpu::CompositeAlphaMode,
 ) -> Result<wgpu::SurfaceConfiguration> {
     let format = [
         wgpu::TextureFormat::Bgra8Unorm,
@@ -159,37 +157,16 @@ fn configuration(
     .into_iter()
     .find(|f| caps.formats.contains(f))
     .ok_or_else(|| (-8, "surface has no non-sRGB UNORM format".into()))?;
-    let alpha_mode = if let Some(requested) = requested_alpha {
-        if !caps.alpha_modes.contains(&requested) {
-            return fail(-8, "requested surface alpha mode unavailable");
-        }
-        requested
-    } else if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-        wgpu::CompositeAlphaMode::Opaque
-    } else if cfg!(target_os = "android")
-        && caps
-            .alpha_modes
-            .contains(&wgpu::CompositeAlphaMode::Inherit)
-    {
-        // Android Vulkan surfaces (VK_KHR_android_surface / SurfaceFlinger) commonly
-        // advertise INHERIT rather than OPAQUE; opacity is controlled by the native window.
-        wgpu::CompositeAlphaMode::Inherit
-    } else {
-        return fail(
-            -8,
-            format!(
-                "surface does not support opaque FIFO render attachments (alpha={:?} present={:?} usages={:?})",
-                caps.alpha_modes, caps.present_modes, caps.usages
-            ),
-        );
-    };
+    if !caps.alpha_modes.contains(&alpha_mode) {
+        return fail(-8, "requested surface alpha mode unavailable");
+    }
     if !caps.present_modes.contains(&wgpu::PresentMode::Fifo)
         || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
     {
         return fail(
             -8,
             format!(
-                "surface does not support opaque FIFO render attachments (alpha={:?} present={:?} usages={:?})",
+                "surface does not support FIFO render attachments (alpha={:?} present={:?} usages={:?})",
                 caps.alpha_modes, caps.present_modes, caps.usages
             ),
         );
@@ -305,8 +282,7 @@ impl WindowSurface {
         h: u32,
         b: &[u8],
     ) -> Result<Self> {
-        let mut legacy = [0; 32];
-        let (b, alpha) = normalize_window_descriptor(b, &mut legacy)?;
+        let alpha = window_descriptor_alpha(b)?;
         #[cfg(target_os = "macos")]
         {
             let pointer = appkit_pointer(b)?;
@@ -407,7 +383,7 @@ impl WindowSurface {
         }
         #[cfg(target_os = "linux")]
         {
-            let platform = if b.len() >= 8 { u32at(b, 4) } else { 0 };
+            let platform = u32at(b, 4);
             let target = match platform {
                 4 => {
                     let (window, display) = xlib_handles(b)?;
@@ -463,75 +439,149 @@ impl WindowSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn window_descriptor(platform: u32, object: u64, display: u64) -> [u8; WINDOW_DESCRIPTOR_SIZE] {
+        let mut b = [0; WINDOW_DESCRIPTOR_SIZE];
+        b[..4].copy_from_slice(&2u32.to_le_bytes());
+        b[4..8].copy_from_slice(&platform.to_le_bytes());
+        b[8..16].copy_from_slice(&object.to_le_bytes());
+        b[16..24].copy_from_slice(&display.to_le_bytes());
+        b[28] = 1;
+        b
+    }
+
     #[test]
     fn appkit_handle_validation_without_display() {
-        let mut b = 1u32.to_le_bytes().to_vec();
-        b.extend(1u32.to_le_bytes());
-        b.extend(1234u64.to_le_bytes());
-        b.resize(32, 0);
+        let b = window_descriptor(1, 1234, 0);
         assert_eq!(appkit_pointer(&b).unwrap(), 1234);
-        for offset in [0, 4, 8, 16, 24] {
-            let mut invalid = b.clone();
-            invalid[offset] = if offset == 0 || offset == 4 || offset == 8 {
-                0
-            } else {
-                1
-            };
-            if offset == 8 {
-                invalid[8..16].fill(0);
-            }
-            assert_eq!(appkit_pointer(&invalid).unwrap_err().0, -7);
-        }
-        assert_eq!(appkit_pointer(&b[..31]).unwrap_err().0, -7);
+        assert_eq!(
+            appkit_pointer(&window_descriptor(2, 1234, 0))
+                .unwrap_err()
+                .0,
+            -7
+        );
+        assert_eq!(
+            appkit_pointer(&window_descriptor(1, 0, 0)).unwrap_err().0,
+            -7
+        );
+        assert_eq!(
+            appkit_pointer(&window_descriptor(1, 1234, 1))
+                .unwrap_err()
+                .0,
+            -7
+        );
         println!(
             "{}",
-            r#"W0A_CHECK {"check":"window_handle_validation","status":"pass","cases":7,"display_attached":false}"#
+            r#"W0A_CHECK {"check":"window_handle_validation","status":"pass","cases":4,"display_attached":false}"#
         );
     }
+
     #[test]
-    fn android_handle_validation_without_display() {
-        let mut b = 1u32.to_le_bytes().to_vec();
-        b.extend(3u32.to_le_bytes());
-        b.extend(0x1234_5678u64.to_le_bytes());
-        b.resize(32, 0);
-        assert_eq!(android_pointer(&b).unwrap(), 0x1234_5678);
-        // AppKit descriptor must reject Android platform tag and vice versa.
-        assert_eq!(appkit_pointer(&b).unwrap_err().0, -7);
-        for offset in [0, 4, 8, 16, 24] {
-            let mut invalid = b.clone();
-            invalid[offset] = if offset == 0 || offset == 4 || offset == 8 {
-                0
-            } else {
-                1
-            };
-            if offset == 8 {
-                invalid[8..16].fill(0);
-            }
-            assert_eq!(android_pointer(&invalid).unwrap_err().0, -7);
+    fn android_and_uikit_handle_validation_without_display() {
+        for (platform, parse) in [
+            (3, android_pointer as fn(&[u8]) -> Result<usize>),
+            (2, uikit_pointer),
+        ] {
+            assert_eq!(
+                parse(&window_descriptor(platform, 0x1234_5678, 0)).unwrap(),
+                0x1234_5678
+            );
+            assert_eq!(
+                parse(&window_descriptor(1, 0x1234_5678, 0)).unwrap_err().0,
+                -7
+            );
+            assert_eq!(parse(&window_descriptor(platform, 0, 0)).unwrap_err().0, -7);
+            assert_eq!(
+                parse(&window_descriptor(platform, 0x1234_5678, 1))
+                    .unwrap_err()
+                    .0,
+                -7
+            );
         }
-        assert_eq!(android_pointer(&b[..31]).unwrap_err().0, -7);
     }
+
     #[test]
     fn win32_handle_validation_without_display() {
-        let mut b = 1u32.to_le_bytes().to_vec();
-        b.extend(6u32.to_le_bytes());
-        b.extend(0x0001_0203u64.to_le_bytes());
-        b.extend(0x0040_0000u64.to_le_bytes());
-        b.resize(32, 0);
+        let b = window_descriptor(6, 0x0001_0203, 0x0040_0000);
         assert_eq!(win32_handles(&b).unwrap(), (0x0001_0203, Some(0x0040_0000)));
-        let mut zero_hinst = b.clone();
-        zero_hinst[16..24].fill(0);
-        assert_eq!(win32_handles(&zero_hinst).unwrap(), (0x0001_0203, None));
-        for offset in [0, 4, 8, 24] {
-            let mut invalid = b.clone();
-            invalid[offset] = if offset == 24 { 1 } else { 0 };
-            if offset == 8 {
-                invalid[8..16].fill(0);
-            }
-            assert_eq!(win32_handles(&invalid).unwrap_err().0, -7);
-        }
-        assert_eq!(win32_handles(&b[..31]).unwrap_err().0, -7);
+        assert_eq!(
+            win32_handles(&window_descriptor(6, 0x0001_0203, 0)).unwrap(),
+            (0x0001_0203, None)
+        );
+        assert_eq!(
+            win32_handles(&window_descriptor(1, 0x0001_0203, 0))
+                .unwrap_err()
+                .0,
+            -7
+        );
+        assert_eq!(
+            win32_handles(&window_descriptor(6, 0, 0)).unwrap_err().0,
+            -7
+        );
     }
+
+    #[test]
+    fn win32_handle_width() {
+        let max = u64::from(u32::MAX);
+        let mut b = window_descriptor(6, max, max);
+        b[24] = 2;
+        b[28] = 255;
+        assert_eq!(
+            window_descriptor_alpha(&b).unwrap(),
+            wgpu::CompositeAlphaMode::PostMultiplied
+        );
+        assert_eq!(
+            win32_handles_for_pointer::<u32>(&b).unwrap(),
+            (u32::MAX, Some(u32::MAX))
+        );
+        assert_eq!(
+            win32_handles(&b).unwrap(),
+            (u32::MAX as isize, Some(u32::MAX as isize))
+        );
+        for (hwnd, hinstance) in [(max + 1, max), (max, max + 1)] {
+            assert_eq!(
+                win32_handles_for_pointer::<u32>(&window_descriptor(6, hwnd, hinstance))
+                    .unwrap_err()
+                    .0,
+                -7
+            );
+        }
+        let high_bit = 0x8000_0000_0000_0001u64;
+        let high = window_descriptor(6, high_bit, high_bit);
+        if usize::BITS == 64 {
+            assert_eq!(
+                win32_handles(&high).unwrap(),
+                (high_bit as isize, Some(high_bit as isize))
+            );
+        } else {
+            assert_eq!(win32_handles(&high).unwrap_err().0, -7);
+        }
+    }
+
+    #[test]
+    fn window_descriptor_validates_version_size_alpha_slot_and_reserved_bytes() {
+        let b = window_descriptor(1, 1234, 0);
+        assert_eq!(appkit_pointer(&b[..39]).unwrap_err().0, -7);
+        let mut version_one = b;
+        version_one[0] = 1;
+        version_one[28] = 0;
+        assert_eq!(appkit_pointer(&version_one[..32]).unwrap_err().0, -7);
+        assert_eq!(appkit_pointer(&version_one).unwrap_err().0, -7);
+
+        for (offset, value) in [
+            (24, 3),
+            (28, 0),
+            (29, 1),
+            (30, 1),
+            (31, 1),
+            (32, 1),
+            (39, 1),
+        ] {
+            let mut invalid = b;
+            invalid[offset] = value;
+            assert_eq!(appkit_pointer(&invalid).unwrap_err().0, -7);
+        }
+    }
+
     #[test]
     fn opaque_unorm_configuration_without_display() {
         let mut caps = wgpu::SurfaceCapabilities {
@@ -544,16 +594,26 @@ mod tests {
             alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
         };
-        let c = configuration(&caps, 320, 200, None).unwrap();
+        let c = configuration(&caps, 320, 200, wgpu::CompositeAlphaMode::Opaque).unwrap();
         assert_eq!(c.format, wgpu::TextureFormat::Bgra8Unorm);
         assert_eq!(c.width, 320);
         assert_eq!(c.height, 200);
         assert_eq!(c.alpha_mode, wgpu::CompositeAlphaMode::Opaque);
         caps.formats = vec![wgpu::TextureFormat::Bgra8UnormSrgb];
-        assert_eq!(configuration(&caps, 1, 1, None).unwrap_err().0, -8);
+        assert_eq!(
+            configuration(&caps, 1, 1, wgpu::CompositeAlphaMode::Opaque)
+                .unwrap_err()
+                .0,
+            -8
+        );
         caps.formats = vec![wgpu::TextureFormat::Rgba8Unorm];
         caps.alpha_modes.clear();
-        assert_eq!(configuration(&caps, 1, 1, None).unwrap_err().0, -8);
+        assert_eq!(
+            configuration(&caps, 1, 1, wgpu::CompositeAlphaMode::Opaque)
+                .unwrap_err()
+                .0,
+            -8
+        );
         println!(
             "{}",
             r#"W0A_CHECK {"check":"window_configuration_policy","status":"pass","cases":3,"display_attached":false}"#
@@ -568,12 +628,10 @@ mod tests {
             alpha_modes: vec![PreMultiplied],
             ..Default::default()
         };
-        let config = configuration(&caps, 1, 1, Some(PreMultiplied)).unwrap();
+        let config = configuration(&caps, 1, 1, PreMultiplied).unwrap();
         assert_eq!(config.alpha_mode, PreMultiplied);
         assert_eq!(
-            configuration(&caps, 1, 1, Some(PostMultiplied))
-                .unwrap_err()
-                .0,
+            configuration(&caps, 1, 1, PostMultiplied).unwrap_err().0,
             -8
         );
     }
@@ -596,70 +654,62 @@ mod tests {
         );
     }
     #[test]
-    fn linux_xlib_and_wayland_handles_32b_and_40b() {
-        let mut x32 = 1u32.to_le_bytes().to_vec();
-        x32.extend(4u32.to_le_bytes());
-        x32.extend(0x0040_0001u64.to_le_bytes());
-        x32.extend(0x7f00_1234u64.to_le_bytes());
-        x32.resize(32, 0);
-        assert_eq!(xlib_handles(&x32).unwrap(), (0x0040_0001, 0x7f00_1234));
-        assert_eq!(wayland_handles(&x32).unwrap_err().0, -7);
-        let mut bad_disp = x32.clone();
-        bad_disp[16..24].fill(0);
-        assert_eq!(xlib_handles(&bad_disp).unwrap_err().0, -7);
-        let mut x40 = 2u32.to_le_bytes().to_vec();
-        x40.extend(4u32.to_le_bytes());
-        x40.extend(0x0040_0002u64.to_le_bytes());
-        x40.extend(0x7f00_5678u64.to_le_bytes());
-        x40.extend(1u32.to_le_bytes());
-        x40.extend(2u32.to_le_bytes());
-        x40.extend(0u64.to_le_bytes());
-        let mut legacy = [0xffu8; 32];
-        let (norm, alpha) = normalize_window_descriptor(&x40, &mut legacy).unwrap();
-        assert_eq!(alpha, Some(wgpu::CompositeAlphaMode::PreMultiplied));
-        assert_eq!(xlib_handles(norm).unwrap(), (0x0040_0002, 0x7f00_5678));
-        for mut desc in [x32, x40.clone()] {
-            desc[8..16].copy_from_slice(&(u64::from(u32::MAX) + 1).to_le_bytes());
-            let (b, _) = normalize_window_descriptor(&desc, &mut legacy).unwrap();
-            assert_eq!(xlib_handles_for_xid::<u32>(b).unwrap_err().0, -7);
-            if std::ffi::c_ulong::BITS == 32 {
-                assert_eq!(xlib_handles(b).unwrap_err().0, -7);
-            }
+    fn linux_xlib_and_wayland_handles() {
+        let max = u64::from(u32::MAX);
+        let mut xlib = window_descriptor(4, max, 0x7f00_5678);
+        xlib[24] = 1;
+        xlib[28] = 2;
+        assert_eq!(
+            window_descriptor_alpha(&xlib).unwrap(),
+            wgpu::CompositeAlphaMode::PreMultiplied
+        );
+        assert_eq!(xlib_handles(&xlib).unwrap(), (u32::MAX.into(), 0x7f00_5678));
+        assert_eq!(
+            xlib_handles_for_xid::<u32, usize>(&xlib).unwrap().0,
+            u32::MAX
+        );
+        assert_eq!(
+            xlib_handles(&window_descriptor(4, max, 0)).unwrap_err().0,
+            -7
+        );
+        let overflow_xid = window_descriptor(4, max + 1, 0x7f00_5678);
+        assert_eq!(
+            xlib_handles_for_xid::<u32, usize>(&overflow_xid)
+                .unwrap_err()
+                .0,
+            -7
+        );
+        if std::ffi::c_ulong::BITS == 32 {
+            assert_eq!(xlib_handles(&overflow_xid).unwrap_err().0, -7);
         }
-        for offset in [24, 32, 39] {
-            let mut bad = x40.clone();
-            bad[offset] = 3;
-            assert_eq!(
-                normalize_window_descriptor(&bad, &mut legacy)
-                    .unwrap_err()
-                    .0,
-                -7
-            );
-        }
-        let mut w32 = 1u32.to_le_bytes().to_vec();
-        w32.extend(5u32.to_le_bytes());
-        w32.extend(0x1000_2000u64.to_le_bytes());
-        w32.extend(0x3000_4000u64.to_le_bytes());
-        w32.resize(32, 0);
-        assert_eq!(wayland_handles(&w32).unwrap(), (0x1000_2000, 0x3000_4000));
-        assert_eq!(xlib_handles(&w32).unwrap_err().0, -7);
-        let mut w40 = 2u32.to_le_bytes().to_vec();
-        w40.extend(5u32.to_le_bytes());
-        w40.extend(0x1000_2001u64.to_le_bytes());
-        w40.extend(0x3000_4001u64.to_le_bytes());
-        w40.extend(0u32.to_le_bytes());
-        w40.extend(1u32.to_le_bytes());
-        w40.extend(0u64.to_le_bytes());
-        let (norm_w, alpha_w) = normalize_window_descriptor(&w40, &mut legacy).unwrap();
-        assert_eq!(alpha_w, Some(wgpu::CompositeAlphaMode::Opaque));
-        assert_eq!(wayland_handles(norm_w).unwrap(), (0x1000_2001, 0x3000_4001));
+        let overflow_display = window_descriptor(4, max, max + 1);
+        assert_eq!(
+            xlib_handles_for_xid::<u32, u32>(&overflow_display)
+                .unwrap_err()
+                .0,
+            -7
+        );
+
+        let wayland = window_descriptor(5, 0x1000_2001, 0x3000_4001);
+        assert_eq!(
+            window_descriptor_alpha(&wayland).unwrap(),
+            wgpu::CompositeAlphaMode::Opaque
+        );
+        assert_eq!(
+            wayland_handles(&wayland).unwrap(),
+            (0x1000_2001, 0x3000_4001)
+        );
+        assert_eq!(wayland_handles(&xlib).unwrap_err().0, -7);
+        assert_eq!(xlib_handles(&wayland).unwrap_err().0, -7);
         for offset in [8, 16] {
-            let mut bad = w40.clone();
+            let mut bad = wayland;
             bad[offset..offset + 8].fill(0);
-            let (b, _) = normalize_window_descriptor(&bad, &mut legacy).unwrap();
-            assert_eq!(wayland_handles(b).unwrap_err().0, -7);
+            assert_eq!(wayland_handles(&bad).unwrap_err().0, -7);
+            bad[offset..offset + 8].copy_from_slice(&(max + 1).to_le_bytes());
+            assert_eq!(wayland_handles_for_pointer::<u32>(&bad).unwrap_err().0, -7);
         }
     }
+
     #[test]
     fn layout2_inherit_only_alpha_returns_minus_8() {
         let caps = wgpu::SurfaceCapabilities {
@@ -670,7 +720,7 @@ mod tests {
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
         };
         assert_eq!(
-            configuration(&caps, 320, 200, Some(wgpu::CompositeAlphaMode::Opaque))
+            configuration(&caps, 320, 200, wgpu::CompositeAlphaMode::Opaque)
                 .unwrap_err()
                 .0,
             -8
