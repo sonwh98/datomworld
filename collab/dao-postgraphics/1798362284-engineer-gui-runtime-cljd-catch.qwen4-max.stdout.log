@@ -1,0 +1,61 @@
+All checks pass. `runtime.cljc` has exactly one reader conditional (now `:cljd Object` first), no `#?@` splicing forms, and the CLJD lane prerequisites (`pubspec.yaml`, `mise.toml`) are present. The new test ns is auto-discovered (no `.edn` registration needed).
+
+I have everything I can verify without a compiler. Here is the handback.
+
+---
+
+## Verification limit (read first)
+
+This session has **no execution tool** — `run_shell_command` and `monitor` are both turned off, and the project's `verify-clj-refactor-without-compiler` skill explicitly rules out delegating to a subagent for shell access. **I did not run any tests or compile anything.** Per the `collab-prompt-dispatch` standing rule ("never claim a run that did not happen"), the pass/fail counts below are *not* reported as results; instead I give the exact commands to run and the expected outcome. Everything else was verified by reading + anchored-regex checks.
+
+## 1. Files modified
+
+**`src/cljc/dao/gui/runtime.cljc`** — the `do-compile` catch-all (only reader conditional in the file). Changed catch type to `Object` and moved `:cljd` first:
+
+```diff
+-                              (catch #?(:clj Throwable
+-                                        :cljs :default
+-                                        :cljd Exception)
++                              (catch #?(:cljd Object
++                                        :clj Throwable
++                                        :cljs :default)
+                                      e
+                                 {:error e})
+```
+
+Per-host selection after the fix: JVM → `Throwable` (unchanged), CLJS → `:default` (unchanged), CLJD → `Object` (was effectively `Throwable`/broken because `:clj` preceded `:cljd`). Delimiter-preserving token swap; file balance unchanged (tail `}))))` intact).
+
+**`test/dao/gui/runtime_cljd_test.cljc`** (new) — ns `dao.gui.runtime-cljd-test`, mirroring the existing `compiler_cljd_test.cljc` precedent (`#?(:cljd (deftest …))`). Two CLJD-gated regression tests:
+- `on-error-receives-ex-info-on-cljd` — root `ex-info` is routed to `:on-error` (message preserved), and bubbles out of the scheduled task when no `:on-error` (`thrown-with-msg? Object`, the exact shape used at `interaction_test.cljc:216`).
+- `re-entrant-mutation-ex-info-caught-and-recovery-on-cljd` — a compile-time mutation's guard `ex-info` is caught, `:on-error` fires once, exactly one follow-up compile is queued, and it renders the updated atom value (`[1]`). Mirrors the JVM `re-entrant-mutation-schedules-follow-up-compile`.
+
+These are CLJD-only because the JVM already covers the scenarios in `runtime_test.clj`; the gap was CLJD. On JVM/node the `#?(:cljd …)` forms are excluded, so the ns loads with 0 tests there. No existing test was touched or weakened. No changes to `native/jolt-wgpu/`.
+
+## 2. Test commands (NOT run — no shell this session)
+
+Run in the worktree, foreground, after `export PATH="$HOME/.local/bin:$PATH"; eval "$(mise env -s bash)"`:
+
+```bash
+# CLJD regression lane (compiles dao.gui.runtime transitively + runs the 2 new tests)
+bb src/dev/cljd_agg.clj --only dao.gui.runtime-cljd-test
+
+# Direct proof dao.gui.runtime compiles to Dart (library emit, no test needed)
+clojure -M:clojuredart:cljd compile dao.gui.runtime
+
+# JVM: existing suite must stay green (9 deftests; :clj Throwable still selected)
+clojure -M:test -n dao.gui.runtime-test
+
+# JVM: new ns loads cleanly (0 tests on JVM by design)
+clojure -M:test -n dao.gui.runtime-cljd-test
+```
+
+Expected (reasoning, not measured): JVM `dao.gui.runtime-test` unchanged/green because JVM still selects `:clj Throwable`; the two CLJD tests pass with `Object` and would fail (or fail to compile) against the old `:cljd Exception`/`:clj`-first form. Node lane is unaffected (no node tests for this ns; CLJS still selects `:default`).
+
+## 3. Findings
+
+- **`runtime.cljc` ordering sweep:** exactly one reader conditional exists (the catch); no other `:cljd`-after-`:clj` forms and no `#?@` splicing. Invariant now satisfied for the whole file.
+- **Static verification of the new test:** anchored paren counts with negative controls confirmed the deep closers are *exactly* 8 (`((first @scheduler-calls))))))))`), 6 (`…updated atom value"))))))`), and 6 (`…(first @errors))))))`); `compiler/read-atom` (compiler.cljc:30) and `runtime/create-runtime` are public and portable. This is hand-review, **not** compiled-green.
+- **Out-of-scope invariant violations observed** (left untouched to keep the diff scoped): `:clj` precedes `:cljd` at `compiler.cljc:1594` (`:clj Exception … :cljd Object`), `compiler.cljc:2373` (`:clj clojure.lang.ArityException … :cljd Object`), `interaction_test.cljc:185` and `:216`. Per the stated invariant these should be reordered too; I could not compile to confirm live impact (they may currently resolve on CLJD), so flagging for a follow-up rather than asserting breakage.
+- **CLJD test behavior note:** `cljd_agg.clj --only` treats a ns whose deftests are all reader-excluded as JVM-only (compiled to a library, skipped, non-fatal). The new ns is the inverse — CLJD-only — so it emits a Dart test file on the CLJD lane and 0 tests on JVM, exactly like `compiler_cljd_test.cljc`.
+
+Changes are left uncommitted in the worktree for review, as instructed.
