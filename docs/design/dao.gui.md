@@ -1,5 +1,7 @@
 # Design: `dao.gui`
 
+> **Status / alignment (Phase A reconciliation, 2026-12-27):** This document is the historical **v1** specification and is preserved for provenance. Under the definitive [`dao.star.v3.md`](./dao.star.v3.md) and [`dao.postgraphics.v11.md`](./dao.postgraphics.v11.md), semantic `dao.gui` is the **shared cross-peer boundary** observed independently by `dao.postgraphics` (Peer View A) and `dao.html` (Peer View B). The measured Layer 1 `dao.postgraphics` **World** (`:world`) supersedes the flat `:frame` op program described here for visual compilation; physical render targets and persistent-target GPU metadata are owned strictly below Layer 1 by `yang.postgraphics.*` and `dao.nao.wgpu`. Host **function/closure components are strictly local to a compiler invocation** and are *not* portable across `dao.stream`; portable forms carry data, component addresses, or admissible VM representations per [`datom.world.abi.md`](./datom.world.abi.md). The v1 flat-frame, translate-only, and Flutter-terminal descriptions below remain valid only as the historical v1 implementation profile / migration provenance.
+
 ## Summary
 
 `dao.gui` is an **immediate-mode hiccup compiler**. It is a pure function
