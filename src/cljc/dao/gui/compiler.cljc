@@ -129,7 +129,8 @@
    name when available, otherwise a generic placeholder.
    Prefer attaching {:name \"...\"} via metadata for stable, portable names."
   [f]
-  #?(:clj (let [s (str f)
+  #?(:cljd "anonymous-fn"
+     :clj (let [s (str f)
                 s (str/replace s #"@[0-9a-fA-F]+$" "")
                 parts (str/split s #"\$")]
             (if (>= (count parts) 2)
@@ -139,8 +140,7 @@
                      "/"
                      (str/replace name-part "_" "-")))
               s))
-     :cljs (let [n (.-name f)] (if (and n (not= "" n)) n "anonymous-fn"))
-     :cljd "anonymous-fn"))
+     :cljs (let [n (.-name f)] (if (and n (not= "" n)) n "anonymous-fn"))))
 
 
 (defn- resolve-child-placements
@@ -369,12 +369,12 @@
                        :else (let [sx (if scale (first scale) 1)
                                    sy (if scale (second scale) 1)
                                    r (or rotate 0)
-                                   c #?(:clj (java.lang.Math/cos r)
-                                        :cljs (.cos js/Math r)
-                                        :cljd (math/cos r))
-                                   s #?(:clj (java.lang.Math/sin r)
-                                        :cljs (.sin js/Math r)
-                                        :cljd (math/sin r))
+                                   c #?(:cljd (math/cos r)
+                                        :clj (java.lang.Math/cos r)
+                                        :cljs (.cos js/Math r))
+                                   s #?(:cljd (math/sin r)
+                                        :clj (java.lang.Math/sin r)
+                                        :cljs (.sin js/Math r))
                                    [tx ty] (or translate [0 0])]
                                (map (fn [[x y]]
                                       (let [x (* x sx)
@@ -1539,11 +1539,11 @@
    of args. We catch narrowly so a real exception from the root's body
    (not the call shape) propagates through the fallback path."
   [e]
-  #?(:clj (instance? clojure.lang.ArityException e)
+  #?(:cljd (instance? NoSuchMethodError e)
      :cljs (and (instance? js/Error e)
                 (some? (.-message e))
                 (boolean (re-find #"Invalid arity" (.-message e))))
-     :cljd (instance? NoSuchMethodError e)))
+     :clj (instance? clojure.lang.ArityException e)))
 
 
 (defn- resolve-root-mode
@@ -1591,7 +1591,7 @@
        (try
          (let [world (compile-world form props db capabilities opts)]
            {:world world :cache-out @cache :diagnostics @diagnostics})
-         (catch #?(:clj Exception :cljs :default :cljd Object :jolt Exception) e
+         (catch #?(:cljd Object :clj Exception :cljs :default :jolt Exception) e
            {:world (compile-world nil nil nil {}) :cache-out (or cache-in {})
             :diagnostics (conj @diagnostics
                                (merge {:diagnostic/kind :dao.gui/component-exception
@@ -2356,28 +2356,28 @@
 (defn measure-layout
   "Evaluate a GUI root once and retain its measured flow and overlay contributions."
   [root-form props snapshot capabilities]
-   (binding [*snapshot* snapshot
-             *capabilities* capabilities
-             *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
-             *evaluation-path* []
-             *current-context* {::emit-world? true}]
-     (let [ctx {::emit-world? true, :translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
-           constraints {:min-width 0, :max-width :unbounded,
-                        :min-height 0, :max-height :unbounded}
-           result
-           (case (resolve-root-mode root-form props)
-             :root-non-fn (compile-node root-form constraints ctx)
-             :root-with-props (compile-node [root-form props] constraints ctx)
-             :root-without-props (compile-node [root-form] constraints ctx)
-             :root-fallback (try (compile-node [root-form nil] constraints ctx)
-                                 (catch #?(:clj clojure.lang.ArityException
-                                           :cljs :default
-                                           :cljd Object)
-                                        e
-                                   (if (arity-mismatch? e)
-                                     (compile-node [root-form] constraints ctx)
-                                     (throw e)))))]
-       result)))
+  (binding [*snapshot* snapshot
+            *capabilities* capabilities
+            *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
+            *evaluation-path* []
+            *current-context* {::emit-world? true}]
+    (let [ctx {::emit-world? true, :translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+          constraints {:min-width 0, :max-width :unbounded,
+                       :min-height 0, :max-height :unbounded}
+          result
+          (case (resolve-root-mode root-form props)
+            :root-non-fn (compile-node root-form constraints ctx)
+            :root-with-props (compile-node [root-form props] constraints ctx)
+            :root-without-props (compile-node [root-form] constraints ctx)
+            :root-fallback (try (compile-node [root-form nil] constraints ctx)
+                                (catch #?(:cljd Object
+                                          :clj clojure.lang.ArityException
+                                          :cljs :default)
+                                       e
+                                  (if (arity-mismatch? e)
+                                    (compile-node [root-form] constraints ctx)
+                                    (throw e)))))]
+      result)))
 
 
 (defn compile-world
@@ -2401,49 +2401,49 @@
    (compile-world root-form props snapshot capabilities {}))
   ([root-form props snapshot capabilities opts]
    (let [result (measure-layout root-form props snapshot capabilities)
-           root-addr (or (:world opts) (get opts pgw/world-key) :root/gui)
-           frame (or (:frame opts) 0)
-           profile-addr (or (:profile opts) (get opts pgw/profile-key) :profile/gui)
-           clocks (or (:clocks opts)
-                      {:master :clock/app
-                       :anchor-us 0
-                       :clock/app {:tick frame :hz 60}})
-           w (max 1 (:width result 0))
-           h (max 1 (:height result 0))
-           space-opts (:space opts)
-           space {:id (or (:id space-opts) :space/gui)
-                  :units (or (:units space-opts) :dp)
-                  :origin (or (:origin space-opts) :top-left)
-                  :extent (or (:extent space-opts)
-                              (let [v (:viewport-size capabilities)]
-                                (when (and (vector? v) (= 2 (count v))
-                                           (every? #(and (number? %) (pos? %) (< % ##Inf)) v)) v))
-                              [w h])}
-           st (world-emitter-state root-addr)
-           [st flow-children] (world-lower-ops st (:flow result))
-           [st overlay-children] (world-lower-ops st (:overlay result))
-           [st root-children]
-           (if (seq overlay-children)
-             (let [overlay-node {:id :overlay
-                                 :op/kind :ui/group
-                                 :children overlay-children}]
-               [(world-add-node st overlay-node)
-                (conj flow-children [root-addr :overlay])])
-             [st flow-children])
-           root-node (cond-> {:id :root
-                              :op/kind :ui/group}
-                       (seq root-children) (assoc :children root-children))
-           st (world-add-node st root-node)]
-       {pgw/world-key root-addr
-        :frame frame
-        pgw/profile-key profile-addr
-        :clocks clocks
-        :space space
-        :roots [:root]
-        :nodes (:nodes st)
-        :definitions (vec (sort-by (fn [k] (str (namespace k) "/" (name k)))
-                                   (:definitions st)))
-        :source (or (:source opts) :dao.gui/compiler)})))
+         root-addr (or (:world opts) (get opts pgw/world-key) :root/gui)
+         frame (or (:frame opts) 0)
+         profile-addr (or (:profile opts) (get opts pgw/profile-key) :profile/gui)
+         clocks (or (:clocks opts)
+                    {:master :clock/app
+                     :anchor-us 0
+                     :clock/app {:tick frame :hz 60}})
+         w (max 1 (:width result 0))
+         h (max 1 (:height result 0))
+         space-opts (:space opts)
+         space {:id (or (:id space-opts) :space/gui)
+                :units (or (:units space-opts) :dp)
+                :origin (or (:origin space-opts) :top-left)
+                :extent (or (:extent space-opts)
+                            (let [v (:viewport-size capabilities)]
+                              (when (and (vector? v) (= 2 (count v))
+                                         (every? #(and (number? %) (pos? %) (< % ##Inf)) v)) v))
+                            [w h])}
+         st (world-emitter-state root-addr)
+         [st flow-children] (world-lower-ops st (:flow result))
+         [st overlay-children] (world-lower-ops st (:overlay result))
+         [st root-children]
+         (if (seq overlay-children)
+           (let [overlay-node {:id :overlay
+                               :op/kind :ui/group
+                               :children overlay-children}]
+             [(world-add-node st overlay-node)
+              (conj flow-children [root-addr :overlay])])
+           [st flow-children])
+         root-node (cond-> {:id :root
+                            :op/kind :ui/group}
+                     (seq root-children) (assoc :children root-children))
+         st (world-add-node st root-node)]
+     {pgw/world-key root-addr
+      :frame frame
+      pgw/profile-key profile-addr
+      :clocks clocks
+      :space space
+      :roots [:root]
+      :nodes (:nodes st)
+      :definitions (vec (sort-by (fn [k] (str (namespace k) "/" (name k)))
+                                 (:definitions st)))
+      :source (or (:source opts) :dao.gui/compiler)})))
 
 
 (defn compile-ui

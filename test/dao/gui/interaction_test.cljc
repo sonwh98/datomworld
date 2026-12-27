@@ -182,7 +182,7 @@
   [root caps]
   (try (gui/compile-ui root nil nil caps)
        nil
-       (catch #?(:clj clojure.lang.ExceptionInfo :cljs :default :cljd Object
+       (catch #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs :default
                  :jolt Exception) e
          (ex-data e))))
 
@@ -197,7 +197,7 @@
              (:diagnostic/kind (compile-error root {}))))
       (is (contains? (metadata-by-node (compile-tree root)) ::button)))
     (let [scaled (plan/project (compile-tree [:transform {:scale [2 3]} button])
-                                       capabilities)]
+                               capabilities)]
       (is (= 4 (count (get-in scaled [:geometry-report 0 :regions 0 :quad])))))
     (let [rotated [:transform {:rotate 0.5}
                    [:clip {:width 40, :height 30}
@@ -208,16 +208,16 @@
                                             :width 40, :height 30, :offset [0 0]}
                                [:rect {:width 50, :height 60}]]]
           frame (plan/project (compile-tree [:stack rotated transformed-scroll])
-                                      capabilities)]
+                              capabilities)]
       (is (= [::rotated ::transformed-scroll] (mapv :node-id (:geometry-report frame))))
       (let [quad (get-in frame [:geometry-report 0 :regions 0 :quad])]
         (is (not= (get-in quad [0 1]) (get-in quad [1 1]))))
       (doseq [version [1 2 3 4 5]]
-        (is (thrown-with-msg? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error
-                                 :cljd Object :jolt Exception)
+        (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error
+                                 :jolt Exception)
                               #"clip/push-rect requires translate-only ancestry"
               (plan/project (compile-tree rotated)
-                                    (assoc capabilities :postgraphics/version version)))))
+                            (assoc capabilities :postgraphics/version version)))))
       (is (every? #(= 4 (count (get-in % [:regions 0 :quad])))
                   (:geometry-report frame))))
     (is (= :duplicate-recognizer

@@ -93,13 +93,13 @@
                 (if (= 1 len)
                   true
                   (if (= 2 len)
-                    #?(:clj (and
-                              (Character/isHighSurrogate (.charAt ^String s 0))
-                              (Character/isLowSurrogate (.charAt ^String s 1)))
+                    #?(:cljd (and (<= 0xD800 (.codeUnitAt ^String s 0) 0xDBFF)
+                                  (<= 0xDC00 (.codeUnitAt ^String s 1) 0xDFFF))
                        :cljs (and (<= 0xD800 (.charCodeAt s 0) 0xDBFF)
                                   (<= 0xDC00 (.charCodeAt s 1) 0xDFFF))
-                       :cljd (and (<= 0xD800 (.codeUnitAt ^String s 0) 0xDBFF)
-                                  (<= 0xDC00 (.codeUnitAt ^String s 1) 0xDFFF))
+                       :clj (and
+                              (Character/isHighSurrogate (.charAt ^String s 0))
+                              (Character/isLowSurrogate (.charAt ^String s 1)))
                        :default (and
                                   (<= 0xD800 (.codeUnitAt ^String s 0) 0xDBFF)
                                   (<= 0xDC00 (.codeUnitAt ^String s 1) 0xDFFF)))
