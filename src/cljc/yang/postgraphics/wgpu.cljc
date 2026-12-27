@@ -232,6 +232,8 @@
         :path (ui/draw-vertices (assoc value :op/kind :draw/path))
         :indices (packing/index-upload value)
         :glyphs (text/layout-text-runs value)
+        :draw2d-programs (do (check (and (nil? value) (nil? options)) :draw2d-programs)
+                             (ui/slice-programs))
         :asset value
         (check false :member-kind))])
 
