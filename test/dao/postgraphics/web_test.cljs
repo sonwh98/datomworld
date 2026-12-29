@@ -68,6 +68,16 @@
     {:canvas canvas, :calls calls}))
 
 
+(defn- zeroed-bytes?
+  [^js data]
+  (let [n (.-length data)]
+    (loop [i 0]
+      (cond
+        (>= i n) true
+        (zero? (aget data i)) (recur (inc i))
+        :else false))))
+
+
 (defn- mock-dom-container
   "Creates a minimal DOM container + ownerDocument for iframe platform-view tests."
   []
@@ -82,7 +92,7 @@
                    :blur (fn [] (swap! el assoc :focused? false))
                    :remove (fn []
                              (swap! el assoc :removed? true)
-                             (swap! children #(vec (remove (fn [c] (= el (.-_meta c))) %))))
+                             (swap! children #(vec (remove (fn [^js c] (= el (.-_meta c))) %))))
                    :_meta el}
               #js {:src #js {:get (fn [] (:src @el))
                              :set (fn [v] (swap! el assoc :src v))}
@@ -396,13 +406,22 @@
                          :attachment/gen 1 :focused? false} {})
       (is (false? (:focused? @(.-_meta ^js (first @children)))))
       ;; Frame without the platform-view hides the iframe, clears over-canvas, AND publishes geometry-report
-      (let [geom-before (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))]
+      (let [geom-before (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))
+            over-before (count @over-calls)]
         (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 20 20] :color [0 1 0 1]}])
         (#'web/tick! host)
-        (is (= "none" (.-display (.-style ^js (first @children)))))
-        (is (some #(= :clearRect (first %)) @over-calls))
-        (is (> (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))
-               geom-before)))
+        (let [clear-calls (subvec @over-calls over-before)
+              [op ^js img x y] (first clear-calls)]
+          (is (= "none" (.-display (.-style ^js (first @children)))))
+          (is (= 1 (count clear-calls))
+              "over-canvas receives a single transparent clear blit with no overlay draws")
+          (is (= [:putImageData 200 100 0 0 (* 200 100 4)]
+                 [op (some-> img .-width) (some-> img .-height) x y
+                  (some-> img .-data .-length)]))
+          (is (and (some? img) (zeroed-bytes? (.-data img)))
+              "over-canvas ImageData clear buffer is transparent [0 0 0 0] across all pixels")
+          (is (> (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))
+                 geom-before))))
       ;; 3D transforms, world-3d, and non-axis-aligned transforms refuse with :foreign-surface/unsupported
       (let [before-submits (count @submits)]
         (doseq [bad-frame [[{:op/kind :transform/push :rotate [0.5 0 0]}
@@ -714,12 +733,10 @@
 
 
 (deftest canvas2d-refuses-mesh-2d-and-instances-atomically-and-paints-phase3-styles
-  (testing "canvas2d-capabilities advertises :mesh-2d false and :instanced-2d false and host refuses with :wgpu/unsupported (-8)"
+  (testing "canvas2d-capabilities advertises :mesh-2d false, :instanced-2d false, and :stencil-clip true and host refuses with :wgpu/unsupported (-8)"
     (is (false? (:mesh-2d web/canvas2d-capabilities)))
     (is (false? (:instanced-2d web/canvas2d-capabilities)))
-    (is (true? (:mesh-2d web/webgpu-capabilities)))
-    (is (true? (:instanced-2d web/webgpu-capabilities)))
-    (is (true? (:stencil-clip web/webgpu-capabilities)))
+    (is (true? (:stencil-clip web/canvas2d-capabilities)))
     (let [{:keys [canvas calls]} (fake-canvas 100 100)
           frames (make-stream)
           signals (make-stream)
