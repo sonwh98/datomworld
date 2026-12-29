@@ -1,0 +1,5 @@
+**REQUEST_CHANGES**
+
+JVM and Jolt each passed 12 tests and 467 assertions, and `git diff --check` was clean. The count guards prevent the overflow before addition, and the oversized root leaf is rejected before its extents are scanned.
+
+**MAJOR — Admission and successful updates still preserve caller functions in untouched subtrees.** The new constructor strips extra top-level keys, but admission retains the original tree and updates reuse the sibling subtree. I added an `:extra-fn` to the right leaf of a 64-row index and updated row 0. The update succeeded, and both returned indexes still contained the function. Validate or canonicalize the full tree at the raw-input boundary before returning it as canonical EDN. Keep that step separate from warm path traversal, and add a regression for an extra key in an untouched sibling. [html.cljc:1023](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:1023), [html.cljc:1088](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:1088), [html_test.cljc:788](/Users/sto/workspace/datomworld-yang-html-1/test/yang/html_test.cljc:788)

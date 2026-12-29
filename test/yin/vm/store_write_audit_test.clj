@@ -333,6 +333,18 @@
    ;; its color and depth :store entries specify attachment store operations.
    "src/cljc/dao/postgraphics/canvas.cljc"
    {["segment" :map] 2}
+   ;; earth-moon batch demo: the presentation record is a pure value map
+   ;; (demo track), not a VM store write
+   "src/cljc/datomworld/demo/earth_moon_batch_core.cljc"
+   {["presentation" :map] 1}
+   ;; draw2d rename (c7f5d175d) + draw2d/scene lowering: the fragment and
+   ;; scene lowering tables construct their per-frame record/option maps as
+   ;; pure values (no VM store); detector treats the :map literals as sites
+   "src/cljc/yang/postgraphics/wgpu/draw2d.cljc"
+   {["lower-ui-fragment" :map] 1}
+   "src/cljc/yang/postgraphics/wgpu/scene.cljc"
+   {["lower-prototype-draw" :map] 1
+    ["lower-gltf-scene" :map] 1}
    ;; v11 Wave A landing: the World intern store is the content-addressing
    ;; Merkle table (`{address {::bytes ...}}`) threaded as a pure value —
    ;; not a VM program store. The detector conservatively treats any symbol

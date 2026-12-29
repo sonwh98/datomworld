@@ -38,14 +38,16 @@
    contract/clojure-id '[yang.call yrt.effect yrt.int clj clojure.core.impl clojure.core clj.ts]})
 
 
+;; Re-minted after clojure.core.impl gained clojure.set/intersection
+;; (a6cf25a3); dependent module and revision addresses move with it.
 (def ^:private module-pins
   '{yang.call :segment/blake3-ef21320944b651140c11dedebd8b443fb91d32f99678f9c274568fbe4d07eea4
     yrt.effect :segment/blake3-be28b1773d248e288a5a4347415ed0a15b485725931ad9102eaabcf589254a19
     yrt.int :segment/blake3-8fd992e384e0e8b897cc9fef6f780fa4940d82b5f771aad60e5042c84c507728
     clj :segment/blake3-78903e4442bfc6ae5e1ad430e11d6f43d416b6836369c8ba6db056898ccf9df7
-    clojure.core.impl :segment/blake3-b985b7a158746b0f487825c890741d14b6ae80dd81bf87ceee16aa85b71254a4
-    clojure.core :segment/blake3-cd4f4616373b7039d0c8f55f82cf2d1eb6098378c115e7b1c76ef01cf91fc8ce
-    clj.ts :segment/blake3-34fb98a50c1f2df972892b144b057f6cb5ae43e62b4826474923946b9e077ee0
+    clojure.core.impl :segment/blake3-9b1a3d3429791684cb01ec317caa5dc85461dcd0817e2608b0a226d98c801f13
+    clojure.core :segment/blake3-45f393db814463365d8500642f068f8b4027c906c3c76e43b145dfbd7096c879
+    clj.ts :segment/blake3-7c55d1411bc1c321834df27dc3e7daaab320b8fedfb5fe0a73a52f1d2942580c
     js :segment/blake3-79a8adf19f8de8d183701a4744a55ab92aaf2700cc3469237e32dada9bbd169b})
 
 
@@ -54,8 +56,8 @@
    {:descriptor-address :segment/blake3-c1fd7379bc04a2c6f5c0f531fcaf6c416ee6bbc2ca598d786b2df6f30c1a3c3d
     :runtime-address :segment/blake3-4cfc0654781abad21217c8ddfd6b85bb012f8ad70434635bebe1721c4a0b5298}
    :yang.typescript/clojure-core-v1
-   {:descriptor-address :segment/blake3-62302e924c8b29c6f2cb0be89152072f91d2b43c6abca29a82cd0ab702b7a096
-    :runtime-address :segment/blake3-c27bd3dbde6cfa683c610e2437541ae1ff1e0fd5328ec33649d80030db199c45}})
+   {:descriptor-address :segment/blake3-64999f21b338b6338477e9245ba75fa69f44218ff3ee628d491c610e180f0da5
+    :runtime-address :segment/blake3-b3bd449318cb7de768ad327c99c984faea6fa438088afade24c632a7ef4c65bb}})
 
 
 (defn- trusted-registry

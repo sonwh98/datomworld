@@ -41,6 +41,8 @@
 
 ;; Immutable publication identities for these revisions. The manifest
 ;; footprint, exports, profiles and tree are re-derived from the emitters.
+;; Re-minted after clojure.core.impl gained clojure.set/intersection
+;; (a6cf25a3); dependent module and revision addresses move with it.
 (def ^:private module-locks
   '{clj {:address :segment/blake3-78903e4442bfc6ae5e1ad430e11d6f43d416b6836369c8ba6db056898ccf9df7
      :derivations
@@ -50,7 +52,7 @@
      :index
      {:yin.debruijn.code :segment/blake3-051c6f08634953f8fcaddc0acdd6a28b0d605499038fe0509df9fa9e1adc3e44
       :yin.debruijn.register :segment/blake3-6749c17157d17301aef6d64efe2b0db618b8e3935ec09800f97e6fea5bf84968}}
-    clj.py {:address :segment/blake3-f426fff9675b2a3579d70be03919963c74f417da9c187ae283d3033005e106f6
+    clj.py {:address :segment/blake3-600fa4069388d0a0e9b8fbc9057c33a7bcd55a7439dcf7ec31e98c2405d424b7
      :derivations
      {:yin.semantic/code :segment/blake3-d21d717029d0a07ab7301ba4b2fcb5f56cdac6cba9389513780ed38d8fefeac2
       :yin.debruijn.code :segment/blake3-fc661d3df21dffb07b271f3f8940adbab09c0a9bde481f300ad41cba103a7f60
@@ -58,22 +60,22 @@
      :index
      {:yin.debruijn.code :segment/blake3-dff0f87e384c90a0e23e72269022f43a13b5f3625135ebbebaa7005b57179d37
       :yin.debruijn.register :segment/blake3-4344876574cd3f84f498c4a2fe746115ffb126fd913b40370a03e329e69091e1}}
-    clojure.core {:address :segment/blake3-cd4f4616373b7039d0c8f55f82cf2d1eb6098378c115e7b1c76ef01cf91fc8ce
+    clojure.core {:address :segment/blake3-45f393db814463365d8500642f068f8b4027c906c3c76e43b145dfbd7096c879
      :derivations
-     {:yin.semantic/code :segment/blake3-406cb6eb600d40911362b0a988e82c1e9c553d08634c1d60e83a3be461fb8df4
-      :yin.debruijn.code :segment/blake3-7a542b67250bf352181e69b61c543bd327f71d862f604715c23b759474854597
-      :yin.debruijn.register :segment/blake3-00725a379b591bd77e3994e95def13eeea1374fad59837417e20a3cabb484613}
+     {:yin.semantic/code :segment/blake3-0f2db527734c76418d75fcb6e1e6424173c36aa12e4d1202f041893881d94848
+      :yin.debruijn.code :segment/blake3-42898f1b0cf4f93e676e8fa8d6505c5fa457890f9bb33899a4fd899810894616
+      :yin.debruijn.register :segment/blake3-c6f8f60e6199d00bd006533181dc138776b86f817b954b40d702fac8fb5dae75}
      :index
-     {:yin.debruijn.code :segment/blake3-c79c804621ec2837e137b223c773831ce5a80531413cb4f358175c3c4cd1d762
-      :yin.debruijn.register :segment/blake3-5ce31dfbd4e900a3d9d265fcbca5f6308e9fa6a9e6815a38a5a14d51f58696a5}}
-    clojure.core.impl {:address :segment/blake3-b985b7a158746b0f487825c890741d14b6ae80dd81bf87ceee16aa85b71254a4
+     {:yin.debruijn.code :segment/blake3-39d18454d4d007a157b91c7ddc335010cbf8eae17538315260bdaeac3feff93f
+      :yin.debruijn.register :segment/blake3-9668db60b2c88579a26b74383cbe57519103b1ca21908f061500bf1d52190669}}
+    clojure.core.impl {:address :segment/blake3-9b1a3d3429791684cb01ec317caa5dc85461dcd0817e2608b0a226d98c801f13
      :derivations
-     {:yin.semantic/code :segment/blake3-0933685b59c48501f5f384b8c14ec31014094fb221ddb45f55c633b005258919
-      :yin.debruijn.code :segment/blake3-dbd21ac5c3df191ddb962767e4371e81c417dcc0bbbfdf97a25e39440ad05ce9
-      :yin.debruijn.register :segment/blake3-df988f642c5d56f43698eca792a09993fff3d683d29342849d3f6949713978df}
+     {:yin.semantic/code :segment/blake3-dff9d96c9c31bcd1642ffaaf97ed1828dffaa54c69b94285ec1a057aec06816c
+      :yin.debruijn.code :segment/blake3-d058d628192c1cfc918c13f9dcc2cd833de86d210fe000a477c35200a081f7ec
+      :yin.debruijn.register :segment/blake3-3e94d6f43d1eb1afe1cf52ac82695b718943af26b18c47dfaf1bb967ed08b0d1}
      :index
-     {:yin.debruijn.code :segment/blake3-7ac80cac0e6580202d2d2e4315fdde76d7199c08caeadb01d458daf037751175
-      :yin.debruijn.register :segment/blake3-2de114e4481e3f440a534251ce6b006500690645d2a724c0732cca466ecffb6a}}
+     {:yin.debruijn.code :segment/blake3-a269a4859b098e2788b0720ee4db36b18be0e1574b04d5714880c810e6414290
+      :yin.debruijn.register :segment/blake3-704cd479f20d116f674e13ea8ff1dd11f5e6822a002fd6d108e0c9dc58bff385}}
     ;; py/assert thunk series + :py/missing sentinel (ruling 1795660000000):
     ;; re-minted from JVM publication after verified ANTLR generation, in two
     ;; independent JVMs.
@@ -118,8 +120,8 @@
 (def ^:private revision-locks
   {:yang.python/py-v1 {:descriptor-address :segment/blake3-b553f906b68916f350c70d1f78821a053c3e806254a79ed7a8cdc04622bb2102
      :runtime-address :segment/blake3-97a043efc6fcdad337099a4c49d6f3ea25d6cc44a85bee0d79c53ef4ef056fc8}
-    :yang.python/clojure-core-v1 {:descriptor-address :segment/blake3-40e7c28f50d14baafc3dd73269d92023f3c664b743d5b7eb510859c98ecbdea4
-     :runtime-address :segment/blake3-a2cb190a9c0f659dcf8a7c48023cfb49d3c87a5d883948fd815bfc0e55205b50}})
+    :yang.python/clojure-core-v1 {:descriptor-address :segment/blake3-edb881d5db26d1dac25c2a271e36b1e1fbda8c82205a4eaad6c641b75ba16e22
+     :runtime-address :segment/blake3-4d51efa5a7b0c9059d3ed897f279f2169350b5288b4457a78ce50d00e98b4c97}})
 
 
 (def ^:private pins

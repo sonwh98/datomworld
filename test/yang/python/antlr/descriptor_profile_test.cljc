@@ -1,6 +1,6 @@
 (ns yang.python.antlr.descriptor-profile-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
+            [clojure.test :refer [deftest is]]
             [dao.host.integer :as host-int]
             [dao.jing :as jing]
             [dao.jing.cbor :as cbor]
@@ -455,16 +455,18 @@
     (is (= [4 16 36 64 100] (:last-value done)))))
 
 
+;; Bundled clojure-core roots re-minted after the intersection addition
+;; (a6cf25a3); linked and legacy roots do not include that bundled tree.
 (deftest profile-program-root-goldens-test
   (doseq [[revision source roots]
           [[contract/clojure-id numeric-source
-            [:segment/blake3-d6d83f256c058f53aaed1dae86f6e16a7d308554ff205331232bee829c7b9632
+            [:segment/blake3-7c48a178a62d9032fc34a357909a45e491d203df3dd15612ae01bded048b5755
              :segment/blake3-85504583b2faeabf1193097aa86d29ffa554c846ad4cf5fdf903c318bed29556]]
            [contract/clojure-id collections-source
-            [:segment/blake3-23b3da145be32363cb53505e28e059dbd91e0c06a9e753bf025c6bd713c32b38
+            [:segment/blake3-97bd582b429f06e66038f44f88ca7478cfa2172d5c55e477aec0b1c9f98fa8ae
              :segment/blake3-79c079fc94a05964de723967abd14ab8de45b0043fc207e3846095866ff88799]]
            [contract/clojure-id unwind-source
-            [:segment/blake3-c993472e551d5da051ec6a2fccb373953906bf69b111bacca6ac7c9a9496ec40
+            [:segment/blake3-c49da7641573c9196ef396ce0b71f0dcece016958b8e82eee8657bdfedd94a92
              :segment/blake3-51459075501c128d95feef0356e1c9fa6f7a037a629eb42d587a4f1a72bd12a7]]
            ;; py/assert thunk prelude + :py/missing sentinel (ruling 1795660000000):
            ;; re-minted after verified ANTLR generation in two independent JVMs.

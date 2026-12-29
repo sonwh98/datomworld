@@ -1,0 +1,5 @@
+**REQUEST_CHANGES**
+
+JVM and Jolt each passed 12 tests and 436 assertions, and `git diff --check` was clean. The surface fix is verified. Anonymous surfaces ignore the `nil` registry entry, and distinct nested mounts sharing a kind render without cycle diagnostics.
+
+**MAJOR — Extent admission executes caller-supplied code.** `verified-extent-match?` calls any function supplied as `::verified-ref` and passes it the private challenge. A JVM probe confirmed that `render` executed a caller-supplied function. Catching exceptions does not prevent side effects, and the function receives the challenge the verifier relies on keeping private. Use an opaque, non-executable verified representation and validate plain maps as data. Add a regression that verifies a caller-supplied function is never invoked. [html.cljc:937](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:937), [html.cljc:947](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:947)
