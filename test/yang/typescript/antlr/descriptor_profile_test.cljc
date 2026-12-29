@@ -199,24 +199,26 @@
                            [:yang.ts/diagnostic :rule :name]))))))
 
 
+;; Bundled roots re-minted after clojure.core.impl added intersection
+;; (a6cf25a3); linked roots do not include the bundled tree.
 (def ^:private profile-goldens
   {:numeric {:value [6 (host-int/shift-left-big (host-int/promote 1) 70)
                      (host-int/shift-left-big (host-int/promote 1) 53) 1
                      (cbor/float64 4.5) (cbor/float64 3.5) (cbor/float64 -0.0)
                      true 7 (cbor/float64 0.25)]
-             :roots [:segment/blake3-327e90f35f469b441557b3648a78d1b438c1e7a60ae885f07d83a84cac1191cb
+             :roots [:segment/blake3-f7d94260a81ef090107bc9f6aab2282d00de34a91190b0c1a76de073ce8eda26
                      :segment/blake3-32e4526b36a399ce8b3898a6fb3ba05f88d2f2e06514bf2f950a5ed9d94a68f1]}
    :collections {:value [{"a" [4] "z" 1} 4 "az" "{\"a\" [4], \"z\" 1}" "(\"a\" \"z\")" "([4] 1)"
                          true false false 11 "v4" true]
-                 :roots [:segment/blake3-3162e54c44bc60449c3d1903074d5fd9c01800dccf7e2c71193ec5f823633d6f
+                 :roots [:segment/blake3-349dc89bdb12f0d796b2555aef203ab4ea3059aa564f835e88462e12770ed591
                          :segment/blake3-14378f18370e69ad161126291e9e9b98e95ff33bdf4309680d8d2aa13ecace61]}
    :policy {:value [nil "{:clj.ts/error :unsupported-key, :key #<fn>}"
                     "{:clj.ts/error :unsupported-key, :key 1.0}"
                     "{:clj.ts/error :zero-division, :detail {:a 1, :b 0}, :policy :math/div-zero}"]
-            :roots [:segment/blake3-e8da55d3c2694da72b50503075fc937232e9a9b95c63e4bc87850d92a153b9f3
+            :roots [:segment/blake3-e356e06b9b9d6e058f8bbabe34cca4de22744f9c7fdf2719d2c836272935d8d4
                     :segment/blake3-7c8ceec29fb8419f012aaa06ac1e2ba03b90672707b8cda8084ec3b1c6c98442]}
    :unwind {:value ["caught-finally" {:yin.k/message "oops" :yin.k/data {"value" 1}}]
-            :roots [:segment/blake3-ca355b592caf27417a0a3eacc098f965ce8bb3fa7d47a62919d1ea43edc4707b
+            :roots [:segment/blake3-2cc2dd5052c0f7ca2e3a3affef22304dd7dbde0453b06df6aa396491c1e79995
                     :segment/blake3-127a5c6bf9cc36db4763693755f3363c18dd505b89a96556e2c9888f33bfbba5]}})
 
 
