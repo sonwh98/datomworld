@@ -1,0 +1,9 @@
+**REQUEST_CHANGES**
+
+The JVM and Jolt suites each passed 12 tests and 411 assertions, and `git diff --check` was clean. The 5,000-row warm fixture, the inconsistent-total fixture, and the direct and mutual Hiccup cycle fixtures all pass. Three cases remain.
+
+1. **MAJOR — A raw index is admitted twice when an anchor changes the offset.** The first window admits the index, then the anchor-adjusted window receives the original raw index and validates or rebuilds it again. I measured two admission calls for one render with a raw `:extents` index. Admit once before computing either window and pass the admitted index to both. [html.cljc:2247](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:2247), [html.cljc:3272](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3272)
+
+2. **MAJOR — The identity seal accepts malformed caller-supplied trees.** A raw map can supply the same tree object in `:tree` and `::validated-tree`. With matching root count and sum but missing branch children, admission succeeds and rendering throws `NullPointerException`. Keep the verified representation internal and validate plain input maps before granting the constant-time path. [html.cljc:993](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:993)
+
+3. **MAJOR — Contributor cycles through fallback still overflow.** A canvas contributor whose declarative `:fallback` references the same surface reproduces `StackOverflowError`. Active contributor tracking is installed only for Hiccup expansion. Carry cycle tracking through every contributor-provided subtree, including fallback, and use the existing diagnostic and fallback path when a cycle is found. [html.cljc:3726](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3726), [html.cljc:3768](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3768), [html.cljc:3778](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3778)

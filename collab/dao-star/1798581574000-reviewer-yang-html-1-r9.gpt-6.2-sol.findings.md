@@ -1,0 +1,7 @@
+**REQUEST_CHANGES**
+
+JVM passed 12 tests and 452 assertions. Jolt passed 12 tests and 449 assertions. `git diff --check` was clean. The old token type and seal are removed, and the supplied JVM tests reject copied tokens and a separate `reify` implementation.
+
+1. **MAJOR — The JVM `reify` class has public constructors.** The generated class exposes two public constructors. I verified that constructing a token of that exact class with a malformed tree passes admission and causes `render` to throw `NullPointerException`. Class identity confirms the implementation type. Admission also needs to establish that construction validated the tree. Add a regression against the generated constructor. [html.cljc:928](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:928), [html.cljc:935](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:935)
+
+2. **MAJOR — Non-JVM admission dispatches through the caller’s token.** The CLJD, Jolt, and CLJS branches skip the class check, then call the snapshot method on any object satisfying the protocol. Protocol satisfaction alone does not establish that the compiler created the token. Verify provenance before method dispatch on every host, and test that caller-defined protocol implementations are never invoked. [html.cljc:942](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:942)

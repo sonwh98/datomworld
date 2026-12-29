@@ -1,0 +1,7 @@
+**REQUEST_CHANGES**
+
+JVM and Jolt each passed 12 tests and 425 assertions. `git diff --check` was clean. I verified that the initial and anchor-adjusted windows reuse one admitted index. The reported canvas and self-fallback cycle tests also pass.
+
+1. **MAJOR — The extent seal can be reused on a different tree.** Starting with a public `build-extent-index` result, I replaced both tree fields and left its seal in place. Admission accepted the malformed branch, and `render` threw `NullPointerException`. Bind the verification token to the exact validated tree in an opaque value so copying a public index cannot transfer verification to another tree. [html.cljc:951](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:951), [html.cljc:1005](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:1005)
+
+2. **MAJOR — Cycle tracking misses unnamed recursion and rejects valid mounts.** A `nil` registry key resolving to an anonymous `:gui/surface` still produces `StackOverflowError`. Conversely, two nested, explicitly mounted slots with distinct node IDs and the same surface kind produce a false cycle diagnostic and drop the inner mount. Reject unnamed contributor lookup and track active contributor expansion separately from mounted slot identity. [html.cljc:3753](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3753), [html.cljc:3773](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3773), [html.cljc:3802](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:3802)
