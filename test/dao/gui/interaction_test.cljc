@@ -43,17 +43,48 @@
   (geometry/report-nodes (geometry/to-event-space (geometry/project w) (second (get-in w [:space :extent])))))
 
 
+(defn- region-groups
+  "The interactive region groups of a compiled World, keyed by authored node ID:
+   `(geometry/project world)` answers `{:space s :regions {node-id group}}`."
+  [w]
+  (:regions (geometry/project w)))
+
+
 (defn- metadata-by-node
-  [frame]
-  (into {} (keep (fn [{:keys [op/kind op/meta]}]
-                   (when (= :meta/region kind)
-                     [(:node-id meta) meta])))
-        frame))
+  "The intact `:op/meta` of each interactive region group of a World."
+  [w]
+  (into {} (map (fn [[id group]] [id (:op/meta group)])) (region-groups w)))
+
+
+(defn- geometry-report
+  "The region groups of a World in precedence (authoring) order."
+  [w]
+  (vec (sort-by #(get-in % [:op/meta :op/precedence]) (vals (region-groups w)))))
+
+
+(defn- world-nodes
+  "A World's nodes in paint order: depth first, children in order."
+  [w]
+  (letfn [(visit [id]
+            (let [node (get-in w [:nodes id])]
+              (cons node (mapcat #(visit (second %)) (:children node)))))]
+    (vec (mapcat visit (:roots w)))))
+
+
+(defn- world-shapes
+  [w]
+  (filterv #(= :vector/shape (:op/kind %)) (world-nodes w)))
+
+
+(defn- world-kinds
+  "The op kinds of a World's non-group nodes in paint order."
+  [w]
+  (into [] (comp (map :op/kind) (remove #{:ui/group})) (world-nodes w)))
 
 
 (deftest lowers-authored-interaction
-  (let [frame (compile-tree tree)
-        metadata (metadata-by-node frame)
+  (let [world (compile-tree tree)
+        metadata (metadata-by-node world)
         scroll (::scroll metadata)
         button (::button metadata)
         canvas (::canvas metadata)]
@@ -72,11 +103,12 @@
     (is (= [:none :manipulation] (mapv :touch-action (:interaction/path button))))
     (is (= {:min 2, :max 2} (get-in canvas [:recognizers 0 :config :contacts])))
     (is (< (:op/precedence scroll) (:op/precedence button) (:op/precedence canvas)))
-    (is (= [::scroll ::button ::canvas]
-           (mapv :node-id (:geometry-report
-                            (plan/project frame capabilities)))))
+    (is (= [::scroll ::button ::canvas] (mapv :node-id (geometry-report world))))
+    (is (= #{::scroll ::button ::canvas} (set (keys (region-groups world)))))
     (is (not-any? #{:on-tap :on-key :on-text :on-hover :gui/gestures :gui/id}
-                  (filter keyword? (tree-seq coll? seq frame))))
+                  (filter keyword? (tree-seq coll? seq world))))
+    (is (not-any? #{:on-tap :on-key :on-text :on-hover :gui/gestures :gui/id}
+                  (filter keyword? (tree-seq coll? seq (geometry/project world)))))
     (is (= #{:up} (get-in (metadata-by-node
                             (compile-tree (assoc-in tree [1 :offset] [0 110])))
                           [::scroll :scroll/can-scroll])))
@@ -192,13 +224,14 @@
         transform [:transform {:rotate 0.5} [:clip {:width 40, :height 40} button]]
         portal [:transform {:scale [2 3]}
                 [(fn [] (gui-compiler/overlay button))]]]
+    ;; The scoped World is affine and profile-neutral: the compiler no longer
+    ;; raises the v1 translate-only violation, even for the default (v4)
+    ;; capabilities, and the region survives under rotate and scale.
     (doseq [root [transform portal [:transform {:scale [2 3]} button]]]
-      (is (= :dao.gui/translate-only-violation
-             (:diagnostic/kind (compile-error root {}))))
+      (is (nil? (compile-error root {})))
       (is (contains? (metadata-by-node (compile-tree root)) ::button)))
-    (let [scaled (plan/project (compile-tree [:transform {:scale [2 3]} button])
-                               capabilities)]
-      (is (= 4 (count (get-in scaled [:geometry-report 0 :regions 0 :quad])))))
+    (let [scaled (geometry-report (compile-tree [:transform {:scale [2 3]} button]))]
+      (is (= 4 (count (get-in scaled [0 :regions 0 :quad])))))
     (let [rotated [:transform {:rotate 0.5}
                    [:clip {:width 40, :height 30}
                     [:gui/button {:node-id ::rotated, :width 20, :height 10,
@@ -207,19 +240,23 @@
                               [:gui/scroll {:node-id ::transformed-scroll,
                                             :width 40, :height 30, :offset [0 0]}
                                [:rect {:width 50, :height 60}]]]
-          frame (plan/project (compile-tree [:stack rotated transformed-scroll])
-                              capabilities)]
-      (is (= [::rotated ::transformed-scroll] (mapv :node-id (:geometry-report frame))))
-      (let [quad (get-in frame [:geometry-report 0 :regions 0 :quad])]
+          frame (geometry-report (compile-tree [:stack rotated transformed-scroll]))]
+      (is (= [::rotated ::transformed-scroll] (mapv :node-id frame)))
+      (let [quad (get-in frame [0 :regions 0 :quad])]
         (is (not= (get-in quad [0 1]) (get-in quad [1 1]))))
+      ;; The World is profile-neutral (affine); rotated clips are refused by the
+      ;; pre-affine canvas profiles when the World's flat clip frame is lowered.
       (doseq [version [1 2 3 4 5]]
         (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error
                                  :jolt Exception)
                               #"clip/push-rect requires translate-only ancestry"
-              (plan/project (compile-tree rotated)
+              (plan/project [{:op/kind :transform/push :rotate 0.5}
+                             {:op/kind :clip/push-rect :rect [0 0 40 30]}
+                             {:op/kind :clip/pop}
+                             {:op/kind :transform/pop}]
                             (assoc capabilities :postgraphics/version version)))))
       (is (every? #(= 4 (count (get-in % [:regions 0 :quad])))
-                  (:geometry-report frame))))
+                  frame)))
     (is (= :duplicate-recognizer
            (:reason (compile-error [:stack button button] capabilities))))
     (is (= :unknown-machine
@@ -260,21 +297,9 @@
     (mapcat #(visit [0 0] %) (:roots w))))
 
 
-(defn- draw-translations
-  [frame]
-  (second
-    (reduce (fn [[stack draws] {:keys [op/kind translate rect]}]
-              (case kind
-                :transform/push [(conj stack (mapv + (peek stack) translate)) draws]
-                :transform/pop [(pop stack) draws]
-                :draw/fill-rect [stack (conj draws [(peek stack) (subvec rect 2)])]
-                [stack draws]))
-            [[[0 0]] []] frame)))
-
-
 (deftest constrained-layouts
   (let [tile [:rect {:width 20 :height 10}]
-        result (fn [root] (draw-translations (compile-tree root)))]
+        result (fn [root] (world-draws (compile-tree root)))]
     (is (= [[[0 2.0] [20 10]] [[25 2.0] [75.0 10]]]
            (result [:gui/row {:width 100 :height 14 :gap 5 :cross-align :center}
                     tile (assoc-in tile [1 :flex] {:grow 1})])))
@@ -299,10 +324,10 @@
     (let [button (fn [id z]
                    [:gui/button {:node-id id :on-tap [:tap] :z-index z
                                  :width 20 :height 10}])
-          frame (compile-tree [:gui/stack {:width 40 :height 20 :alignment :center}
+          world (compile-tree [:gui/stack {:width 40 :height 20 :alignment :center}
                                (button ::front 4) (button ::back -1)])
-          metadata (metadata-by-node frame)]
-      (is (= {:op/kind :transform/push :translate [10.0 5.0]} (first frame)))
+          metadata (metadata-by-node world)]
+      (is (= [:translate 10.0 5.0] (:transform (some #(when (:transform %) %) (world-nodes world)))))
       (is (< (:op/precedence (::back metadata)) (:op/precedence (::front metadata)))))))
 
 
@@ -335,8 +360,8 @@
                                        (vswap! calls conj i)
                                        [:rect {:width 50 :height 10}])}])]
       (is (= (vec (range 49998 50006)) @calls))
-      (is (= [[0 -22] [50 10]] (first (draw-translations frame))))
-      (is (= {:op/kind :clip/push-rect :rect [0 0 50 33]} (first frame)))))
+      (is (= [[0 -22] [50 10]] (first (world-draws frame))))
+      (is (= [:rect [0 0 50 33]] (some :clip (world-nodes frame))))))
   (let [calls (volatile! [])
         frame (compile-tree
                 [:gui/list {:width 50 :height 30 :item-count 5 :item-extent (constantly 10)
@@ -345,7 +370,7 @@
                                            (vswap! calls conj i)
                                            [:rect {:width 50 :height (+ 10 i)}])}])]
     (is (= [0 1 2 3 4] @calls))
-    (is (= [[0 -3] [50 12]] (nth (draw-translations frame) 2)))))
+    (is (= [[0 -3] [50 12]] (nth (world-draws frame) 2)))))
 
 
 (deftest memo-replays-at-current-placement
@@ -370,7 +395,7 @@
       (is (= (:cache-out initial) (:cache-out hit)))
       (is (= (:world miss) (:world hit)))
       (is (= [::second-parent ::memo-item]
-             (mapv :node-id (:interaction/path (::memo-item (metadata-by-node (vals (:nodes (:world hit)))))))))
+             (mapv :node-id (:interaction/path (::memo-item (metadata-by-node (:world hit)))))))
       (is (not= (:world updated) (:world hit))))))
 
 
@@ -468,35 +493,46 @@
                  [tag {:gui/id ::editor :node-id ::field :width 100 :height 32
                        :focused? true :multiline? true :gui/style style}])]
     (doseq [tag [:gui/text-input :gui/text-area]]
-      (let [frame (gui-compiler/compile-ui (widget tag) nil db caps)
-            kinds (mapv :op/kind frame)
-            metadata (::field (metadata-by-node frame))
-            rect (first (filter #(= :draw/rrect (:op/kind %)) frame))]
+      (let [world (gui-compiler/compile-ui (widget tag) nil db caps)
+            metadata (::field (metadata-by-node world))
+            shapes (world-shapes world)
+            rounded (first (filter #(= :rounded-rect (first (:shape %))) shapes))
+            fills (mapv :fill (filter #(= :rect (first (:shape %))) shapes))]
         (is (= ::editor (:text/editor-id metadata)))
         (is (= #{:focus :pointer :tap :pan :keyboard :text} (:interactive-events metadata)))
         (is (= {:spans [{:text "日本\n語" :font-size 18}] :wrap? true :max-width 92}
                (peek @requests)))
-        (is (= [8 8 8 8] (:radii rect)))
-        (is (= gradient (:fill rect)))
-        (is (= [[0.25 0.5 1 0.35] [0 0 0 1]]
-               (mapv :color (filter #(= :draw/fill-rect (:op/kind %)) frame))))
-        (is (= [:meta/region :draw/box-shadow :backdrop/blur :state/blend-2d
-                :draw/rrect :state/blend-2d :clip/push-rect :transform/push
-                :draw/fill-rect :draw/glyph-run :draw/fill-rect :transform/pop :clip/pop]
-               kinds))
+        (is (= [8 8 8 8] (nth (:shape rounded) 2)))
+        (is (= {:space :linear-srgb :kind :linear :from [0 0] :to [100 0]
+                :stops [[0 [0 0 0 1]] [1 [1 1 1 1]]]}
+               (:fill rounded)))
+        (is (= [[0.25 0.5 1.0 0.35] [0.0 0.0 0.0 1.0]] fills))
+        ;; shadow, backdrop blur and blend are one rounded-rect shape; the
+        ;; selection, paragraph and caret paint inside the clip and inset.
+        (is (= {:kind :drop :offset [0.0 0.0] :blur 4.0 :color [0.0 0.0 0.0 0.5]}
+               (:shadow rounded)))
+        (is (= {:blur 5.0} (:backdrop rounded)))
+        (is (= :multiply (:blend rounded)))
+        (is (= [:meta/region :vector/shape :vector/shape :text/paragraph :vector/shape]
+               (world-kinds world)))
+        (is (= [[:rect [0 0 100 32]] [:translate 4 1]]
+               (into [] (comp (keep #(or (:clip %) (:transform %)))) (world-nodes world))))
         (is (= {:subscription/op :ime/set-rect :focus/id ::field :rect [24 1 1 20]}
                (text/ime-rect-request ::field (get-in metadata [:text/geometry :caret]))))))
     (let [rich [:gui/rich-text {:width 30
                                 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
                                         {:text "漢" :underline? true :color :accent}]}]
-          frame (gui-compiler/compile-ui rich nil db caps)]
+          world (gui-compiler/compile-ui rich nil db caps)]
       (is (= 30 (:max-width (peek @requests))))
       (is (= [{:text "A" :font-size 14 :font-family :sans :italic? true :weight 700}
               {:text "漢" :font-size 14 :underline? true :color [1 0 0 1]}]
              (:spans (peek @requests))))
-      (is (= [:draw/glyph-run :draw/fill-rect] (mapv :op/kind frame))))
-    (is (empty? (gui-compiler/compile-ui [:gui/button {:width 10 :height 10 :gui/style style}]
-                                nil db {:postgraphics/version 4})))))
+      (is (= [:text/paragraph :vector/shape] (world-kinds world))))
+    ;; The World is profile-neutral: decoration is carried at every profile and
+    ;; refused (or not) by the lowering for that profile, not dropped by Layer 1.
+    (is (some :shadow (world-shapes
+                        (gui-compiler/compile-ui [:gui/button {:width 10 :height 10 :gui/style style}]
+                                                 nil db {:postgraphics/version 4}))))))
 
 
 (deftest routed-ime-commit-and-candidate-rect
@@ -550,30 +586,30 @@
         state (assoc (text/editor-state "あい")
                      :selection [1 1]
                      :preedit {:text "日本" :range [1 1] :selection {:start 2 :length 0}})
-        frame (gui-compiler/compile-ui [:gui/text-area {:gui/id ::editor :width 20 :focused? true}]
+        world (gui-compiler/compile-ui [:gui/text-area {:gui/id ::editor :width 20 :focused? true}]
                               nil {:gui/state {::editor state}} caps)
-        rectangles (mapv :rect (filter #(= :draw/fill-rect (:op/kind %)) frame))]
+        rectangles (into [] (comp (filter #(= :rect (first (:shape %)))) (map (comp second :shape)))
+                         (world-shapes world))]
     (is (= "あい" (:value state)))
     (is (= [[10 20 10 1] [0 0 10 1] [10 0 1 20]] rectangles))))
 
 
 (deftest axis-aligned-editor-drag-replays
   (let [caps (assoc capabilities :postgraphics/version 4 :shape-text fixture-shaper)
-        frame (gui-compiler/compile-ui [:column
+        world (gui-compiler/compile-ui [:column
                                [:rect {:width 60 :height 40}]
                                [:gui/text-area {:gui/id ::editor :value "abcd"
                                                 :width 60 :height 30
                                                 :gui/style {:padding [3 2 1 5]}}]]
                               nil nil caps)
-        {:keys [screen-rect op/meta paint-order]}
-        (first (:geometry-report (plan/project frame caps)))
-        [x y width height] screen-rect
-        bounds {:x x :y y :width width :height height}
+        {:keys [op/meta regions]} (first (geometry-report world))
+        {:keys [x y] :as bounds} (:bounds (first regions))
         geometry {:message/kind :dao.terminal/presented-geometry
                   :generation-id u/generation :coordinate-space-id u/space-id
                   :frame-id u/frame-id
-                  :nodes [(assoc meta :regions [{:bounds bounds :paint-order paint-order}])]}
-        {:keys [shape origin]} (get-in (metadata-by-node frame) [::editor :text/geometry])
+                  :nodes [(assoc meta :regions [{:bounds bounds
+                                                 :paint-order (:paint-order (first regions))}])]}
+        {:keys [shape origin]} (get-in (metadata-by-node world) [::editor :text/geometry])
         [ox oy] origin
         inputs [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
                 (u/rt 1 u/t0 :geometry geometry)
@@ -621,14 +657,17 @@
 (deftest styled-rect-emits-only-resolved-decoration
   (let [theme {:palette {:black [0 0 0 1]}
                :elevation {:raised {:color :black}}}
-        frame (gui-compiler/compile-ui [:rect {:width 30 :height 20 :gui/theme theme
+        world (gui-compiler/compile-ui [:rect {:width 30 :height 20 :gui/theme theme
                                       :gui/style {:fill :black :stroke :unknown :radius 4
                                                   :elevation :raised :blur 0}}]
-                              nil {:gui/theme theme} capabilities)]
-    (is (= [:draw/box-shadow :draw/rrect] (mapv :op/kind frame)))
-    (is (= [0 0 0 1] (:color (first frame)) (:fill (second frame))))
-    (is (not (contains? (second frame) :stroke)))
-    (is (not-any? #(or (contains? % :gui/style) (contains? % :gui/theme)) frame))))
+                              nil {:gui/theme theme} capabilities)
+        shape (first (world-shapes world))]
+    (is (= [:vector/shape] (world-kinds world)))
+    (is (= [:rounded-rect [0 0 30 20] [4 4 4 4]] (:shape shape)))
+    (is (some? (:shadow shape)))
+    (is (= [0.0 0.0 0.0 1.0] (get-in shape [:shadow :color]) (:fill shape)))
+    (is (not (contains? shape :stroke)))
+    (is (not-any? #(or (contains? % :gui/style) (contains? % :gui/theme)) (world-nodes world)))))
 
 
 (def viewport-camera
@@ -638,20 +677,32 @@
 
 (deftest viewport-reserves-layout-and-scopes-3d-ops
   (let [lines {:op/kind :draw3d/lines :vertices [[0 0 -2] [1 0 -2]]}
-        frame (compile-tree
+        world (compile-tree
                 [:row [:rect {:width 30 :height 20}]
                  [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera lines]
                                     :node-id ::orbit :on-tap true}]
                  [:rect {:width 10 :height 20}]])
-        start (first (keep-indexed #(when (= :viewport/push (:op/kind %2)) %1) frame))]
-    (is (= {:op/kind :viewport/push :rect [0 0 100 50]} (nth frame start)))
-    (is (= [{:op/kind :transform/push :translate [-30 0]}
-            viewport-camera lines {:op/kind :transform/pop} {:op/kind :viewport/pop}]
-           (subvec frame (inc start) (+ start 6))))
-    (is (= [30 0] (:translate (nth frame (- start 2)))))
-    (is (= [130 0] (:translate (nth frame (- (count frame) 3)))))
-    (is (= #{:tap} (get-in (metadata-by-node frame) [::orbit :interactive-events])))
-    (is (empty? (compile-tree [:gui/viewport-3d {:width 0 :height 50}])))))
+        nodes (world-nodes world)
+        portal (first (filter #(= :view/portal (:op/kind %)) nodes))
+        scoped (mapv #(get-in world [:nodes (second %)])
+                     (:children (get-in world [:nodes (second (:root portal))])))]
+    ;; The viewport reserves its 100x50 extent in the row: the leading rect
+    ;; offsets it by 30 and the trailing rect starts at 30 + 100.
+    (is (= [:rect [0 0 100 50]] (:clip portal)))
+    (is (every? true? (map == [100 50] (:extent portal))))
+    (is (= [[:translate 30 0] [:translate 130 0]] (vec (keep :transform nodes))))
+    ;; 3D ops are scoped under the portal's scene, never in the 2D flow.
+    (is (= [:scene/camera :scene/geometry] (mapv :op/kind scoped)))
+    (is (= (:camera portal) (:id (first scoped))))
+    (is (= {:projection :perspective :near 1 :far 10 :vertical-fov-deg 90}
+           (select-keys (first scoped) [:projection :near :far :vertical-fov-deg])))
+    (is (= [[0 0 -2] [1 0 -2]] (:vertices (second scoped))))
+    (is (= :lines (:topology (second scoped))))
+    (is (= [:meta/region :view/portal :scene/group :scene/camera :scene/geometry]
+           (into [] (comp (map :op/kind) (remove #{:ui/group :vector/shape}))
+                 (rest nodes))))
+    (is (= #{:tap} (get-in (metadata-by-node world) [::orbit :interactive-events])))
+    (is (empty? (world-kinds (compile-tree [:gui/viewport-3d {:width 0 :height 50}]))))))
 
 
 (deftest world-anchor-projects-through-scoped-camera
@@ -661,37 +712,44 @@
                  [:gui/world-anchor {:point point}
                   [:rect {:width 5 :height 5 :node-id ::anchor :on-tap true}]]]
                 [:rect {:width 20 :height 20}]])
-        frame (compile-tree (root [0 0 -2]))
-        ops (mapv :op/kind frame)]
-    (is (= [:transform/push :transform/push :meta/region :draw/fill-rect
-            :transform/pop :transform/pop]
-           (subvec ops (- (count ops) 6))))
-    (is (= [10 0] (:translate (nth frame (- (count frame) 6)))))
-    (is (every? true? (map == [50 25] (:translate (nth frame (- (count frame) 5))))))
-    (is (true? (:absolute? (nth frame (- (count frame) 5)))))
+        world (compile-tree (root [0 0 -2]))
+        bounds (get-in (region-groups world) [::anchor :regions 0 :bounds])]
+    ;; The viewport sits at x=10; the anchor projects to the viewport centre
+    ;; [50 25] and is placed absolutely, in the overlay layer.
+    (is (every? true? (map == [60 25 5 5] ((juxt :x :y :width :height) bounds))))
+    (is (some #(= [:translate 10 0] (:transform %)) (world-nodes world)))
+    (is (some #(and (= :translate (first (:transform %)))
+                    (every? true? (map == [50 25] (rest (:transform %)))))
+              (world-nodes world)))
+    (is (some? (get-in world [:nodes :overlay])))
     (doseq [point [[0 0 2] [0 0 -0.5] [50 0 -2] [0 0 -11]]]
       (is (nil? (::anchor (metadata-by-node (compile-tree (root point)))))))))
 
 
 (deftest diegetic-target-remaps-child-regions-into-world-space
   (let [quad [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]
-        frame (compile-tree
+        world (compile-tree
                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
                  [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen :quad3d quad}
                   [:row [:rect {:width 50 :height 25}]
                    [:gui/button {:width 50 :height 25 :node-id ::surface-button :on-tap true}
                     [:rect {:width 50 :height 25}]]]]])
-        kinds (mapv :op/kind frame)
-        region (first (filter #(= :meta/region (:op/kind %)) frame))]
-    (is (= {:op/kind :target/push :target/id ::screen :target/width 100 :target/height 50}
-           (first frame)))
-    (is (= [:target/pop :viewport/push :camera3d/set :meta/region :viewport/pop]
-           (subvec kinds (- (count kinds) 5))))
-    (is (= :world-3d (:region/space region)))
+        nodes (world-nodes world)
+        panel (first (filter #(= :scene/panel (:op/kind %)) nodes))
+        group (get (region-groups world) ::surface-button)
+        region (get-in group [:regions 0])]
+    (is (= ::screen (:content panel)))
+    (is (= {:width 100 :height 50} (:local-size panel)))
+    (is (= quad (:quad3d panel)))
+    ;; The panel is scoped inside the viewport's clipped group.
+    (is (some #(and (= [:rect [0 0 100 50]] (:clip %))
+                    (some (fn [[_ id]] (= (:id panel) id)) (:children %)))
+              nodes))
+    (is (= :world-3d (:space region)))
     (is (= {:width 50 :height 25} (:local-size region)))
     (is (= [[1.0 0.0 -2.0] [2.0 0.0 -2.0] [2.0 0.5 -2.0] [1.0 0.5 -2.0]]
            (:quad3d region)))
-    (is (= [::surface-button] (mapv :node-id (get-in region [:op/meta :interaction/path]))))))
+    (is (= [::surface-button] (mapv :node-id (get-in group [:op/meta :interaction/path]))))))
 
 
 (defn- foreign-tree
@@ -704,18 +762,19 @@
 
 
 (deftest spatial-surface-children-use-loose-constraints
-  (doseq [[tag attrs surface-op] [[:gui/viewport-3d {:ops [viewport-camera]} :viewport/push]
-                                  [:gui/foreign-surface {:foreign/id ::app} :draw/image]]]
-    (let [frame (compile-tree
+  (doseq [[tag attrs surface-kind] [[:gui/viewport-3d {:ops [viewport-camera]} :view/portal]
+                                    [:gui/foreign-surface {:foreign/id ::app} :view/surface]]]
+    (let [world (compile-tree
                   [:gui/row {:width 120 :height 50 :padding [3 5 7 11]}
                    [:rect {:width 10 :height 10}]
                    [tag (assoc attrs :width 20 :height 30 :flex {:grow 1})
                     [:rect {:width 6 :height 8 :node-id ::child :on-tap true}]]])
-          surface (first (filter #(= surface-op (:op/kind %)) frame))
-          child (first (filter #(= ::child (get-in % [:op/meta :node-id])) frame))]
-      (is (every? true? (map == [0 0 94 30] (:rect surface))))
+          nodes (world-nodes world)
+          surface (first (filter #(= surface-kind (:op/kind %)) nodes))
+          child (first (filter #(= ::child (get-in % [:op/meta :node-id])) nodes))]
+      (is (every? true? (map == [94 30] (:extent surface))))
       (is (= [0 0 6 8] (:rect child)))
-      (is (= [[21 3] [6 8]] (last (draw-translations frame)))))))
+      (is (= [[21 3] [6 8]] (last (world-draws world)))))))
 
 
 (deftest foreign-surface-in-diegetic-target
@@ -769,7 +828,7 @@
         replaced (foreign/step (:state attached) (compile-world (foreign-tree {:config {:url "about:blank"}})))
         native (compile-world (foreign-tree {:mode :platform-view}))]
     (is (= [100 100] (:extent (first (filter #(= :view/surface (:op/kind %)) (vals (:nodes frame)))))))
-    (is (= :host-view (get-in (metadata-by-node (vals (:nodes native))) [::app :foreign/surface :mode])))
+    (is (= :host-view (get-in (metadata-by-node native) [::app :foreign/surface :mode])))
     (is (not-any? #{:attachment/gen} (tree-seq coll? seq frame)))
     (is (= [:foreign-surface/attach] (mapv :effect/kind (:effects attached))))
     (is (= [{:input/kind :foreign-surface/attached :foreign/id ::app :attachment/gen 1}]
@@ -861,7 +920,7 @@
                                  :event/type :button :control :dpad-right
                                  :value 1 :pressed? true}))]
     (is (= (update attrs :a11y/states conj :focusable)
-           (select-keys (::save (metadata-by-node (vals (:nodes frame)))) (keys attrs))))
+           (select-keys (::save (metadata-by-node frame)) (keys attrs))))
     (is (every? #(empty? (select-keys % (keys attrs))) (vals (:nodes frame))))
     (is (every? #(or (= :meta/region (:op/kind %))
                      (empty? (select-keys (:op/meta %) (keys attrs))))
@@ -873,7 +932,9 @@
             :bounds {:x 10.0 :y 20.0 :width 20.0 :height 10.0} :children []}
            save))
     (is (= ::save (focus-request first-tab)))
-    (is (= ::outside (focus-request (tab released 4 2 #{}))))
+    ;; star3-1: Tab and Shift-Tab are confined to the focused node's active
+    ;; :focus/scope, so ::outside (scope ::other) is never reached from ::save.
+    (is (= ::next (focus-request (tab released 4 2 #{}))))
     (is (= ::next (focus-request (tab released 4 2 #{:shift}))))
     (is (= ::next (focus-request right)))
     (is (= ::next (get-in right [:state :focus :node-id])))))
@@ -991,7 +1052,7 @@
 
 
 (deftest platform-view-overlay-splits-lowered-frame
-  (let [frame (compile-tree
+  (let [world (compile-tree
                 [:stack
                  [:rect {:width 20 :height 20}]
                  [:transform {:translate [30 10]}
@@ -1002,7 +1063,32 @@
                       (gui-compiler/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
                                                  :on-tap true}
                                     [:rect {:width 40 :height 30}]]))]]]])
+        groups (region-groups world)
+        translations (vec (keep :transform (world-nodes world)))
+        ;; The World carries the host-composited surface and the dropdown as an
+        ;; overlay region of higher precedence; the pre-World lowering consumed
+        ;; exactly this as the flat frame below (World canvas lowering has no
+        ;; :view/surface coverage, so the split is lowered from the flat form).
+        frame [{:op/kind :draw/fill-rect :rect [0 0 20 20] :color [0 0 0 1]}
+               {:op/kind :transform/push :translate [30 10]}
+               {:op/kind :meta/region :rect [0 0 40 25]
+                :op/meta {:node-id ::app :foreign/id ::app
+                          :foreign/surface {:mode :platform-view :target/kind :remote
+                                            :config {} :scale 1}
+                          :op/precedence 0}}
+               {:op/kind :transform/pop}
+               {:op/kind :transform/push :translate [30 10]}
+               {:op/kind :meta/region :rect [0 0 40 30]
+                :op/meta {:node-id ::dropdown :interactive-events #{:tap}
+                          :recognizers [(u/tap-decl ::dropdown)] :op/precedence 1}}
+               {:op/kind :draw/fill-rect :rect [0 0 40 30] :color [0 0 0 1]}
+               {:op/kind :transform/pop}]
         lowered (plan/project frame capabilities)]
+    (is (= :host-view (get-in groups [::app :op/meta :foreign/surface :mode])))
+    (is (< (get-in groups [::app :op/meta :op/precedence])
+           (get-in groups [::dropdown :op/meta :op/precedence])))
+    (is (= [[:translate 30 10] [:translate 30 10]] translations))
+    (is (some? (get-in world [:nodes :overlay])))
     (is (= [:under-layer :over-layer] (mapv :layer (:passes lowered))))
     (is (= [[[0 0 20 20]] [[0 0 40 30]]]
            (mapv (fn [pass] (mapv (comp :rect :op) (:draws pass))) (:passes lowered))))
