@@ -1,0 +1,9 @@
+**REQUEST_CHANGES**
+
+JVM and Jolt each passed 12 tests and 452 assertions, and `git diff --check` was clean. The provenance machinery is gone, the caller-function fixture records zero invocations, and the 5,000-row builder-generated index passes the warm-render test. Three issues remain.
+
+1. **MAJOR — Malformed branch counts can throw during validation.** The guard adds two caller-supplied counts before bounding them. A child count of `Long/MAX_VALUE` paired with `1` reproduced a JVM `ArithmeticException` from `render`. Bound counts to the portable supported range and check the parent-child relationship without overflowing. Invalid counts should produce `:yang.html/invalid-extent-index` and the regular fallback. [html.cljc:946](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:946)
+
+2. **MAJOR — Oversized leaves defeat the warm lookup bound.** Admission accepts a prebuilt index with all 5,000 extents in one root leaf. It then scans that vector twice to validate the root, making admission **O(N)**. Enforce the canonical leaf-size limit before inspecting extents and add an oversized-leaf regression. [html.cljc:938](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:938), [html.cljc:1005](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:1005)
+
+3. **MAJOR — Successful updates can return non-EDN values.** `update-extent-index` preserves extra keys from admitted input maps. A successful update returned an extra caller-supplied function unchanged, violating the exact five-key EDN result contract. Reject noncanonical prebuilt maps or construct the updated result from canonical fields. [html.cljc:1013](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:1013), [html.cljc:1074](/Users/sto/workspace/datomworld-yang-html-1/src/cljc/yang/html.cljc:1074)

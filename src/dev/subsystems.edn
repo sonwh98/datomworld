@@ -86,6 +86,11 @@
    :prefixes ["yang.postgraphics"]
    :layer 3}
 
+  ;; Peer View B: pure .cljc HTML/DOM compiler of dao.gui (docs/design/yang.html.md)
+  {:name "yang.html"
+   :prefixes ["yang.html"]
+   :layer 3}
+
   ;; Layer 4: Demos & World Applications
   {:name "demo"
    :prefixes ["datomworld" "yin.demo"]
