@@ -286,6 +286,21 @@
       (is (some? (compile-error [:gui/button {:node-id ::bad, dimension value}] capabilities))))))
 
 
+(defn- num=
+  "Structural equality comparing numbers by numeric value (`==`) so canonical
+   double coordinates/extents compare identically across CLJ, CLJS, CLJD, and Jolt."
+  [a b]
+  (cond
+    (and (number? a) (number? b)) (== a b)
+    (and (sequential? a) (sequential? b))
+    (and (= (count a) (count b))
+         (every? true? (map num= a b)))
+    (and (map? a) (map? b))
+    (and (= (count a) (count b))
+         (every? (fn [[k v]] (and (contains? b k) (num= v (get b k)))) a))
+    :else (= a b)))
+
+
 (defn- world-draws
   [w]
   (letfn [(visit
@@ -300,21 +315,25 @@
 (deftest constrained-layouts
   (let [tile [:rect {:width 20 :height 10}]
         result (fn [root] (world-draws (compile-tree root)))]
-    (is (= [[[0 2.0] [20 10]] [[25 2.0] [75.0 10]]]
-           (result [:gui/row {:width 100 :height 14 :gap 5 :cross-align :center}
-                    tile (assoc-in tile [1 :flex] {:grow 1})])))
-    (is (= [[[0 0] [15.0 10]] [[15.0 0] [15.0 10]]]
-           (result [:gui/row {:width 30} tile tile])))
-    (is (= [[[0 0] [40.0 10]] [[40.0 0] [20.0 10]]]
-           (result [:gui/row {:width 60}
-                    [:rect {:width 100 :height 10}]
-                    [:rect {:width 50 :height 10}]])))
-    (is (= [[[0 0] [20 10]] [[22 0] [20 10]] [[0 12] [20 10]]]
-           (result [:gui/wrap {:width 42 :gap 2} tile tile tile])))
-    (is (= [[[0 0] [10 10]] [[12 0] [20 10]] [[34 0] [35.0 10]] [[71.0 0] [30.0 10]]]
-           (result [:gui/grid {:width 101 :gap 2
-                               :columns [[:px 10] :auto [:minmax [:px 7] [:fr 1]] [:fr 2]]}
-                    tile tile tile tile])))
+    (is (num= [[[0 2.0] [20 10]] [[25 2.0] [75.0 10]]]
+              (result [:gui/row {:width 100 :height 14 :gap 5 :cross-align :center}
+                       tile (assoc-in tile [1 :flex] {:grow 1})])))
+    (is (num= [[[0 0] [15.0 10]] [[15.0 0] [15.0 10]]]
+              (result [:gui/row {:width 30} tile tile])))
+    (is (num= [[[0 0] [40.0 10]] [[40.0 0] [20.0 10]]]
+              (result [:gui/row {:width 60}
+                       [:rect {:width 100 :height 10}]
+                       [:rect {:width 50 :height 10}]])))
+    (is (num= [[[0 0] [20 10]] [[22 0] [20 10]] [[0 12] [20 10]]]
+              (result [:gui/wrap {:width 42 :gap 2} tile tile tile])))
+    ;; Per dao.gui.v2.md §3.1 (CSS-Grid-class track sizing): after fixed 10px,
+    ;; :auto 20px, and three 2px gaps (6px), 65px remains for [:minmax [:px 7] [:fr 1]]
+    ;; and [:fr 2]. Because 65 * 1/3 = 21.666667 >= 7px, the 7px min is not binding
+    ;; and flexible space splits 1:2 (21.666667 and 43.333333, rounded to 1e-6).
+    (is (num= [[[0 0] [10 10]] [[12 0] [20 10]] [[34 0] [21.666667 10]] [[57.666667 0] [43.333333 10]]]
+              (result [:gui/grid {:width 101 :gap 2
+                                  :columns [[:px 10] :auto [:minmax [:px 7] [:fr 1]] [:fr 2]]}
+                       tile tile tile tile])))
     (is (= [[[4 1] [14 7]]]
            (result [:rect {:width 20 :height 10 :padding [1 2 2 4]}])))
     (is (= [[[0 0] [40 20.0]]]
@@ -346,7 +365,7 @@
       (let [result (gui-compiler/compile [:gui/column node tile] nil {} capabilities)]
         (is (= #{:world :diagnostics} (set (keys result))))
         (is (= [] (:diagnostics result)))
-        (is (= expected (world-draws (:world result))))))))
+        (is (num= expected (world-draws (:world result))))))))
 
 
 (deftest virtualizes-large-list-and-table
@@ -515,10 +534,10 @@
         (is (= :multiply (:blend rounded)))
         (is (= [:meta/region :vector/shape :vector/shape :text/paragraph :vector/shape]
                (world-kinds world)))
-        (is (= [[:rect [0 0 100 32]] [:translate 4 1]]
-               (into [] (comp (keep #(or (:clip %) (:transform %)))) (world-nodes world))))
-        (is (= {:subscription/op :ime/set-rect :focus/id ::field :rect [24 1 1 20]}
-               (text/ime-rect-request ::field (get-in metadata [:text/geometry :caret]))))))
+        (is (num= [[:rect [0 0 100 32]] [:translate 4 1]]
+                  (into [] (comp (keep #(or (:clip %) (:transform %)))) (world-nodes world))))
+        (is (num= {:subscription/op :ime/set-rect :focus/id ::field :rect [24 1 1 20]}
+                  (text/ime-rect-request ::field (get-in metadata [:text/geometry :caret]))))))
     (let [rich [:gui/rich-text {:width 30
                                 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
                                         {:text "漢" :underline? true :color :accent}]}]
@@ -774,7 +793,7 @@
           child (first (filter #(= ::child (get-in % [:op/meta :node-id])) nodes))]
       (is (every? true? (map == [94 30] (:extent surface))))
       (is (= [0 0 6 8] (:rect child)))
-      (is (= [[21 3] [6 8]] (last (world-draws world)))))))
+      (is (num= [[21 3] [6 8]] (last (world-draws world)))))))
 
 
 (deftest foreign-surface-in-diegetic-target
