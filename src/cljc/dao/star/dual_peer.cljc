@@ -32,7 +32,11 @@
 (def ^:private lineage "dual-peer")
 (def ^:private viewport [400 260])
 (def ^:private mount :inspector-preview)
-(def ^:private theme {:palette {:primary [0.16 0.26 0.38 1]}})
+;; Float literals in the VM are addressed float64 carriers. The UI stream's
+;; portable domain uses host numbers, so unwrap at this publication boundary.
+(def ^:private theme {:palette {:primary ['(data/float-value 0.16)
+                                          '(data/float-value 0.26)
+                                          '(data/float-value 0.38) 1]}})
 
 (defn- tab-node [tab]
   (str "stage1/" (pr-str [:workspace :tab tab])))
@@ -110,6 +114,7 @@
        (walk/postwalk
          (fn [node]
            (if (= :application (:type node))
+             #_{:clj-kondo/ignore [:unresolved-namespace]}
              (case (get-in node [:operator :name])
                (py/tuple py/truthy py/local-get) (first (:operands node))
                py/add (assoc node :operator (uast/v '+))
