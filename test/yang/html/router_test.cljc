@@ -4,6 +4,8 @@
             [dao.lease :as lease]
             [yang.html :as html]
             [yang.html.router :as router]
+            [yang.html.router.ingress :as ingress]
+            [yang.html.router.request :as request]
             #?@(:cljd []
                 :jolt []
                 :cljs []
@@ -146,40 +148,125 @@
 ;; =============================================================================
 
 (deftest negative-contract-and-portability-test
-  (testing "yang.html.router has zero mutable state, zero GPU/socket requires, and portable reader conditionals"
+  (testing "router/request/ingress have zero mutable state, zero GPU/socket requires, exact allowed requires, and portable reader conditionals"
     #?(:cljd nil
        :jolt nil
        :cljs nil
        :clj
-       (let [src (slurp "src/cljc/yang/html/router.cljc")
-             forms (binding [*read-eval* false]
-                     (read-string {:read-cond :allow :features #{:clj}}
-                                  (str "[" src "]")))
-             ns-form (first forms)
-             require-clause (first (filter #(and (seq? %) (= :require (first %))) ns-form))
-             req-syms (set (keep #(when (vector? %) (str (first %))) (rest require-clause)))
-             all-syms (into #{}
-                            (comp (filter symbol?) (map str))
-                            (tree-seq coll? seq forms))]
-         (is (= #{"clojure.string" "dao.host.bytes" "dao.host.text" "dao.lease" "yang.html" "clojure.edn"}
-                req-syms))
-         (is (not (contains? all-syms "atom")))
-         (is (not (contains? all-syms "volatile!")))
-         (is (not (contains? all-syms "array-map")))
-         (is (not (contains? all-syms "clojure.core/array-map")))
-         ;; Zero Java inline regex flags (?i)/(?s)/(?m) for Dart/JS/Jolt portability
-         (is (not (re-find #"#\"[^\"]*\(\?[ismuxd-]+" src)))
-         ;; Reader conditionals place :cljd before :jolt/:cljs/:clj
-         (doseq [m (re-seq #"#\?\(([^)]+)\)" src)]
-           (let [body (second m)]
-             (is (str/starts-with? (str/trim body) ":cljd")
-                 (str "reader conditional must start with :cljd: " body))))
-         (let [aliases (set (map (comp str ns-name val) (ns-aliases (the-ns 'yang.html.router))))]
-           (is (not-any? #(or (str/starts-with? % "dao.postgraphics")
-                              (str/starts-with? % "yang.postgraphics")
-                              (str/starts-with? % "dao.nao")
-                              (str/starts-with? % "dao.stream.http"))
-                         aliases))))))
+       (let [srcs {"router" (slurp "src/cljc/yang/html/router.cljc")
+                   "request" (slurp "src/cljc/yang/html/router/request.cljc")
+                   "ingress" (slurp "src/cljc/yang/html/router/ingress.cljc")}
+             read-forms (fn [src feature]
+                          (binding [*read-eval* false]
+                            (read-string {:read-cond :allow :features #{feature}}
+                                         (str "[" src "]"))))
+             forms-by-feature (into {}
+                                    (map (fn [[k src]]
+                                           [k (into {}
+                                                    (map (fn [f] [f (read-forms src f)]))
+                                                    [:cljd :jolt :cljs :clj])]))
+                                    srcs)
+             ns-syms {"router" 'yang.html.router
+                      "request" 'yang.html.router.request
+                      "ingress" 'yang.html.router.ingress}
+             ;; Every :require spec name from EVERY :require clause across ALL
+             ;; reader branches (:cljd/:jolt/:cljs/:clj), handling bare-symbol
+             ;; specs and `[lib :as alias ...]` vectors alike.
+             require-syms (fn [k]
+                            (set (for [feature [:cljd :jolt :cljs :clj]
+                                       :let [ns-form (first (get-in forms-by-feature [k feature]))
+                                             require-clauses (filter #(and (seq? %)
+                                                                           (= :require (first %)))
+                                                                     ns-form)]
+                                       clause require-clauses
+                                       spec (rest clause)
+                                       :when (or (symbol? spec) (vector? spec))]
+                                   (str (if (symbol? spec) spec (first spec))))))
+             all-syms (fn [forms]
+                        (into #{}
+                              (comp (filter symbol?) (map str))
+                              (tree-seq coll? seq forms)))
+             ;; Exact public export set at source level: top-level public
+             ;; `defn`s and `def`s (docstring & ^:private aware).
+             public-var-names (fn [k]
+                                (letfn [(decl-name
+                                          [decl-form]
+                                          (let [args (rest decl-form)
+                                                args (if (string? (first args)) (rest args) args)
+                                                nm (first args)]
+                                            (when (symbol? nm) (str nm))))
+                                        (private-def?
+                                          [decl-form]
+                                          (let [args (rest decl-form)
+                                                args (if (string? (first args)) (rest args) args)
+                                                nm (first args)]
+                                            (and (symbol? nm)
+                                                 (:private (meta nm)))))]
+                                  (set (keep (fn [f]
+                                               (when (and (seq? f) (symbol? (first f)))
+                                                 (cond
+                                                   (= 'defn (first f)) (decl-name f)
+                                                   (and (= 'def (first f)) (not (private-def? f)))
+                                                   (decl-name f))))
+                                             (get-in forms-by-feature [k :clj])))))
+             ;; Exact public export set of each LOADED namespace (JVM truth).
+             loaded-publics (fn [k]
+                              (set (map str (keys (ns-publics (get ns-syms k))))))
+             expected-req {"router" #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
+                                      "yang.html.router.request" "yang.html.router.ingress"}
+                           "request" #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html"
+                                       "clojure.edn" "cljs.reader"}
+                           "ingress" #{"clojure.string" "yang.html" "yang.html.router.request"}}
+             expected-exports
+             {"router" #{"decode-signals" "init-session" "render-sse-events" "render-html-document"
+                         "observe-tick" "apply-lease-event" "apply-renewal-outcome"
+                         "apply-egress-outcome" "reconcile-ingress-gap" "handle-stream-gap"
+                         "stage-ui-snapshot" "ack-fact-append" "preview-ui-snapshot"
+                         "handle-sse-connect" "handle-terminal-event" "handle-request"
+                         "default-adapter-script-url" "default-csp-header" "adapter-script-source"}
+              "request" #{"parse-json" "parse-edn-map" "decode-target-id-strict"
+                          "decode-signals-strict" "normalize-request" "split-path-and-query"
+                          "contains-ascii-control?" "finite-number?" "code-point->str"
+                          "default-max-body-bytes"}
+              "ingress" #{"root-fact" "consumption-fact" "ended-fact" "export-fact" "fold-fact"
+                          "fold-facts" "resolve-token" "classify-path" "route-ingress"
+                          "apply-router-forward-outcome" "empty-facts-index"}}]
+         ;; every namespace: zero mutable state, zero inline regex flags, :cljd-first conditionals
+         (doseq [[k src] srcs]
+           (let [syms (all-syms (get-in forms-by-feature [k :clj]))]
+             (is (not (contains? syms "atom")) (str k ": zero atom"))
+             (is (not (contains? syms "volatile!")) (str k ": zero volatile!"))
+             (is (not (contains? syms "array-map")) (str k ": zero array-map"))
+             (is (not (contains? syms "clojure.core/array-map")) (str k ": zero clojure.core/array-map"))
+             ;; Zero Java inline regex flags (?i)/(?s)/(?m) for Dart/JS/Jolt portability
+             (is (not (re-find #"#\"[^\"]*\(\?[ismuxd-]+" src)) (str k ": zero inline regex flags"))
+             ;; Reader conditionals place :cljd before :jolt/:cljs/:clj
+             (doseq [m (re-seq #"#\?\(([^)]+)\)" src)]
+               (let [body (second m)]
+                 (is (str/starts-with? (str/trim body) ":cljd")
+                     (str k ": reader conditional must start with :cljd: " body))))))
+         ;; exact allowed requires per namespace, collected across ALL reader
+         ;; branches (:cljd/:jolt/:cljs/:clj) with bare-symbol specs included
+         (doseq [k ["router" "request" "ingress"]]
+           (is (= (get expected-req k) (require-syms k))
+               (str k ": exact allowed requires across reader branches")))
+         ;; exact public export sets (defns AND public def constants such as
+         ;; request's `default-max-body-bytes` and ingress's `empty-facts-index`),
+         ;; asserted at source level AND against each loaded namespace
+         (doseq [k ["router" "request" "ingress"]]
+           (is (= (get expected-exports k) (public-var-names k))
+               (str k ": exact public export set (source forms)"))
+           (is (= (get expected-exports k) (loaded-publics k))
+               (str k ": exact public export set (ns-publics)")))
+         ;; zero postgraphics/wgpu/stream-http aliases from any of the three namespaces
+         (doseq [nsym '[yang.html.router yang.html.router.request yang.html.router.ingress]]
+           (let [aliases (set (map (comp str ns-name val) (ns-aliases (the-ns nsym))))]
+             (is (not-any? #(or (str/starts-with? % "dao.postgraphics")
+                                (str/starts-with? % "yang.postgraphics")
+                                (str/starts-with? % "dao.nao")
+                                (str/starts-with? % "dao.stream.http"))
+                           aliases)
+                 (str nsym ": zero postgraphics/wgpu/stream-http aliases")))))))
 
   (testing "total functions never throw on nil, non-map, or malformed inputs"
     (let [s (router/init-session)]
@@ -195,8 +282,8 @@
           (is (empty? (:inputs res)))
           (is (nil? (:input res)))
           (is (= 400 (get-in res [:response :http/status])))))
-      (is (= {:ok? false :code :yang.html.router/malformed-json} (router/parse-json nil)))
-      (is (= {:ok? false :code :yang.html.router/malformed-edn} (router/parse-edn-map nil)))
+      (is (= {:ok? false :code :yang.html.router/malformed-json} (request/parse-json nil)))
+      (is (= {:ok? false :code :yang.html.router/malformed-edn} (request/parse-edn-map nil)))
       (is (= {} (router/decode-signals nil))))))
 
 
@@ -278,10 +365,11 @@
 ;; =============================================================================
 
 (deftest fenced-fact-acknowledgements-and-mode1-replay-test
-  (testing "authoritative apply-ui-snapshot NEVER fabricates :ok; second stage refuses overwrite; unqualified/mismatched/post-retirement acks are rejected"
+  (testing "authoritative staging (stage-ui-snapshot) NEVER fabricates :ok; second stage refuses overwrite; unqualified/mismatched/post-retirement acks are rejected"
     (let [s0 (router/init-session {:lineage "lin-main"})
-          ;; 1) Authoritative apply-ui-snapshot without :fact-append-outcome stages ONLY (never fabricates :ok!)
-          staged1 (router/apply-ui-snapshot s0 (basic-app-snapshot "lin-main" 0))
+          ;; 1) No-ack staging via stage-ui-snapshot stages ONLY (never fabricates :ok!);
+          ;;    committing requires the exact-:append-id qualified ack via ack-fact-append below
+          staged1 (router/stage-ui-snapshot s0 (basic-app-snapshot "lin-main" 0))
           aid1 (:append-id staged1)
           s-staged (:session staged1)
           ;; 2) Attempting to stage a SECOND snapshot while append is pending MUST fail (no overwrite!)
@@ -314,6 +402,13 @@
       (is (false? (:published? staged1)))
       (is (some? aid1))
       (is (nil? (:occurrence-id s-staged)))
+      ;; no-ack staging contract: pending facts held for the facts medium,
+      ;; zero broadcast/effects until ack-fact-append commits
+      (is (pos? (count (:pending-facts staged1))))
+      (is (every? map? (:pending-facts staged1)))
+      (is (empty? (:effects staged1)))
+      (is (= "" (:sse-payload staged1)))
+      (is (some? (get-in staged1 [:session :unpublished])))
 
       (is (false? (:ok? overwrite-attempt)))
       (is (= :yang.html.router/append-already-pending (get-in overwrite-attempt [:diagnostics 0 :code])))
@@ -347,10 +442,10 @@
           s2 (:session sse-res)]
       (is (= [:http/head :http/chunk] (mapv :http/effect (:effects sse-res))))
       (doseq [[idx [target expected-action-id]] (map-indexed vector
-                                                            [[:btn/inc :act/inc]
-                                                             ["str-target/alpha" nil]
-                                                             [[:row "item-42" :edit] nil]
-                                                             [42 nil]])]
+                                                             [[:btn/inc :act/inc]
+                                                              ["str-target/alpha" nil]
+                                                              [[:row "item-42" :edit] nil]
+                                                              [42 nil]])]
         (let [occ (str "occ-t-" idx)
               st (:session (router/preview-ui-snapshot s2 (basic-app-snapshot occ idx)))
               post-res (router/handle-request st (make-action-post occ target {:durationUs 1200}))
@@ -394,16 +489,16 @@
                                                              :dao.star/lineage "lin-replay")))
           s2 (:session (router/preview-ui-snapshot s1 (assoc (basic-app-snapshot "occ-2" 1)
                                                              :dao.star/lineage "lin-replay")))
-          exp-f (router/export-fact "lin-replay" "occ-2"
-                                    (keyword "segment" (str "sha256-" (apply str (repeat 64 "a"))))
-                                    "cust-1"
-                                    {:yin.k/modules {'app nil}})
+          exp-f (ingress/export-fact "lin-replay" "occ-2"
+                                     (keyword "segment" (str "sha256-" (apply str (repeat 64 "a"))))
+                                     "cust-1"
+                                     {:yin.k/modules {'app nil}})
           l-grant (lease/grant "lease-r1" {:dao.star/lineage "lin-replay"} :yang.html/router {:ms 30000})
           l-lapse (lease/lapsed "lease-r1" :silence)
           all-facts (conj (vec (:facts s2)) exp-f l-grant l-lapse)
-          idx-before-lapse (router/fold-facts (conj (vec (:facts s2)) exp-f l-grant))
-          idx-after-lapse (router/fold-facts all-facts)
-          routed (router/route-ingress
+          idx-before-lapse (ingress/fold-facts (conj (vec (:facts s2)) exp-f l-grant))
+          idx-after-lapse (ingress/fold-facts all-facts)
+          routed (ingress/route-ingress
                    {:mount-path "/"}
                    (conj (vec (:facts s2)) exp-f)
                    [l-grant]
@@ -412,13 +507,13 @@
                     {:http/event :http/request :http/exchange [:ex 3] :http/path "/k/occ-2"}
                     {:http/event :http/request :http/exchange [:ex 4] :http/path "/k/lin-replay"}
                     {:http/event :http/request :http/exchange [:ex 5] :http/path "/k/never-seen"}])
-          r-after-fail (router/apply-router-forward-outcome
+          r-after-fail (ingress/apply-router-forward-outcome
                          (:router routed) [:ex 3] :sess/lin-replay {:dao.stream/outcome :dao.stream/full})
-          r-after-ok (router/apply-router-forward-outcome
+          r-after-ok (ingress/apply-router-forward-outcome
                        r-after-fail [:ex 2] :sess/lin-replay {:dao.stream/outcome :dao.stream/ok})]
       (is (= [:begin :subscribe :input :stale :begin] (mapv :kind (:commands routed))))
-      (is (= {:kind :current :lineage "lin-replay"} (router/resolve-token idx-before-lapse "occ-2")))
-      (is (= {:kind :ended :lineage "lin-replay"} (router/resolve-token idx-after-lapse "occ-2")))
+      (is (= {:kind :current :lineage "lin-replay"} (ingress/resolve-token idx-before-lapse "occ-2")))
+      (is (= {:kind :ended :lineage "lin-replay"} (ingress/resolve-token idx-after-lapse "occ-2")))
       (is (not (contains? (:routes r-after-fail) [:ex 3])))
       (is (= :sess/lin-replay (get-in r-after-ok [:routes [:ex 2]])))
       #?(:cljd nil
@@ -514,8 +609,21 @@
       (is (= 409 (get-in doc-before [:response :http/status])))
       (is (= :yang.html.router/lease-not-granted (get-in doc-before [:diagnostics 0 :code])))
       (is (false? (:ok? snap-before)))
-      (is (false? (router/lease-holding? s-after-foreign)))
-      (is (true? (router/lease-holding? s-alive)))
+      ;; lease-holding? contract via stage-ui-snapshot: staging is REFUSED while
+      ;; the lineage lease is not held (foreign / wrong-holder grants ignored)
+      ;; and ADMITTED once the canonical lineage grant is observed
+      (let [refused (router/stage-ui-snapshot
+                      s-after-foreign
+                      (assoc (basic-app-snapshot "lin-lease" 0) :dao.star/lineage "lin-lease"))
+            admitted (router/stage-ui-snapshot
+                       s-alive
+                       (assoc (basic-app-snapshot "occ-admit" 0) :dao.star/lineage "lin-lease"))]
+        (is (false? (:ok? refused)))
+        (is (= :yang.html.router/lease-not-granted (get-in refused [:diagnostics 0 :code])))
+        (is (true? (:ok? admitted)))
+        (is (false? (:published? admitted)))
+        (is (some? (:append-id admitted)))
+        (is (some? (get-in admitted [:session :unpublished]))))
       (is (= 200 (get-in doc-after [:response :http/status])))
 
       ;; Idle lineage does NOT renew!
@@ -786,22 +894,22 @@
       (doseq [bad-q [123 [:bad] {:a 1} :kw]]
         (let [r-get (router/handle-request s1 {:http/method :get :http/path "/s/occ-1" :http/query bad-q})
               r-post (router/handle-request s1 {:http/method :post :http/path "/k/occ-1" :http/query bad-q :http/body "{}"})
-              r-dec (router/decode-signals-strict {:http/method :get :http/path "/s/occ-1" :http/query bad-q})]
+              r-dec (request/decode-signals-strict {:http/method :get :http/path "/s/occ-1" :http/query bad-q})]
           (is (= 400 (get-in r-get [:response :http/status])))
           (is (= 400 (get-in r-post [:response :http/status])))
           (is (= {:ok? false :code :yang.html.router/malformed-request} r-dec))))))
 
   (testing "pre-read EDN nesting cap, single-form EOF, canonical targets & overflow-safe selection"
     (let [deep-edn (str (apply str (repeat 70 "{:a ")) "1" (apply str (repeat 70 "}")))]
-      (is (= {:ok? false :code :yang.html.router/malformed-edn} (router/parse-edn-map deep-edn)))
+      (is (= {:ok? false :code :yang.html.router/malformed-edn} (request/parse-edn-map deep-edn)))
       (doseq [bad ["{:a 1} {:b 2}"
                    "{:a #uuid \"00000000-0000-0000-0000-000000000000\"}"
                    "{:a #_ignored 1}"
                    "#:foo{:a 1}"
                    "{::alias 1}"]]
-        (is (false? (:ok? (router/parse-edn-map bad))))))
+        (is (false? (:ok? (request/parse-edn-map bad))))))
     (doseq [bad ["e:[:row 42] :trailing" "e:#_discard [:row 42]" "e:[::alias 1]" "n:0042" "n:42 :extra"]]
-      (is (nil? (router/decode-target-id-strict bad))))
+      (is (nil? (request/decode-target-id-strict bad))))
     (let [s0 (:session (router/preview-ui-snapshot
                          (router/init-session {:lineage "lin-editor"})
                          (editor-app-snapshot "occ-1" "")))
@@ -946,8 +1054,8 @@
           s1 (:session (router/preview-ui-snapshot s0 (assoc (basic-app-snapshot "occ-a1" 0)
                                                              :dao.star/lineage "lin-A")))
           s1-shared (update s1 :facts-index
-                            #(reduce router/fold-fact % [(router/root-fact "lin-B")
-                                                         (router/consumption-fact "lin-B" "occ-b1" "lin-B")]))
+                            #(reduce ingress/fold-fact % [(ingress/root-fact "lin-B")
+                                                          (ingress/consumption-fact "lin-B" "occ-b1" "lin-B")]))
           foreign-sse (router/handle-request s1-shared {:http/exchange [:ex :foreign]
                                                         :http/method :get
                                                         :http/path "/s/occ-b1"})
@@ -1091,7 +1199,14 @@
           stale-rev1 (router/handle-request s1-used (make-action-post "occ-1" :btn/inc {}))
           ;; Publish occ-2 -> rev 2 > rev 1
           p2 (router/preview-ui-snapshot s1-used (assoc (basic-app-snapshot "occ-2" 1) :dao.star/lineage "lin-rev"))
-          js (router/adapter-script)]
+          ;; adapter-script is internal now: exercise the served GET adapter route
+          asset-res (router/handle-request
+                      s1-used
+                      {:http/exchange [:ex :adapter]
+                       :http/event :http/request
+                       :http/method :get
+                       :http/path router/default-adapter-script-url})
+          js (get-in asset-res [:response :http/body])]
       (is (= 1 (:projection-revision s1)))
       (is (= 1 (get-in p1 [:signals "daoProjectionRevision"])))
       (is (str/includes? (get-in shell1 [:response :http/body]) "daoProjectionRevision"))
@@ -1100,6 +1215,7 @@
       (is (= 2 (:projection-revision (:session p2))))
       (is (= 2 (get-in p2 [:signals "daoProjectionRevision"])))
       (is (str/includes? (:sse-payload p2) "\"daoProjectionRevision\":2"))
+      (is (= 200 (get-in asset-res [:response :http/status])))
       (is (str/includes? js "createStreamPairer"))
       (is (str/includes? js "consumeSseResponse"))
       (is (str/includes? js "pendingElements"))
@@ -1152,7 +1268,7 @@
                               :http/path (str "/k/occ-1?" act-q)
                               :http/query 123
                               :http/body "{}"})
-          r-masked-dec (router/decode-signals-strict
+          r-masked-dec (request/decode-signals-strict
                          {:http/method :post
                           :http/path (str "/k/occ-1?" act-q)
                           :query [:bad]

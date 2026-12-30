@@ -1,0 +1,21 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+R3 complete — both MINORs fixed, all lanes green.
+
+## Fix 1 (MINOR-1, `router.cljc`) — last dead branches
+
+- **`sse-comment-keepalive`**: the 1-arg arity (with its CRLF-checking body) is gone; only the 0-arg arity remains, matching its sole caller `(sse-comment-keepalive)` in `observe-tick`'s heartbeat. Docstring simplified to describe the frame without embedded escape sequences (the old "strips/rejects CRLF injection" wording described the now-deleted arity). Heartbeat value `"ile:\n\n"` and the `+1 (count (:heartbeats t600))` / `"ile:\n\n"` body assertions are untouched.
+- **`flush-staged-subscriptions`**: the unreachable non-map fallback `(if (map? opts) opts {})` is now just `o opts` — its sole caller (`observe-tick`, line 1850) passes the map literal `{:reading reading}`. Still single-arity `([session opts] …)`; lease-gating and staged-flush behavior unchanged.
+
+## Fix 2 (MINOR-2, `router_test.cljc`) — every `:require` clause
+
+`require-syms` now iterates **all** `:require` clauses per reader branch (`clause require-clauses` over `(filter …)` instead of `(first …)`), so an extra `(:require …)` clause in any ns form can no longer evade the allowlist. Bare-symbol and vector specs still both count, across all four `:cljd`/`:jolt`/`:cljs`/`:clj` branches.
+
+## Verification
+
+| Lane | Result |
+|---|---|
+| JVM `clojure -M:test -n yang.html.router-test -n dao.star.dual-peer-test` | **17 tests / 419 assertions, 0 failures, 0 errors** |
+| CLJS/Node (fresh build via `bb src/dev/affected.clj --lane cljs --changed …` exit 0, then `node target/node-tests.js --test=…` with `NODE_PATH`, no symlinks) | **17 tests / 380 assertions, 0 failures, 0 errors** |
+| CLJD/Dart (run beyond the prompt's list — `router.cljc` compiles there too) | **17 tests, All tests passed!** |
+
+`git diff --check` clean; `.flutter-plugins-dependencies` restored. Public surface still exactly **16 / 9 / 10** defns (shape test pins them). Tree remains uncommitted: `M router.cljc`, `M router_test.cljc`, new `router/request.cljc` + `router/ingress.cljc`, plus the pre-existing untracked collab round files — ready for sign-off re-dispatch.

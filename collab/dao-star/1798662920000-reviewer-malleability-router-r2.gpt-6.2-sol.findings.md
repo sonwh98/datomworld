@@ -1,0 +1,6 @@
+**REQUEST_CHANGES**
+
+- **MINOR** — The no-dead-branches requirement is still unmet. `sse-comment-keepalive` has a one-argument arity, but its sole caller passes zero arguments. `flush-staged-subscriptions` also retains a non-map fallback even though its sole caller passes a map literal. Remove those unreachable paths while preserving the tested heartbeat and subscription behavior. [Keepalive helper](/Users/sto/workspace/datomworld-malleability-router/src/cljc/yang/html/router.cljc:1678) · [Subscription helper](/Users/sto/workspace/datomworld-malleability-router/src/cljc/yang/html/router.cljc:1791)
+- **MINOR** — The shape test reads all four host branches and accepts bare-symbol requires, but it examines only the first `:require` clause in each branch. Clojure loads subsequent clauses, so an extra dependency can evade the allowlist. Collect specs from every `:require` clause. [Shape test](/Users/sto/workspace/datomworld-malleability-router/test/yang/html/router_test.cljc:174)
+
+The adapter GET now calls `adapter-script`, the three unused helpers and the three previously flagged arities are gone, and the export sets match the brief. I reran JVM **17 tests / 419 assertions** and Node **17 tests / 380 assertions**, both with zero failures or errors. The engineer reported **17 passing Dart tests**. `git diff --check` passed. No files were edited.
