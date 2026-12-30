@@ -1277,7 +1277,9 @@
   (.close ^java.io.Writer (:stdin s))
   (let [process ^java.lang.Process (:process s)
         done   (.waitFor process ms java.util.concurrent.TimeUnit/MILLISECONDS)]
-    (when-not done (.destroy process))
+    (when-not done
+      (.destroyForcibly process)
+      (.waitFor process 10 TimeUnit/SECONDS))
     (when-let [reader ^java.lang.Thread (:reader s)]
       (.join reader 5000))
     {:exited done
@@ -1295,24 +1297,30 @@
    Both sessions must evaluate every line before their end-of-input
    `(quit)` and exit: the control (a lang switch plus a trivial print)
    and the owner's filtered comprehension, read back by a print."
-  (let [control (run-submissions
-                  (spawn! "prompt-hang-control"
-                          ["--name" "prompt-hang-control"
-                           "--dir" "target/prompt-hang-control"])
-                  ["(lang [:yang/python \"py-v1\"])" "print(1+2)"] 90000)
-        bug     (run-submissions
+  (let [dirs (vec (repeatedly 2 temp-dir))
+        ;; The deadline includes loading the shell and Python frontend in a
+        ;; fresh JVM, as well as evaluating the submissions and exiting.
+        deadline-ms (+ startup-ms exchange-ms)]
+    (try
+      (let [control (run-submissions
+                      (spawn! "prompt-hang-control"
+                              ["--name" "prompt-hang-control"
+                               "--dir" (dirs 0)])
+                      ["(lang [:yang/python \"py-v1\"])" "print(1+2)"]
+                      deadline-ms)
+            bug (run-submissions
                   (spawn! "prompt-hang-bug"
                           ["--name" "prompt-hang-bug"
-                           "--dir" "target/prompt-hang-bug"])
+                           "--dir" (dirs 1)])
                   ["(lang [:yang/python \"py-v1\"])"
                    "even_squares = [x**2 for x in range(1, 11) if x % 2 == 0]"
                    "print(even_squares)"]
-                  90000)]
-    (is (:exited control) "the control session exited promptly")
-    (is (some #(re-find #"Switched to" %) (:lines control))
-        "the control lang switch was processed")
-    (is (:exited bug)
-        "THE BUG: the comprehension session never exited; it hung on the
-         filtered comprehension submission")
-    (is (some #(re-find #"\[4, 16, 36, 64, 100\]" %) (:lines bug))
-        "the comprehension session stored and printed the even squares")))
+                  deadline-ms)]
+        (is (:exited control) (str "the control session exited promptly: " control))
+        (is (some #(re-find #"Switched to" %) (:lines control))
+            (str "the control lang switch was processed: " control))
+        (is (:exited bug) (str "the comprehension session exited: " bug))
+        (is (some #(re-find #"\[4, 16, 36, 64, 100\]" %) (:lines bug))
+            (str "the comprehension session printed the even squares: " bug)))
+      (finally
+        (run! delete-dir! dirs)))))
