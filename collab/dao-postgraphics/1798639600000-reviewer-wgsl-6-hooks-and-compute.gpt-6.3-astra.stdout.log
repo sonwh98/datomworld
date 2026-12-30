@@ -1,0 +1,15 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-6
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c738-7a81-7900-ae08-b5a5e0dfaf1d
+--------
+user
+Read and follow /Users/sto/workspace/datomworld-wgsl-6/collab/dao-postgraphics/1798639600000-reviewer-wgsl-6-hooks-and-compute.prompt.md thoroughly. All 4 runtimes (CLJ 97/2386, Jolt 5/230, CLJS 4/225, CLJD 4/4) and clj-kondo (0/0) are already verified green. Validate emitted advect-wgsl (workgroup sizes 32, 64, 128, 256) and emitted 2D fill / 3D heat-ramp / velvet shaders with Naga 31.0.1 and Chrome WebGPU if available. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 10:29 PM.
+ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 10:29 PM.
