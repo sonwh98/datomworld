@@ -141,8 +141,14 @@
           (partition 3 verts)))
 
 
-(defn- vertex-xs [verts] (mapv #(nth % 0) verts))
-(defn- vertex-ys [verts] (mapv #(nth % 1) verts))
+(defn- vertex-xs
+  [verts]
+  (mapv #(nth % 0) verts))
+
+
+(defn- vertex-ys
+  [verts]
+  (mapv #(nth % 1) verts))
 
 
 (defn- solid-core-x-bounds
@@ -163,7 +169,8 @@
 ;; =============================================================================
 
 
-(defn- row-extent [i]
+(defn- row-extent
+  [i]
   (+ 18.0 (double (mod (* 37 i) 23))))
 
 
@@ -392,11 +399,13 @@
   [s]
   (let [n (count s)]
     {:shaper-id :shaper/test
-     :glyphs (mapv (fn [i] {:glyph-id (+ 10 i) :cluster i :run-index 0
-                            :x-advance 8.0 :y-advance 0.0 :x-offset 0.0 :y-offset 0.0})
+     :glyphs (mapv (fn [i]
+                     {:glyph-id (+ 10 i) :cluster i :run-index 0
+                      :x-advance 8.0 :y-advance 0.0 :x-offset 0.0 :y-offset 0.0})
                    (range n))
-     :clusters (mapv (fn [i] {:logical-start i :logical-end (inc i)
-                              :x (* 8.0 i) :advance 8.0})
+     :clusters (mapv (fn [i]
+                       {:logical-start i :logical-end (inc i)
+                        :x (* 8.0 i) :advance 8.0})
                      (range n))
      :caret-stops (mapv (fn [i] {:logical-index i :x (* 8.0 i) :y 0.0}) (range (inc n)))}))
 
@@ -520,7 +529,7 @@
                      {:kind :draw/fill-rect :axis-aligned? true :px-bounds [40 0 48 8]}]
               :overlay []}
           leaves (collect-lowered-nodes (draw2d/lower-ui-node w {:sink full-draw2d-sink
-                                                               :physical-placements pp}))]
+                                                                 :physical-placements pp}))]
       (is (= [true false true] (mapv :snapped? leaves)))
       (is (= [[0 0 8 8] nil [40 0 48 8]] (mapv :px-bounds leaves)))))
 
@@ -832,6 +841,7 @@
 ;; =============================================================================
 
 
+;; Golden digests re-pinned after the wgsl-5 draw2d shader emission migration.
 (def ^:private pinned-golden-replay
   {:scroll 15287.75
    :first 497
@@ -839,19 +849,19 @@
    :total-extent 30504.75
    :row-count 19
    :by-scale
-   {1.0  {:digest :segment/blake3-0688c0fcb5acdddd7511b06024f12f261e3dfa750937dac9bcbb552c8ac03797
+   {1.0  {:digest :segment/blake3-964c5dc33614e3358f6dbceb47b4b92c093fa74d5a13037ae210152fb76d9ccd
           :placements [[[0 0 4 16] nil] [[4 0 6 16] nil] [[6 5 57 22] 16]]}
-    1.25 {:digest :segment/blake3-a86cd976c3d7a738a002f9d78ba7e384f825664f8643418c02332391c5757aab
+    1.25 {:digest :segment/blake3-bd43e270f71aef08e69a6ef795ad67de142bc6b3a612501598bdb97e3c2baaa8
           :placements [[[0 0 6 20] nil] [[6 0 8 20] nil] [[8 6 71 27] 20]]}
-    1.5  {:digest :segment/blake3-7b7b247c82a0252cde3aeaee41b5dc27cd3fb952077e061a85338aa5d707b78e
+    1.5  {:digest :segment/blake3-bce3b76c77dc78551533001c2c5ef4e9c2bd5838c322a6365e217b3b368016ed
           :placements [[[0 0 7 24] nil] [[7 0 10 24] nil] [[10 8 85 33] 24]]}
-    1.75 {:digest :segment/blake3-2dbde74f6fefa06eb18dc702cd2674daec7daac5f89c1d28451b62c9d80c8932
+    1.75 {:digest :segment/blake3-c1fcff02ff03fcc0048c364e9425be7ad1e8610f81aa656b4ed9322944d0c0a6
           :placements [[[0 0 8 28] nil] [[8 0 11 28] nil] [[11 9 99 38] 28]]}
-    2.0  {:digest :segment/blake3-3c1d7bfa81fd7d3719d06c01fb5279d546d5b6b3d06f47f08f4fb58e2bc02a46
+    2.0  {:digest :segment/blake3-bbc25e43e0367b8bdfc90296ab12bc4593209a7c9971d2c3b719a2e7f75001a8
           :placements [[[0 0 9 32] nil] [[9 0 13 32] nil] [[13 10 114 44] 32]]}
-    2.25 {:digest :segment/blake3-5ed485f22093ffb0fbd6fce1a912fc45f8ec870ebcb421eab3655cbe7f4a69b6
+    2.25 {:digest :segment/blake3-94b2769c2b352a6c169cdeb5dd29ef05f3b382a8ca444b61a6df1915b40d53bf
           :placements [[[0 0 10 36] nil] [[10 0 14 36] nil] [[14 11 128 49] 36]]}
-    2.5  {:digest :segment/blake3-c01282dc22f168d1522789f9a5e421c4827a37ebe0487ef97d5d2c807ee59de3
+    2.5  {:digest :segment/blake3-d86c5272da4a1ab39fb1837ae14042db8d30e636b0406a02b235d03ebe65b7d4
           :placements [[[0 0 11 40] nil] [[11 0 16 40] nil] [[16 12 142 54] 40]]}}})
 
 
