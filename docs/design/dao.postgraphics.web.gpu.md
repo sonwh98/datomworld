@@ -519,7 +519,11 @@ at presentation time when it is one of:
   that sampling form
 
 Any unresolved resource key, URI, asset identifier, or pending upload reaching
-draw lowering is rejected with `:reason :unloadable-image`.
+draw lowering is rejected with `:reason :unloadable-image`. An unregistered
+keyword source other than `:image/placeholder` is interpreted as a render-target
+ID and rejected during validation with `:reason :validation-failure` if the
+target is unknown. A keyword present in the resource cache is a resource key
+unless it also names a target.
 
 ### Device Loss and Surface Errors
 
