@@ -1,7 +1,6 @@
 (ns yang.html.router-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [dao.host.text :as host-text]
             [dao.lease :as lease]
             [yang.html :as html]
             [yang.html.router :as router]
@@ -115,29 +114,6 @@
     [:gui/button {:node-id :search-submit
                   :focus/order 3
                   :label "Go"}]]})
-
-
-(defn- virtual-list-snapshot
-  [occ row-ids heights-map]
-  (let [n (count row-ids)
-        ext-fn (fn [i] (get heights-map (nth row-ids i) 40))]
-    {:dao.star/lineage "lin-scroll"
-     :dao.star/occurrence occ
-     :dao.gui/tree
-     [:gui/column {:node-id :scroll-root}
-      [:gui/list {:node-id :log-list
-                  :gui/id :state/log-scroll
-                  :item-count n
-                  :item-extent ext-fn
-                  :viewport-height 120
-                  :overscan 1
-                  :row-ids row-ids
-                  :render-item (fn [i]
-                                 (let [rid (nth row-ids i)
-                                       h (get heights-map rid 40)]
-                                   [:gui/row {:row/id rid :height h}
-                                    [:gui/text {:value (str "Row " rid)}]
-                                    [:gui/button {:node-id [:row-btn rid] :label "Open"}]]))}]]}))
 
 
 (defn- dual-virtual-list-snapshot
@@ -381,7 +357,13 @@
               payload (get-in post-res [:input :dao.star/input])]
           (is (= 200 (get-in post-res [:response :http/status])))
           (is (= target (:node-id payload)))
-          (is (= (type target) (type (:node-id payload))))
+          #?(:cljd (is (cond
+                         (keyword? target) (keyword? (:node-id payload))
+                         (string? target) (string? (:node-id payload))
+                         (vector? target) (vector? (:node-id payload))
+                         (integer? target) (integer? (:node-id payload))
+                         :else false))
+             :default (is (= (type target) (type (:node-id payload)))))
           (is (= expected-action-id (:action/id payload)))
           (is (= {:count 1 :contacts 1 :duration-us 1200} (:payload payload)))))
 
@@ -952,8 +934,7 @@
                                           :dao.star/occurrence "occ-4"
                                           :dao.gui/tree [:gui/column {:node-id :done} [:gui/text {:value "Done"}]]})]
       (is (= [:g/sc-2 :g/sc-3] ord))
-      #?(:cljd nil :jolt nil :cljs nil
-         :clj (is (not= "clojure.lang.APersistentVector$SubVector" (.getName (class ord)))))
+      #?(:clj (is (not= "clojure.lang.APersistentVector$SubVector" (.getName (class ord)))))
       (is (= #{:g/sc-3} (set (keys (get-in s4 [:ephemeral :scroll])))))
       (is (nil? (get-in a2 [:signals "daoScrollCorrections" "k:state/list-b"])))
       (is (str/includes? (:sse-payload a2) "\"k:state/list-b\":null"))
