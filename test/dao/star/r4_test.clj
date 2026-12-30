@@ -7,7 +7,8 @@
             [dao.lease :as dl]
             [dao.star.driver :as driver]
             [dao.star.driver-test :as h]
-            [dao.star.lease :as lease]
+            [dao.star.lease.grantor :as grantor]
+            [dao.star.lease.holder :as holder]
             [dao.star.router :as router]
             [dao.stream :as stream]))
 
@@ -59,9 +60,9 @@
     (is (contains? (driver/subscriptions (:driver w) s) sub))
     ;; the driver's clock passes the lineage bound, then the exchange grant lands
     (driver-tick! w 210)
-    (lease/exchange-lease-step! (:xl w))
+    (grantor/exchange-lease-step! (:xl w))
     (driver/driver-step! (:driver w))
-    (is (lease/granted? (get-in @(:driver w) [:sessions s :subs sub]))
+    (is (holder/granted? (get-in @(:driver w) [:sessions s :subs sub]))
         "the exchange holder has observed its grant and is holding")
     (is (empty? (h/effects w sub)) "yet nothing is projected: the lineage is past its bound")))
 
@@ -79,13 +80,13 @@
     (is (pos? (renewals w)))
     (is (= #{sub1 sub2} (driver/subscriptions (:driver w) s)))
     (flood!)
-    (lease/step! (agent-of sub2))             ; sub2's cursor moves up, sub1's does not
+    (holder/step! (agent-of sub2))            ; sub2's cursor moves up, sub1's does not
     (flood!)
-    (lease/step! (agent-of sub2))
-    (is (not (lease/gapped? (agent-of sub2))) "the sibling's cursor is newer and clean")
+    (holder/step! (agent-of sub2))
+    (is (not (holder/gapped? (agent-of sub2))) "the sibling's cursor is newer and clean")
     (driver/driver-step! (:driver w))
     (is (empty? (driver/subscriptions (:driver w) s)) "the gap cleans every subscription")
-    (is (lease/gapped? (driver/lineage-agent (:driver w) s)) "and the lineage renews nothing")
+    (is (holder/gapped? (driver/lineage-agent (:driver w) s)) "and the lineage renews nothing")
     (let [before (renewals w)]
       (dotimes [_ 10] (h/advance! w 10))
       (is (= before (renewals w))))))
@@ -103,10 +104,10 @@
       (let [s (first (driver/sessions (:driver w)))
             agent (driver/lineage-agent (:driver w) s)]
         (is (some #(= :dao.lease/accepted (:dao.lease/status %)) (h/values (:lineage-lease w))))
-        (is (not (lease/granted? agent)) "an unusable reading observes nothing")
+        (is (not (holder/granted? agent)) "an unusable reading observes nothing")
         (is (empty? (h/effects w x)))
         (testing "a usable reading later observes the retained grant, and the holder proceeds"
           (driver-tick! w 10)
           (h/pump! w)
-          (is (lease/granted? agent))
+          (is (holder/granted? agent))
           (is (= [:http/head :http/chunk :http/end] (mapv :http/effect (h/effects w x)))))))))

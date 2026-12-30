@@ -5,6 +5,7 @@
             [dao.lease :as dl]
             [dao.star.driver :as driver]
             [dao.star.lease :as lease]
+            [dao.star.lease.grantor :as grantor]
             [dao.star.router :as router]
             [dao.stream :as stream]
             [dao.stream.http :as http]
@@ -91,14 +92,14 @@
                :units units :lineage-renewal-interval lin-interval
                :exchange-renewal-interval ex-interval
                :session-capacity 256 :lease-capacity 1024 :facts-declaration decl})
-        xl (lease/make-exchange-lease
+        xl (grantor/make-exchange-lease
              {:ingress ingress :egress egress :lease-medium exchange-lease
               :tick (:exchange ticks)
               :open-exchanges #(http/open-exchanges boundary)
               :close-exchange #(http/close-exchange boundary %)
               :units units :duration ex-dur :cadence period :tolerance {:ms 0}
               :capacity 4096 :subscription-max {:ms subscription-max}})
-        ll (lease/make-lineage-lease
+        ll (grantor/make-lineage-lease
              {:facts facts :lease-medium lineage-lease :tick (:lineage ticks)
               :retire! #(driver/retire! drv %) :units units :duration lin-dur
               :cadence period :tolerance {:ms 0} :facts-declaration decl})
@@ -113,8 +114,8 @@
                 (doseq [t (vals ticks)]
                   (stream/append! t (dl/tick {:ms (max 1 now-ms)})))
                 (vreset! next-tick (+ now-ms tick-ms)))
-              (lease/exchange-lease-step! xl)
-              (lease/lineage-lease-step! ll)
+              (grantor/exchange-lease-step! xl)
+              (grantor/lineage-lease-step! ll)
               (router/router-step! rt)
               (vreset! begin-cursor
                        (route-begins! routed-begin @begin-cursor begin egress

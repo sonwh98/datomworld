@@ -23,6 +23,7 @@
             [dao.lease :as dl]
             [dao.star.facts :as facts]
             [dao.star.lease :as lease]
+            [dao.star.lease.holder :as holder]
             [dao.star.signals :as signals]
             [dao.star.ui :as ui]
             [dao.stream :as stream]
@@ -69,9 +70,12 @@
     (reify
       stream/IDaoStreamReader
       (cursor [_ anchor] (stream/cursor medium anchor))
+
       (next [_ cursor] (stream/next medium cursor))
 
+
       stream/IDaoStreamWriter
+
       (append! [_ value] (stream/append! medium value))
 
       #?@(:cljd [IDeref (-deref [_] (driver-state medium))]
@@ -205,7 +209,7 @@
           value (if project (project lineage occurrence model) model)]
       (when (map? value)
         (:snapshot (ui/snapshot (assoc value :dao.star/lineage lineage
-                                             :dao.star/occurrence occurrence)))))))
+                                       :dao.star/occurrence occurrence)))))))
 
 
 (defn- projection
@@ -255,9 +259,9 @@
 (defn- update-session!
   [driver s f & args]
   (update-driver! driver (fn [d]
-                  (if (contains? (:sessions d) s)
-                    (apply update-in d [:sessions s] f args)
-                    d))))
+                           (if (contains? (:sessions d) s)
+                             (apply update-in d [:sessions s] f args)
+                             d))))
 
 
 (def ^:private sse-heartbeat ":\n\n")
@@ -271,7 +275,7 @@
         sess (get sessions s)]
     (doseq [[k agent] (:subs sess)
             :when (and (not (contains? (:sub-staged sess) k))
-                       (lease/holding? agent))
+                       (holder/holding? agent))
             :let [{:keys [peer exchange]} (subscription-route sess k)]]
       (when-let [payload (projection config peer (:latest sess) snapshot)]
         (emit! (or peer config) [(chunk-fx exchange payload)])
@@ -348,11 +352,11 @@
         {:keys [cursor model]} (last-model out (lease/oldest-cursor out))]
     (when (ok? (stream/append! facts (facts/root s)))
       (update-driver! driver assoc-in [:sessions s]
-             {:lineage s :medium medium :cursor (lease/oldest-cursor medium)
-              :vm-in in :vm-out out :out-cursor cursor :result result
-              :latest {:occurrence s :model model} :subs {} :sub-routes {} :sub-staged #{} :sub-last-write {}
-              :begin-pending x
-              :agent (lease/make-agent (lineage-agent-config config s))}))))
+                      {:lineage s :medium medium :cursor (lease/oldest-cursor medium)
+                       :vm-in in :vm-out out :out-cursor cursor :result result
+                       :latest {:occurrence s :model model} :subs {} :sub-routes {} :sub-staged #{} :sub-last-write {}
+                       :begin-pending x
+                       :agent (holder/make-agent (lineage-agent-config config s))}))))
 
 
 (defn begin-step!
@@ -383,8 +387,8 @@
         x (:begin-pending sess)]
     (when x
       (cond
-        (lease/past-bound? (:agent sess)) (update-session! driver s dissoc :begin-pending)
-        (lease/holding? (:agent sess))
+        (holder/past-bound? (:agent sess)) (update-session! driver s dissoc :begin-pending)
+        (holder/holding? (:agent sess))
         (do (update-session! driver s dissoc :begin-pending)
             (when-let [begin-fn (:begin-fn config)]
               (emit! config [(head x "text/html")
@@ -399,10 +403,10 @@
    lapsed holder, or one past its bound, drops its subscription."
   [driver s]
   (doseq [[x a] (get-in (driver-state driver) [:sessions s :subs])]
-    (lease/step! a)
+    (holder/step! a)
     (cond
-      (lease/gapped? a) (forget! driver s)
-      (or (:lapsed? @a) (lease/past-bound? a))
+      (holder/gapped? a) (forget! driver s)
+      (or (:lapsed? @a) (holder/past-bound? a))
       (update-session! driver s drop-subscription x))))
 
 
@@ -420,10 +424,10 @@
         agent (:agent sess)]
     (when (and sess (:unpublished sess))
       (cond
-        (lease/past-bound? agent)
+        (holder/past-bound? agent)
         (update-session! driver s dissoc :unpublished)
 
-        (not (lease/holding? agent)) nil
+        (not (holder/holding? agent)) nil
 
         :else
         (let [fact (if halted?
@@ -441,23 +445,23 @@
                   peer (:peer request)
                   reply-agent (:reply-agent request)]
               (when-not halted? (observe-subscriptions! driver s))
-              (when reply-agent (lease/step! reply-agent))
+              (when reply-agent (holder/step! reply-agent))
               (when (and (:exchange request)
                          (not (stream-peer? peer))
-                         (or (nil? peer) (lease/holding? agent))
-                         (or (nil? reply-agent) (lease/holding? reply-agent)))
+                         (or (nil? peer) (holder/holding? agent))
+                         (or (nil? reply-agent) (holder/holding? reply-agent)))
                 (if (and peer halted?)
                   (let [exchange (:exchange request)]
                     (emit! peer [(head exchange "text/event-stream") (end exchange)]))
                   (answer! config request current snapshot)))
               (if halted?
-                (lease/release! agent)
-                (when (lease/holding? agent)
+                (holder/release! agent)
+                (when (holder/holding? agent)
                   (when snapshot
                     (doseq [sink (:peers config) :when (stream-peer? sink)]
                       (stream/append! (:egress sink) ((:project-fn sink) snapshot))))
                   (patch! driver s snapshot)
-                  (lease/renew! agent))))))))))
+                  (holder/renew! agent))))))))))
 
 
 (defn- consume!
@@ -500,7 +504,7 @@
   [driver s {:keys [peer exchange] :as request}]
   (let [{:keys [config]} (driver-state driver)
         k (subscription-key request)
-        agent (lease/make-agent (exchange-agent-config (exchange-config config peer) exchange))]
+        agent (holder/make-agent (exchange-agent-config (exchange-config config peer) exchange))]
     (update-session! driver s
                      (fn [sess]
                        (-> sess
@@ -515,11 +519,11 @@
   [driver s]
   (let [{:keys [config sessions]} (driver-state driver)
         {:keys [latest agent sub-staged subs] :as sess} (get sessions s)]
-    (when (and (seq sub-staged) (lease/holding? agent))
+    (when (and (seq sub-staged) (holder/holding? agent))
       (let [snapshot (semantic-snapshot config s latest)]
         (doseq [k sub-staged
                 :let [a (get subs k)]
-                :when (and a (lease/holding? a))
+                :when (and a (holder/holding? a))
                 :let [{:keys [peer exchange]} (subscription-route sess k)]]
           (when-let [payload (projection config peer latest snapshot)]
             (let [reading (:reading @a)]
@@ -541,10 +545,10 @@
     (when hb
       (let [sess (get-in (driver-state driver) [:sessions s])
             lineage (:agent sess)]
-        (when (and sess (lease/holding? lineage))
+        (when (and sess (holder/holding? lineage))
           (doseq [[k a] (:subs sess)
                   :when (and (not (contains? (:sub-staged sess) k))
-                             (lease/holding? a))
+                             (holder/holding? a))
                   :let [reading (:reading @a)
                         last-write (get-in sess [:sub-last-write k])
                         {:keys [peer exchange]} (subscription-route sess k)]
@@ -592,13 +596,13 @@
                                                            (= k (subscription-key pending)))) %)))))
         :consumed)
 
-      (not (lease/granted? agent)) :wait
+      (not (holder/granted? agent)) :wait
 
-      (lease/past-bound? agent)
+      (holder/past-bound? agent)
       (do (when (and (nil? peer) exchange) (begin! driver exchange))
           :consumed)
 
-      (not (lease/holding? agent)) :wait
+      (not (holder/holding? agent)) :wait
 
       (and (= :subscribe kind) (not (stream-peer? peer)))
       (do (when exchange (subscribe! driver s request))
@@ -606,14 +610,14 @@
 
       :else
       (let [reply-agent (when (and (= :http (:transport peer)) exchange)
-                          (lease/make-agent
-                           (exchange-agent-config (exchange-config config peer) exchange)))
+                          (holder/make-agent
+                            (exchange-agent-config (exchange-config config peer) exchange)))
             current-input? (and (= :input kind) (= token (:occurrence latest)))
             request (cond-> request reply-agent (assoc :reply-agent reply-agent))]
-        (when reply-agent (lease/step! reply-agent))
+        (when reply-agent (holder/step! reply-agent))
         (cond
-          (and reply-agent (lease/past-bound? reply-agent)) :consumed
-          (and reply-agent (not (lease/holding? reply-agent))) :wait
+          (and reply-agent (holder/past-bound? reply-agent)) :consumed
+          (and reply-agent (not (holder/holding? reply-agent))) :wait
           (and current-input? (contains? #{:exporting :remote} (:mode2-state sess)))
           (do (update-session! driver s update :pending-inputs (fnil conj []) request)
               :consumed)
@@ -653,30 +657,30 @@
   (let [sess (get-in (driver-state driver) [:sessions s])]
     (observe-subscriptions! driver s)
     (doseq [[_ a] (get-in (driver-state driver) [:sessions s :subs])]
-      (lease/renew-if-due! a))
+      (holder/renew-if-due! a))
     (when-not (:running-request (get-in (driver-state driver) [:sessions s]))
       (flush-subscriptions! driver s)
       (heartbeat-subscriptions! driver s))
     (when (seq (:subs (get-in (driver-state driver) [:sessions s])))
-      (lease/renew-if-due! (:agent sess)))))
+      (holder/renew-if-due! (:agent sess)))))
 
 
 (defn session-step!
   [driver s]
   (when-let [sess (get-in (driver-state driver) [:sessions s])]
     (let [agent (:agent sess)]
-      (lease/step! agent)
-      (when (lease/gapped? agent) (forget! driver s))
+      (holder/step! agent)
+      (when (holder/gapped? agent) (forget! driver s))
       (observe-subscriptions! driver s)
       (flush-begin! driver s)
-      (when (lease/release-pending? agent) (lease/release! agent))
+      (when (holder/release-pending? agent) (holder/release! agent))
       (when (:unpublished sess) (publish! driver s))
       (cond
         (not (:running-request sess)) (read-messages! driver s)
-        (lease/past-bound? agent)
+        (holder/past-bound? agent)
         (do (update-session! driver s dissoc :running-request)
             (read-messages! driver s))
-        (lease/holding? agent) (consume! driver s nil))
+        (holder/holding? agent) (consume! driver s nil))
       (tick-subscriptions! driver s)))
   driver)
 
@@ -742,7 +746,7 @@
                              (assoc :latest {:occurrence successor-token :model model})
                              (cond-> (some? result) (assoc :result result))
                              (cond-> (some? machine) (assoc :machine machine)))))
-      (when (lease/holding? (:agent sess))
+      (when (holder/holding? (:agent sess))
         (observe-subscriptions! driver s)
         (patch! driver s nil))
       (when matching

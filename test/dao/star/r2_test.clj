@@ -11,6 +11,8 @@
             [dao.star.driver-test :as h]
             [dao.star.facts :as facts]
             [dao.star.lease :as lease]
+            [dao.star.lease.grantor :as grantor]
+            [dao.star.lease.holder :as holder]
             [dao.star.router :as router]
             [dao.stream :as stream]))
 
@@ -26,8 +28,8 @@
 (defn- pass!
   "Exactly one of every stepped part, no repetition."
   [w]
-  (lease/exchange-lease-step! (:xl w))
-  (lease/lineage-lease-step! (:ll w))
+  (grantor/exchange-lease-step! (:xl w))
+  (grantor/lineage-lease-step! (:ll w))
   (router/router-step! (:router w))
   (driver/driver-step! (:driver w))
   (h/boundary-step! w))
@@ -134,7 +136,7 @@
     (reset! (:failing? w) false)
     (dotimes [_ 70] (stream/append! (:lineage-lease w) {:junk true}))
     (driver/driver-step! (:driver w))
-    (is (lease/gapped? (agent-of w s)))
+    (is (holder/gapped? (agent-of w s)))
     (h/pump! w)
     (is (some? (get-in @(:driver w) [:sessions s :unpublished])) "still staged")
     (is (empty? (h/consumption-facts w)) "a gapped holder publishes nothing")
@@ -244,9 +246,9 @@
           agent (agent-of w s)]
       (is (some #(= :dao.lease/accepted (:dao.lease/status %)) (h/values (:lineage-lease w)))
           "the judge has published the grant")
-      (is (not (lease/granted? agent)) "the holder has no reading yet")
+      (is (not (holder/granted? agent)) "the holder has no reading yet")
       (tick-only! w [:driver] 10)
-      (is (lease/granted? agent) "observed once a reading exists"))))
+      (is (holder/granted? agent) "observed once a reading exists"))))
 
 
 ;; -----------------------------------------------------------------------------
@@ -263,11 +265,11 @@
     (h/input! w s)
     (is (some #(= (facts/ended s :halted) %) (h/values (:facts w))) "the lineage ended")
     (is (not (released?)) "the release append failed")
-    (is (lease/release-pending? agent))
+    (is (holder/release-pending? agent))
     (reset! (:failing? w) false)
     (h/pump! w)
     (is (released?) "retried and appended")
-    (is (not (lease/release-pending? agent)))))
+    (is (not (holder/release-pending? agent)))))
 
 
 ;; -----------------------------------------------------------------------------

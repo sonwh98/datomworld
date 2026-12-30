@@ -5,7 +5,7 @@
             [dao.lease :as dl]
             [dao.star.driver :as driver]
             [dao.star.driver-test :as h]
-            [dao.star.lease :as lease]
+            [dao.star.lease.holder :as holder]
             [dao.stream :as stream]))
 
 
@@ -24,15 +24,15 @@
                               (:dao.lease/lease %))
                            (h/values (:lineage-lease w)))]
         (is (some? lease-id) "the grant is on the medium")
-        (is (not (lease/granted? agent)))
+        (is (not (holder/granted? agent)))
         ;; the grantor retires the lease while the holder still has no usable reading
         (stream/append! (:lineage-lease w) (dl/lapsed lease-id :silence))
         (stream/append! (get-in w [:ticks :driver]) (dl/tick {:ms 10}))
         (h/pump! w)
-        (is (not (lease/holding? agent)) "no tenure: the lapse was read after the grant")
+        (is (not (holder/holding? agent)) "no tenure: the lapse was read after the grant")
         (is (:lapsed? @agent))
         (let [before (count (h/values (:facts w)))]
-          (is (not (lease/renew! agent)) "no renewal")
+          (is (not (holder/renew! agent)) "no renewal")
           (is (= before (count (h/values (:facts w))))))
         (is (empty? (h/effects w x)) "no projection")))))
 

@@ -5,10 +5,12 @@
             [dao.datom :as datom]
             [dao.jing :as jing]
             [dao.jing.cbor :as cbor]
+            [dao.lease :as dl]
             [dao.star.cart :as cart]
             [dao.star.custody :as custody]
             [dao.star.facts :as facts]
             [dao.star.lease :as star-lease]
+            [dao.star.lease.holder :as holder]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as ring]
             [yin.vm.debruijn.register :as register]
@@ -302,4 +304,59 @@
           proj-closed (assoc-in proj [:occurrences "K1" :yin.k/closed] {:dao.lease/lease "L1"})]
       (is (true? (custody/lineage-custody-active? proj "K1")))
       (is (false? (custody/lineage-custody-active? proj-closed "K1")))
-      (is (fn? star-lease/step-remote-lineage!)))))
+      (is (fn? holder/step-remote-lineage!)))))
+
+
+(deftest an-eligible-custody-observation-renews-a-due-held-lineage
+  (let [s "s-remote"
+        subject {:dao.star/lineage s}
+        ring! #(:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
+                                                  ring/capacity-key 8}))
+        tick (ring!)
+        lease-medium (ring!)
+        facts (ring!)
+        a (holder/make-agent
+            {:self subject :grantor star-lease/lineage-grantor :subject subject
+             :units {:ms 1} :renewal-interval {:ms 20}
+             :resolver star-lease/resolver :resolver-bindings star-lease/resolver-bindings
+             :tick tick
+             :fact {:handle lease-medium :source star-lease/lineage-lease-source
+                    :medium (star-lease/medium-declaration 8 :per-author-media)}
+             :writer {:handle facts :medium (assoc (star-lease/facts-declaration)
+                                                   :attribution :envelope-key)}
+             :envelope {:dao.star/lineage s}})
+        lease-id "L-remote"
+        renewals! (fn []
+                    (filterv (fn [f] (= :dao.lease/renewal (:dao.lease/event f)))
+                             (:values (star-lease/drain facts (star-lease/oldest-cursor facts)))))
+        proj {:occurrences {"K1" {:dao.lease/lease lease-id}}}
+        proj-closed (assoc-in proj [:occurrences "K1" :yin.k/closed]
+                              {:dao.lease/lease lease-id})
+        active? #(custody/lineage-custody-active? proj %)
+        closed? #(custody/lineage-custody-active? proj-closed %)]
+    ;; the lineage judge's grant is on the lease medium before the holder ticks
+    (stream/append! lease-medium (dl/grant lease-id subject subject {:ms 100}))
+    (stream/append! tick (dl/tick {:ms 10}))
+    ;; first pass: the grant is observed and held; nothing is due yet
+    (is (= {:holding? true :lapsed? false}
+           (holder/step-remote-lineage! a active? "K1")))
+    (is (empty? (renewals!)) "a held lineage not yet due renews nothing")
+    ;; an interval after the grant the held lineage lease is due: the eligible
+    ;; custody observation renews it
+    (stream/append! tick (dl/tick {:ms 31}))
+    (is (= {:holding? true :lapsed? false}
+           (holder/step-remote-lineage! a active? "K1")))
+    (is (= [(merge (dl/renewal lease-id) {:dao.star/lineage s})] (renewals!))
+        "the renewal was appended, stamped with the lineage envelope")
+    ;; due again, but the custody observation reports the occurrence closed:
+    ;; no renewal is appended
+    (stream/append! tick (dl/tick {:ms 51}))
+    (is (= {:holding? true :lapsed? false}
+           (holder/step-remote-lineage! a closed? "K1")))
+    (is (= 1 (count (renewals!))) "an inactive custody observation renews nothing")
+    ;; the judge lapses the lease: the lapsed lineage renews nothing
+    (stream/append! lease-medium (dl/lapsed lease-id :silence))
+    (stream/append! tick (dl/tick {:ms 71}))
+    (is (= {:holding? false :lapsed? true}
+           (holder/step-remote-lineage! a active? "K1")))
+    (is (= 1 (count (renewals!))) "no renewal after the lapse")))
