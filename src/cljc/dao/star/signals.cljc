@@ -9,7 +9,8 @@
             [dao.host.text :as text]
             #?@(:cljd [["dart:convert" :as convert]
                        ["dart:core" :as dart]])
-            #?(:clj [clojure.data.json :as json])))
+            #?@(:cljd []
+                :clj [[clojure.data.json :as json]])))
 
 
 #?(:cljd
