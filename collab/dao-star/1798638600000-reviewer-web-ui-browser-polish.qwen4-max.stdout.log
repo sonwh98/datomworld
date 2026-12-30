@@ -1,0 +1,72 @@
+Warning: Tool "glob" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Warning: Tool "web_fetch" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+All evidence is gathered. Here is the review report.
+
+---
+
+Completed-GMT: 2026-12-30 ~14:10:00 GMT (estimated — see clock note)
+Completed-Local: 2026-12-30 ~21:10:00 Asia/Ho_Chi_Minh (+07, estimated)
+Coding-Agent: qwen
+Session-ID: 7bb78849-47bd-4312-b1a7-941b8d0e991e
+
+**Clock note (honesty gate):** no authoritative clock was reachable — this session has no shell tool, and the `web_fetch` fallback to timeapi.io was refused by the runtime (non-interactive run cannot confirm). Date anchored to the runtime date (2026-12-30); time estimated from dispatch epoch `1798638600000` = 2026-12-30 13:50:00 GMT (matches the brief's `Created-GMT` exactly — no drift) plus ~20 min of review work. Treat HH:MM:SS as approximate.
+
+# Review: `web-ui-browser-polish` — `dao.nao.wgpu.web-ui`
+
+Branch `feat/web-ui-browser-polish`, worktree `/Users/sto/workspace/datomworld-web-ui-polish`. Read-only cross-family review of the codex / gpt-6.2-sol polish addressing the 5 MINOR findings from my earlier `wgpu-web-ui-host` review.
+
+## Method & evidence boundary
+
+**Read in full:** the review brief; the engineer brief (`1798638150000`); `src/cljs/dao/nao/wgpu/web_ui.cljs` (2117 lines, all of it); `test/dao/nao/wgpu/web_ui_test.cljs` (1315 lines, all of it); my prior findings file (`1798612335000…findings.md`) for the MINOR definitions. **Engineer log probes** (`…gpt-6.2-sol.stdout.log`, 107 lines, codex JSON-lines): the 7 `file_change` items, the compile item_41, the git item_43, the final test item_49, and the terminal `turn.failed`. I did **not** read the sibling `…reviewer-web-ui-browser-polish.qwen4-max.stdout.log` (prior attempt at this same dispatch — staying independent of it).
+
+**Not run by me (stated plainly):** no tests, no kondo, no git, no shell — plan mode. A glob against the pre-polish worktree (`datomworld-wgpu-web-host`) was declined by the runtime, so no line-level baseline diff was possible; the no-weakened-tests conclusion below rests on the engineer log's own `git diff --stat` plus name-level comparison. The green gate is the orchestrator's independent verification cited in the brief, corroborated by the engineer log's recorded command outputs.
+
+**Engineer session ended abnormally:** after the green test run (item_49), the codex session hit its usage limit (`turn.failed`) and produced **no final engineer report**. The verification evidence therefore comes from the log's command items, not an engineer summary. Nothing in the log contradicts the brief's claims.
+
+## Checklist verdicts
+
+**1. MINOR-1 — submit-failure rollback: PASS.** `flush-frame!` (`web_ui.cljs:1798`, rollback at ~1815–1823): on `:error` it swaps the handle state to `:surface-configured? false`, restores `:active-resources` **and** `:registered-programs` from the pre-tick `state` captured before the first swap, and bumps `:surface-generation`. Sequence counters (`:request-seq`, `:resource-generation`, `:attempt-seq`) stay advanced — the inline comment correctly reasons that a stream writer may have accepted a batch prefix, so monotonic identity is kept while configure re-runs at a fresh generation. Next frame: `needs-configure?` true → configure command first; release commands target exactly the restored prior (actually-submitted) resources, never the failed frame's un-submitted ones; restored `:registered-programs` forces program re-registration when the *first* submit fails. Both paths are asserted end-to-end by `failed-submit-restores-backend-state-and-reconfigures-on-recovery` (`web_ui_test.cljs:1165`): rollback fields, `:dirty? false` (no scheduler spin), generation ordering, configure-first recovery, releases = first-frame resources, and the failed-first-submit program re-registration with zero releases. Recovery requires a new trigger (snapshot/ephemeral) rather than auto-retry — consistent with the existing "failures don't spin" invariant and with the brief, which prescribed reset+restore, not `:retry`.
+
+**2. MINOR-2 — pointer blur + IME cancel: PASS.** `pointerdown` (`web_ui.cljs:1213–1219`): when `focus-changed?` and `next-focus` is nil, emits `:dao.gui/blur` `:focus-commit` on `prev-focus` with `{:focused? false :reason :pointer}`, mirroring `handle-focus-event`'s blur shape (`:1561`); `cancel-ime` rides the same `focus-changed?` branch. `ingest-ui-snapshot` (`:459–468`) cancels in-flight preedit when the snapshot carries a `:dao.gui/focus` override (`contains?`, so explicit nil counts) that moves away from the preedit's `:ime :node-id`; same-node or absent overrides preserve the preedit. Tests: `pointer-and-snapshot-focus-loss-cancel-ime` (`web_ui_test.cljs:421`) asserts the exact canonical blur envelope (round-trips `star-ui/invocation` :ok), focus/IME cleared, a follow-up `compositionend` emits nothing, and all four snapshot-override cases (absent / same-node / other-node / nil).
+
+**3. MINOR-3 — multi-pointer isolation: PASS.** Guard at `web_ui.cljs:1141–1146`: secondary `pointerdown` while an active pointer is held → pure no-op; `pointerup`/`pointercancel` with `(not= pid (:pointer-id active))` → pure no-op. Pointer B can no longer overwrite the slot nor fire pointer A's tap. `secondary-pointer-events-do-not-interrupt-the-active-pointer` (`web_ui_test.cljs:404`) asserts state *identity* across secondary down/up/cancel and that pointer 1's up still taps `:btn/inc` and clears the slot. `pid` defaults to 1 on both down and up, so id-less mock events still pair. Residual edges are NIT-level (below).
+
+**4. MINOR-4 — non-editable `:input` refusal: PASS.** `handle-ime-and-input-event` (`:1428`) computes `editable?` from `tree-index` for the resolved `target-node`; the `:input` case's first branch (`:1488`) is a full no-op returning the unchanged state when not editable — covering both the typing and the `is-composing?` preedit paths. `compositionend` commit additionally gained the same `editable?` guard. Test: "synthetic text input on a focused button is ignored" (`web_ui_test.cljs:~605`) asserts zero inputs **and state equality** for both plain and composing synthetic `:input` on focused `:btn/inc`.
+
+**5. MINOR-5 — real-browser DOM prerequisites: PASS.**
+- **tabindex** (`:1999–2004`, set at ~2066): added only when the canvas exposes get/set/removeAttribute and has no `tabindex`; removed on unmount only if added. Mock canvases without those fns short-circuit to false — zero DOM calls.
+- **IME shim** (`attach-ime-input! :1927`): created only when canvas + document + `createElement` + an appendable parent exist and `:ime-input` isn't `false`; offscreen fixed-position text input, `tabindex -1`, `aria-hidden`, `pointer-events:none`; removed via `parentNode.removeChild` on unmount. Document-less mocks get nil → every shim listener attach is skipped (`attach!` checks target). The original `mount-drives-od-4-through-injected-mocks` still asserts exactly 13 canvas + 2 window listeners — mock compatibility preserved.
+- **preventDefault** (`dispatch-dom-event! :1873`): fired for processed wheel, for Tab traversal that produced a next focus (`:prevent-default?`), and for consumed Tab/Arrow keydowns that emitted inputs; unconsumed arrows/Tab keep browser behavior (asserted). `sync-ime-focus!` (`:1838`) additionally preventsDefault editor pointerdowns and moves DOM focus between canvas and shim without stealing focus from outside the host; `blur-handler` suppresses canvas↔shim blur via `relatedTarget`; `ime-handler` suppresses the post-`compositionend` `insertFromComposition`/`insertCompositionText` double-commit and clears the shim value.
+- **non-passive wheel** (`:2074`): canvas wheel registered with `#js {:passive false}`; `attach!` records the options object and `unmount-web-ui!` (`:2089`) passes the identical object to `removeEventListener` (capture semantics match). `browser-dom-focus-ime-default-actions-and-unmount` (`web_ui_test.cljs:889`) asserts all of it against a strict mock whose removal requires identical handler+options: tabindex "0", shim attributes/style, `passive false`, the exact `["wheel" "keydown" "keydown"]` preventDefault ledger, single `["xy" :ime] ["z" :typing]` commit sequence, focus hand-off both directions, empty listeners/children and removed tabindex after unmount, idempotent second unmount, explicit `tabindex "3"` preserved, and `:ime-input false` honored.
+
+**6. Purity & scope: PASS.** Zero `array-map` (grep hits only the section comment at `:30`), zero `defonce`, exactly one `atom` per returned handle (`:2005`); every `swap!`/`reset!` sits at line ≥1750 in the adapter section. All five fixes to the core machine (rollback is adapter-side; pointer guard, blur emission, ingest IME-cancel, `:input` guard) are pure result-map transitions. Scope: the conversation-start git snapshot shows only the two owned files modified; the engineer log's `file_change` items (7 edits) touch only those two paths; item_43's `git diff --stat` confirms `2 files changed, 389 insertions(+), 37 deletions(-)` with `git diff --check` silent and no stray `node_modules` in `git status`. **Tests not weakened:** the test file's stat bar is 216 changes, all `+` — 216 insertions / **0 deletions** (arithmetic: 389−216=173 src insertions; 173+37=210 src changes). All 27 prior `deftest` names remain; 4 new deftests bring the count to 31, which I confirmed statically and which matches the recorded run.
+
+## Verification evidence (recorded, not re-run by me)
+
+From the engineer log, in order: all 7 `file_change` items (lines 41–79) → compile item_41 (`clj -M:cljs -m shadow.cljs.devtools.cli compile test --config-merge …`, exit 0, "Build completed. 120 files, 119 compiled, **3 warnings**, 8.83s"; its autorun hook failed on `MODULE_NOT_FOUND` only because NODE_PATH was unset in that shell) → item_43 `git diff --stat; git diff --check; git status --short` (clean, two owned files) → item_49 `NODE_PATH=… node target/node-tests.js --test=dao.nao.wgpu.web-ui-test` → **"Ran 31 tests containing 410 assertions. 0 failures, 0 errors."** exit 0. No edits after the green run. This matches the orchestrator's independent 31/410/0 claim exactly. The 3 warnings are `:infer-warning` on untyped mock-object property reads in the *new test code* (`web_ui_test.cljs:882,898,961`) — cosmetic, test-only. `clj-kondo` was not run by the engineer (`clj-kondo not found`) nor by me.
+
+Per the owner ruling (2026-11-07), the merge bar for a fix branch is the owned namespace green — satisfied by the recorded runs. Optional handback if the orchestrator wants lint parity: `clj-kondo --lint src/cljs/dao/nao/wgpu/web_ui.cljs test/dao/nao/wgpu/web_ui_test.cljs`.
+
+## Findings
+
+No BLOCKER. No MAJOR. New NITs (all optional, none violating the checklist):
+
+- **NIT-A — secondary `pointermove` not filtered.** `web_ui.cljs:1141–1146` guards down/up/cancel but a move from pointer B while A is held still updates hover. Terminal-local only; no tap-safety impact. Filter moves by `:pointer-id` too if multi-touch hover isolation is ever wanted.
+- **NIT-B — stray `pointerup` with no active pointer is now fully ignored** (pid 1 vs nil mismatch), where it previously updated hover; and an up lacking `:pointer-id` while the active slot holds a non-1 id would leave the slot stuck until cancel/blur. Real DOM always supplies `pointerId`; safe degradation either way.
+- **NIT-C — prefix-accepted submit residual.** If a stream writer accepts a prefix containing resource `:put`s/program registrations before failing, the restored prior state never releases those new resources and re-registers those programs next frame. Inherent to the brief-mandated restore-prior design (the accepted prefix is unknowable); counters stay monotonic so no identity collision. Worth a docstring line; device teardown is the backstop.
+- **NIT-D — 3 `:infer-warning`s** in the new test mocks (above); add `^js` hints if warning-zero builds are desired.
+- **NIT-E — unmount's `removeAttribute`/`removeChild` are not try-wrapped** (listener removal is). Only throws under external DOM mutation; `parentNode` nil-check already covers the detached-shim case.
+
+The eight NITs from my prior review remain open and were explicitly out of this dispatch's scope — unchanged status, not regressions.
+
+## Verdict
+
+All six checklist items pass on the evidence above: each of the 5 MINOR findings is fixed with the prescribed mechanism, each has targeted test coverage including recovery/edge paths, the core state machine remains 100% pure, scope is exactly the two owned files, and the test diff is additions-only with a recorded 31 tests / 410 assertions / 0 failures / 0 errors run covering the final file state. The engineer's usage-limit termination cost the final report, not the work or its verification. Zero BLOCKER, zero MAJOR; five cosmetic NITs.
+
+**CONFIRM: CLEAN**

@@ -401,6 +401,56 @@
       (is (not (some #(= :tap (get-in % [:dao.star/input :event/kind])) inputs))))))
 
 
+(deftest secondary-pointer-events-do-not-interrupt-the-active-pointer
+  (let [state (:state (tick (admitted (ingest (snapshot 1) {:viewport [640 480]})) 0))
+        [bx by] (region-center state :btn/inc)
+        [tx ty] (region-center state :input/name)
+        down (event! state {:type :pointerdown :x bx :y by :pointer-id 1})
+        secondary-down (event! (:state down) {:type :pointerdown :x tx :y ty :pointer-id 2})
+        secondary-up (event! (:state secondary-down) {:type :pointerup :x bx :y by :pointer-id 2})
+        secondary-cancel (event! (:state secondary-up) {:type :pointercancel :x bx :y by :pointer-id 2})
+        up (event! (:state secondary-cancel) {:type :pointerup :x bx :y by :pointer-id 1})]
+    (is (empty? (inputs-of [secondary-down secondary-up secondary-cancel])))
+    (is (= (:state down) (:state secondary-down) (:state secondary-up) (:state secondary-cancel)))
+    (is (= 1 (count (:inputs up))))
+    (is (= :tap (get-in (first (:inputs up)) [:dao.star/input :event/kind])))
+    (is (= :btn/inc (get-in (first (:inputs up)) [:dao.star/input :node-id])))
+    (is (nil? (get-in (:state up) [:ephemeral :active-pointer])))))
+
+
+(deftest pointer-and-snapshot-focus-loss-cancel-ime
+  (let [state (:state (tick (admitted (ingest (snapshot 1) {:viewport [640 480]})) 0))
+        [tx ty] (region-center state :input/name)
+        down (event! state {:type :pointerdown :x tx :y ty})
+        up (event! (:state down) {:type :pointerup :x tx :y ty})
+        composing (:state (event! (:state up) {:type :compositionupdate :data "preedit"}))]
+    (testing "pressing outside the UI commits a canonical blur"
+      (let [blur (event! composing {:type :pointerdown :x 1000 :y 1000})
+            [input] (:inputs blur)]
+        (is (= 1 (count (:inputs blur))))
+        (is (= :ok (:status (star-ui/invocation input))))
+        (is (= {:action/id :dao.gui/blur
+                :node-id :input/name
+                :event/kind :focus-commit
+                :arguments {:focused? false :reason :pointer}}
+               (select-keys (:dao.star/input input) [:action/id :node-id :event/kind :arguments])))
+        (is (nil? (get-in blur [:state :ephemeral :focus-node-id])))
+        (is (false? (get-in blur [:state :ephemeral :ime :composing?])))
+        (is (= "" (get-in blur [:state :ephemeral :ime :preedit])))
+        (is (empty? (:inputs (event! (:state blur) {:type :compositionend :data "preedit"}))))))
+    (testing "a snapshot cancels only when its focus override moves away"
+      (let [publish (fn [overrides] (ui/ingest-ui-snapshot composing (snapshot 2 overrides)))]
+        (doseq [overrides [{} {:dao.gui/focus {:node-id :input/name}}]]
+          (is (= "preedit" (get-in (publish overrides) [:state :ephemeral :ime :preedit]))))
+        (doseq [target [:btn/inc nil]]
+          (let [result (publish {:dao.gui/focus target})]
+            (is (empty? (:diagnostics result)))
+            (is (empty? (:inputs result)))
+            (is (= target (get-in result [:state :ephemeral :focus-node-id])))
+            (is (false? (get-in result [:state :ephemeral :ime :composing?])))
+            (is (nil? (get-in result [:state :ephemeral :ime :node-id])))))))))
+
+
 (deftest ime-preedit-is-terminal-local-and-commits-once
   (let [host (admitted (ingest (snapshot 1) {:viewport [640 480]}))
         state (:state (tick host 0))
@@ -544,6 +594,13 @@
           (is (= :text-commit (get-in evt [:dao.star/input :event/kind])))
           (is (= "hello" (get-in evt [:dao.star/input :arguments :text])))
           (is (= :typing (get-in evt [:dao.star/input :arguments :origin]))))))
+    (testing "synthetic text input on a focused button is ignored"
+      (let [focused (:state (event! state {:type :focus :node-id :btn/inc}))]
+        (doseq [ev [{:type :input :data "hello"}
+                    {:type :input :data "hello" :node-id :btn/inc :is-composing? true}]]
+          (let [result (event! focused ev)]
+            (is (empty? (:inputs result)))
+            (is (= focused (:state result)))))))
     (testing "DOM focus and blur commit focus events"
       (let [foc (event! state {:type :focus :node-id :btn/inc})
             blur (event! (:state foc) {:type :blur})]
@@ -802,6 +859,119 @@
       (is (empty? @canvas-listeners)))))
 
 
+(defn- mock-dom-element
+  [document]
+  (let [attributes (atom {})
+        listeners (atom {})
+        element #js {:ownerDocument document
+                     :listeners listeners
+                     :getAttribute (fn [name] (get @attributes name))
+                     :setAttribute (fn [name value] (swap! attributes assoc name value))
+                     :removeAttribute (fn [name] (swap! attributes dissoc name))
+                     :addEventListener (fn [name handler & [options]]
+                                         (swap! listeners assoc name [handler options]))
+                     :removeEventListener (fn [name handler & [options]]
+                                            (let [[added-handler added-options] (get @listeners name)]
+                                              (when (and (identical? handler added-handler)
+                                                         (identical? options added-options))
+                                                (swap! listeners dissoc name))))}]
+    (aset element "focus"
+          (fn [_options]
+            (let [previous (.-activeElement document)]
+              (aset document "activeElement" element)
+              (when-let [blur (when previous (first (get @(.-listeners previous) "blur")))]
+                (blur #js {:type "blur" :relatedTarget element}))
+              (when-let [focus (first (get @listeners "focus"))]
+                (focus #js {:type "focus" :relatedTarget previous})))))
+    element))
+
+
+(deftest browser-dom-focus-ime-default-actions-and-unmount
+  (let [children (atom #{})
+        created (atom [])
+        body #js {}
+        document #js {:body body}
+        canvas (mock-dom-element document)
+        prevented (atom [])
+        inputs (atom [])
+        emit! (fn [element type fields]
+                (when-let [listener (first (get @(.-listeners element) type))]
+                  (let [event (js/Object.assign
+                                #js {:type type
+                                     :preventDefault (fn [] (swap! prevented conj type))}
+                                fields)]
+                    (listener event))))
+        options {:canvas canvas :viewport [640 480]
+                 :request-animation-frame (constantly 1)
+                 :backend {:submit! (fn [_ _] {:status :ok})}
+                 :on-input #(swap! inputs conj (:dao.star/input %))}]
+    (aset body "appendChild" (fn [child]
+                               (aset child "parentNode" body)
+                               (swap! children conj child)))
+    (aset body "removeChild" (fn [child]
+                               (aset child "parentNode" nil)
+                               (when (identical? child (.-activeElement document))
+                                 (aset document "activeElement" nil))
+                               (swap! children disj child)))
+    (aset document "createElement" (fn [tag]
+                                     (swap! created conj tag)
+                                     (mock-dom-element document)))
+    (let [handle (ui/mount-web-ui! options)
+          input (first @children)
+          [_ wheel-options] (get @(.-listeners canvas) "wheel")]
+      (is (= "0" (.getAttribute canvas "tabindex")))
+      (is (= ["input"] @created))
+      (is (= "text" (.getAttribute input "type")))
+      (is (= "-1" (.getAttribute input "tabindex")))
+      (is (re-find #"left:-10000px" (.getAttribute input "style")))
+      (is (false? (.-passive wheel-options)))
+      (ui/push-snapshot! handle (snapshot 1))
+      (is (:submitted? (ui/flush-frame! handle {:now-ms 0})))
+      (.focus canvas #js {})
+      (emit! canvas "keydown" #js {:key "ArrowLeft"})
+      (is (empty? @prevented) "unhandled arrows keep their browser behavior")
+      (emit! canvas "wheel" #js {:clientX 10 :clientY 10 :deltaY 12})
+      (emit! canvas "keydown" #js {:key "Tab" :shiftKey true})
+      (is (identical? input (.-activeElement document)))
+      (is (= [:dao.gui/focus] (mapv :action/id @inputs))
+          "moving DOM focus to the shim preserves logical focus")
+      (emit! input "keydown" #js {:key "ArrowLeft"})
+      (emit! input "compositionstart" #js {:data ""})
+      (emit! input "compositionupdate" #js {:data "x"})
+      (emit! input "input" #js {:data "xy" :isComposing true})
+      (is (= "xy" (get-in (ui/host-state handle) [:ephemeral :ime :preedit])))
+      (emit! input "keydown" #js {:key "ArrowDown" :isComposing true})
+      (emit! input "compositionend" #js {:data "xy"})
+      (emit! input "input" #js {:data "xy" :inputType "insertFromComposition"})
+      (emit! input "input" #js {:data "z" :inputType "insertText"})
+      (is (= [["xy" :ime] ["z" :typing]]
+             (mapv (juxt :text :origin)
+                   (map :arguments (filter #(= :text-commit (:event/kind %)) @inputs)))))
+      (is (= "" (.-value input)))
+      (is (= ["wheel" "keydown" "keydown"] @prevented))
+      (emit! input "keydown" #js {:key "Tab"})
+      (is (identical? canvas (.-activeElement document)))
+      (is (not-any? #(= :dao.gui/blur (:action/id %)) @inputs))
+      (let [[x y] (region-center (ui/host-state handle) :input/name)]
+        (emit! canvas "pointerdown" #js {:clientX x :clientY y :pointerId 1}))
+      (is (identical? input (.-activeElement document)))
+      (is (= "pointerdown" (peek @prevented)))
+      (ui/unmount-web-ui! handle)
+      (is (empty? @(.-listeners canvas)) "the wheel removal matches its registered options")
+      (is (empty? @(.-listeners input)))
+      (is (empty? @children))
+      (is (nil? (.getAttribute canvas "tabindex")))
+      (ui/unmount-web-ui! handle))
+    (testing "an explicit tabindex survives and the shim can be disabled"
+      (.setAttribute canvas "tabindex" "3")
+      (let [handle (ui/mount-web-ui! (assoc options :ime-input false))]
+        (is (= "3" (.getAttribute canvas "tabindex")))
+        (is (= ["input"] @created))
+        (is (empty? @children))
+        (ui/unmount-web-ui! handle)
+        (is (= "3" (.getAttribute canvas "tabindex")))))))
+
+
 (defn- mounted-host
   "Shared mount fixture: injectable mock canvas/window/backend/clocks."
   [{:keys [canvas-width canvas-height dpr backend input-stream]}]
@@ -989,6 +1159,52 @@
       (let [r (ui/flush-frame! handle {:force? true :now-ms 5})]
         (is (false? (:submitted? r)))
         (is (seq (filter #(= :error (:severity %)) (:diagnostics r)))))
+      (ui/unmount-web-ui! handle))))
+
+
+(deftest failed-submit-restores-backend-state-and-reconfigures-on-recovery
+  (let [fail? (atom false)
+        handle (:handle (mounted-host
+                          {:backend {:submit! (fn [_ _] {:status (if @fail? :error :ok)})}}))
+        _ (ui/push-snapshot! handle (snapshot 1))
+        first-frame (:frame (ui/flush-frame! handle {:now-ms 0}))
+        _ (reset! fail? true)
+        _ (ui/push-snapshot! handle (snapshot 2))
+        failed (ui/flush-frame! handle {:now-ms 16})
+        rolled-back (ui/host-state handle)
+        _ (reset! fail? false)
+        _ (ui/push-snapshot! handle (snapshot 3))
+        recovered (ui/flush-frame! handle {:now-ms 32})
+        commands (get-in recovered [:frame :commands])
+        releases (filter #(= :release (:dao.nao.wgpu/action %)) commands)]
+    (is (= :error (:status failed)))
+    (is (false? (:surface-configured? rolled-back)))
+    (is (false? (:dirty? rolled-back)))
+    (is (seq (:resources first-frame)))
+    (is (not= (:resources first-frame) (get-in failed [:frame :resources])))
+    (is (= (:resources first-frame) (:active-resources rolled-back)))
+    (is (:submitted? recovered))
+    (is (= :configure (:dao.nao.wgpu/action (first commands))))
+    (is (< (get-in failed [:frame :surface-generation])
+           (get-in recovered [:frame :surface-generation])))
+    (is (= (:resources first-frame) (mapv :dao.nao.wgpu/id releases)))
+    (is (= (get-in recovered [:frame :resources]) (:active-resources (ui/host-state handle))))
+    (is (:surface-configured? (ui/host-state handle)))
+    (ui/unmount-web-ui! handle))
+  (testing "a failed first submit must register programs on the next frame"
+    (let [fail? (atom true)
+          handle (:handle (mounted-host
+                            {:backend {:submit! (fn [_ _] {:status (if @fail? :error :ok)})}}))]
+      (ui/push-snapshot! handle (snapshot 1))
+      (is (false? (:submitted? (ui/flush-frame! handle {:now-ms 0}))))
+      (is (empty? (:registered-programs (ui/host-state handle))))
+      (reset! fail? false)
+      (let [result (ui/flush-frame! handle {:force? true :now-ms 16})
+            commands (get-in result [:frame :commands])]
+        (is (:submitted? result))
+        (is (= :configure (:dao.nao.wgpu/action (first commands))))
+        (is (some #(= :dao.nao.wgpu/program (:dao.nao.wgpu/op %)) commands))
+        (is (not-any? #(= :release (:dao.nao.wgpu/action %)) commands)))
       (ui/unmount-web-ui! handle))))
 
 
