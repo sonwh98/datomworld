@@ -166,7 +166,7 @@
 
 ;; Append returns the successor log as an open outcome field. Only the local
 ;; driver calls append; the VM consumes the driver's gated acknowledgements.
-(defrecord LocalLog [id values]
+(defrecord LocalLog [id log-items]
   stream/IDaoStreamDescriptor
   (descriptor [_]
     (stream/ok-result {:dao.stream/identity id
@@ -176,7 +176,7 @@
   (cursor [_ anchor]
     (case anchor
       :dao.stream/oldest (stream/ok-result {:dao.stream/cursor [id 0]})
-      :dao.stream/newest (stream/ok-result {:dao.stream/cursor [id (count values)]})
+      :dao.stream/newest (stream/ok-result {:dao.stream/cursor [id (count log-items)]})
       (stream/outcome-result :dao.stream/invalid-anchor)))
   (next [_ cursor]
     (let [[source position] (when (vector? cursor) cursor)]
@@ -184,13 +184,13 @@
         (not (and (vector? cursor) (= 2 (count cursor)) (integer? position)))
         (stream/outcome-result :dao.stream/invalid-cursor)
         (not= id source) (stream/outcome-result :dao.stream/cursor-mismatch)
-        (not (<= 0 position (count values))) (stream/outcome-result :dao.stream/invalid-cursor)
-        (= position (count values)) (stream/outcome-result :dao.stream/blocked)
-        :else (stream/ok-result {:dao.stream/value (nth values position)
+        (not (<= 0 position (count log-items))) (stream/outcome-result :dao.stream/invalid-cursor)
+        (= position (count log-items)) (stream/outcome-result :dao.stream/blocked)
+        :else (stream/ok-result {:dao.stream/value (nth log-items position)
                                 :dao.stream/cursor [id (inc position)]}))))
   stream/IDaoStreamWriter
   (append! [log value]
-    (stream/ok-result {::log (update log :values conj value)})))
+    (stream/ok-result {::log (update log :log-items conj value)})))
 
 (defn- serve-local-log [log]
   (let [{:dao.stream/keys [identity descriptor]} (stream/descriptor log)]
