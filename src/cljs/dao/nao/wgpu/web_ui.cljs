@@ -455,9 +455,15 @@
                                     (map? f) (:node-id f)
                                     (or (keyword? f) (string? f)) f
                                     :else nil))
-                next-ephemeral (cond-> (:ephemeral state)
-                                 (some? focus-from-snap)
-                                 (assoc :focus-node-id focus-from-snap))
+                ephemeral (:ephemeral state)
+                focus-override? (contains? snap :dao.gui/focus)
+                next-ephemeral (cond-> ephemeral
+                                 focus-override?
+                                 (assoc :focus-node-id focus-from-snap)
+                                 (and focus-override?
+                                      (get-in ephemeral [:ime :composing?])
+                                      (not= focus-from-snap (get-in ephemeral [:ime :node-id])))
+                                 cancel-ime)
                 next-state (-> state
                                (assoc :snapshot snap
                                       :raw-snapshot raw-snapshot
@@ -1129,20 +1135,29 @@
 
 (defn- handle-pointer-event
   [state ev]
-  (let [{:keys [type x y pointer-id time-ms]} ev]
-    (if-not (and (finite-number? x) (finite-number? y))
+  (let [{:keys [type x y pointer-id time-ms]} ev
+        pid (or pointer-id 1)
+        ephemeral (:ephemeral state)
+        active (:active-pointer ephemeral)]
+    (cond
+      (or (and (= :pointerdown type) active)
+          (and (#{:pointerup :pointercancel} type)
+               (not= pid (:pointer-id active))))
+      (result-map state [] nil [])
+
+      (not (and (finite-number? x) (finite-number? y)))
       (result-map state [] nil
                   [(diagnostic :warning ::invalid-pointer-coords :invalid-pointer-coords [:x :y])])
+
+      :else
       (let [x (round-6 x)
             y (round-6 y)
-            pid (or pointer-id 1)
             projected (get-in state [:compiled :projected-geometry])
             tree-index (or (get-in state [:compiled :tree-index]) (:tree-index state) {:by-node-id {}})
             hit-res (hit-test-point projected x y :pointer)
             hit-node (:node-id hit-res)
             local-pos (:local-position hit-res)
             modifiers (normalize-modifiers ev)
-            ephemeral (:ephemeral state)
             next-seq (inc (:input-seq ephemeral))
             time-us (long (* (double (or (when (finite-number? time-ms) time-ms) 0.0)) 1000.0))
             normalized {:input/kind :pointer
@@ -1195,17 +1210,19 @@
                                         :focus-node-id next-focus)
                            focus-changed? cancel-ime
                            true (update :ephemeral-rev inc))
-                focus-input (when (and focus-changed? (some? next-focus))
-                              (make-star-input (:snapshot state) :dao.gui/focus next-focus :focus-commit
-                                               {:previous prev-focus :reason :pointer}))
+                focus-input (when focus-changed?
+                              (if (some? next-focus)
+                                (make-star-input (:snapshot state) :dao.gui/focus next-focus :focus-commit
+                                                 {:previous prev-focus :reason :pointer})
+                                (make-star-input (:snapshot state) :dao.gui/blur prev-focus :focus-commit
+                                                 {:focused? false :reason :pointer})))
                 next-state (-> (assoc state :ephemeral base-eph)
                                (mark-dirty :ephemeral))]
             (assoc (result-map next-state (when focus-input [focus-input]) nil [])
                    :normalized-event normalized))
 
           :pointerup
-          (let [active (:active-pointer ephemeral)
-                down-node (:down-node-id active)
+          (let [down-node (:down-node-id active)
                 node-info (get-in tree-index [:by-node-id hit-node])
                 meta-map (get-in hit-res [:group :op/meta])
                 interactive? (and (some? hit-node)
@@ -1356,7 +1373,8 @@
                 next-state (cond-> (assoc state :ephemeral next-eph)
                              changed? (mark-dirty :ephemeral))]
             (assoc (result-map next-state (when focus-input [focus-input]) nil [])
-                   :normalized-event normalized))
+                   :normalized-event normalized
+                   :prevent-default? (some? next-focus)))
 
           ;; Bound :focus/input-map (:when-focused)
           (and (some? focus-node)
@@ -1412,11 +1430,12 @@
   (let [{:keys [type data is-composing? input-type]} ev
         ephemeral (:ephemeral state)
         next-seq (inc (:input-seq ephemeral))
-        tree-index (or (get-in state [:compiled :tree-index]) (:tree-index state) {:by-node-id {}})
+        tree-index (:tree-index state)
         target-node (or (:node-id ev)
-                        (:focus-node-id ephemeral)
                         (get-in ephemeral [:ime :node-id])
-                        (find-default-editable-node tree-index))]
+                        (:focus-node-id ephemeral)
+                        (find-default-editable-node tree-index))
+        editable? (get-in tree-index [:by-node-id target-node :editable?])]
     (case type
       (:compositionstart :compositionupdate)
       (let [preedit (clamp-preedit (or data ""))
@@ -1450,7 +1469,8 @@
             next-state (-> (assoc state :ephemeral next-eph)
                            (mark-dirty :ephemeral))
             action-id (or (node-bound-action tree-index target-node) :dao.gui/text-commit)
-            commit-input (when (and (some? target-node)
+            commit-input (when (and (get-in ephemeral [:ime :composing?])
+                                    editable?
                                     (string? committed)
                                     (pos? (count committed))
                                     (action-enabled? (:snapshot state) action-id))
@@ -1464,7 +1484,10 @@
                :normalized-event normalized))
 
       :input
-      (if (or (true? is-composing?) (get-in ephemeral [:ime :composing?]))
+      (cond
+        (not editable?) (result-map state [] nil [])
+
+        (or (true? is-composing?) (get-in ephemeral [:ime :composing?]))
         (let [preedit (clamp-preedit (or data (get-in ephemeral [:ime :preedit] "")))
               scalar-len (.-length (js/Array.from preedit))
               next-eph (-> ephemeral
@@ -1482,6 +1505,7 @@
                                     :focus-id target-node
                                     :text preedit
                                     :selection {:start 0 :length scalar-len}}))
+        :else
         (let [text-val (if (string? data) data "")
               next-eph (assoc ephemeral :input-seq next-seq)
               action-id (or (node-bound-action tree-index target-node) :dao.gui/text-commit)
@@ -1489,8 +1513,7 @@
                        (= "insertFromPaste" input-type) :paste
                        (keyword? input-type) input-type
                        :else :typing)
-              commit-input (when (and (some? target-node)
-                                      (pos? (count text-val))
+              commit-input (when (and (pos? (count text-val))
                                       (action-enabled? (:snapshot state) action-id))
                              (make-star-input (:snapshot state) action-id target-node :text-commit
                                               {:text text-val :origin origin}))]
@@ -1513,7 +1536,7 @@
       (let [next-focus (or node-id prev-focus)
             changed? (and (some? next-focus) (not= next-focus prev-focus))
             next-eph (cond-> (assoc ephemeral :input-seq next-seq :focus-node-id next-focus)
-                       changed? (update :ephemeral-rev inc))
+                       changed? (-> cancel-ime (update :ephemeral-rev inc)))
             evt (when changed?
                   (make-star-input (:snapshot state) :dao.gui/focus next-focus :focus-commit
                                    {:previous prev-focus :reason :dom-focus}))
@@ -1788,6 +1811,15 @@
              submit-res (when (and submitted? frame)
                           (submit-frame-to-backend! backend frame))
              all-diags (into (vec diagnostics) (:diagnostics submit-res))]
+         (when (= :error (:status submit-res))
+           ;; A stream writer may have accepted a prefix of the batch.
+           ;; Keep sequence counters monotonic and configure at a fresh generation.
+           (swap! handle update :state
+                  #(-> %
+                       (assoc :surface-configured? false
+                              :active-resources (:active-resources state)
+                              :registered-programs (:registered-programs state))
+                       (update :surface-generation inc))))
          (report-diagnostics! on-diagnostic all-diags)
          (schedule-next! handle)
          {:submitted? (boolean (and submitted? (= :ok (:status submit-res))))
@@ -1795,6 +1827,32 @@
           :action action
           :frame frame
           :diagnostics all-diags})))))
+
+
+(defn- prevent-default!
+  [event]
+  (when (and (object? event) (fn? (aget event "preventDefault")))
+    (.preventDefault ^js event)))
+
+
+(defn- sync-ime-focus!
+  "Move DOM focus within the host as logical focus enters or leaves an editor.
+   An accepted pointerdown can also bring focus in from outside the host."
+  [handle pointerdown-event]
+  (let [{:keys [mounted? state canvas document ime-input]} @handle]
+    (when (and mounted? ime-input)
+      (let [active (aget document "activeElement")
+            node-id (get-in state [:ephemeral :focus-node-id])
+            editable? (get-in state [:tree-index :by-node-id node-id :editable?])
+            target (if editable? ime-input canvas)]
+        (when (and editable? pointerdown-event)
+          (prevent-default! pointerdown-event))
+        (when (and (not (identical? active target))
+                   (or (identical? active canvas)
+                       (identical? active ime-input)
+                       (and editable? pointerdown-event))
+                   (fn? (aget target "focus")))
+          (.focus ^js target #js {:preventScroll true}))))))
 
 
 (defn push-snapshot!
@@ -1806,6 +1864,7 @@
       {:diagnostics [(diagnostic :warning ::not-mounted :not-mounted)]}
       (let [{next-state :state :keys [diagnostics]} (ingest-ui-snapshot state snapshot)]
         (swap! handle assoc :state next-state)
+        (sync-ime-focus! handle nil)
         (report-diagnostics! on-diagnostic diagnostics)
         (schedule-next! handle)
         {:state next-state :diagnostics diagnostics}))))
@@ -1819,11 +1878,25 @@
   (let [{:keys [mounted? state canvas input-stream on-input on-diagnostic]} @handle]
     (if-not mounted?
       {:inputs [] :diagnostics [(diagnostic :warning ::not-mounted :not-mounted)]}
-      (let [{next-state :state :keys [inputs diagnostics]}
+      (let [{next-state :state :keys [inputs diagnostics normalized-event prevent-default?]}
             (handle-dom-event state raw-event canvas)
+            {:input/keys [kind] :keys [phase key]} normalized-event
+            logical (:logical key)
+            _ (when (or (= :wheel kind)
+                        prevent-default?
+                        (and (= :keyboard kind) (= :down phase) (seq inputs)
+                             (#{:tab :arrow-left :arrow-right :arrow-up :arrow-down} logical)))
+                (prevent-default! raw-event))
             _ (swap! handle assoc :state next-state)
             emit-diags (emit-inputs! input-stream on-input inputs)
-            all-diags (into (vec diagnostics) emit-diags)]
+            all-diags (into (vec diagnostics) emit-diags)
+            pointerdown? (and (= :pointer kind) (= :down phase))
+            dom-focus? (= :focus (normalize-event-type
+                                   (if (map? raw-event)
+                                     (:type raw-event)
+                                     (when (object? raw-event) (aget raw-event "type")))))]
+        (when (or pointerdown? dom-focus? prevent-default?)
+          (sync-ime-focus! handle (when pointerdown? raw-event)))
         (report-diagnostics! on-diagnostic all-diags)
         (schedule-next! handle)
         {:state next-state :inputs inputs :diagnostics all-diags}))))
@@ -1851,9 +1924,27 @@
     :else 1.0))
 
 
+(defn- attach-ime-input!
+  [canvas document enabled?]
+  (when (and canvas document enabled? (fn? (aget document "createElement")))
+    (let [parent (or (aget document "body") (aget canvas "parentNode"))]
+      (when (and parent (fn? (aget parent "appendChild")))
+        (let [input (.createElement ^js document "input")]
+          (.setAttribute ^js input "type" "text")
+          (.setAttribute ^js input "tabindex" "-1")
+          (.setAttribute ^js input "aria-hidden" "true")
+          (.setAttribute ^js input "style"
+                         "position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;pointer-events:none")
+          (.appendChild ^js parent input)
+          input)))))
+
+
 (defn mount-web-ui!
   "Mount a thin browser WebGPU UI host onto `<canvas>` / `window`, or onto
    injected mock objects for deterministic headless testing.
+
+   The canvas owner document (or injected :document) provides an offscreen
+   text input for IME. Set :ime-input false to disable its creation.
 
    Holds all lifecycle state strictly inside the returned handle (zero hidden
    global mutable state) and removes every listener/timer on `unmount-web-ui!`."
@@ -1872,6 +1963,7 @@
   ;; The injected window (or the real one) is read through the options map so
   ;; no local binding ever shadows `js/window`.
   (let [win (or (:window options) (when (exists? js/window) js/window))
+        document (or (:document options) (when canvas (aget canvas "ownerDocument")))
         init-vp (read-initial-viewport canvas win viewport)
         init-dpr (read-initial-dpi win dpi-scale)
         owned-backend? (nil? backend)
@@ -1904,9 +1996,18 @@
                                      :epoch epoch
                                      :clear clear
                                      :max-ephemeral-entries max-ephemeral-entries})
+        added-tabindex? (and canvas
+                             (fn? (aget canvas "getAttribute"))
+                             (fn? (aget canvas "setAttribute"))
+                             (fn? (aget canvas "removeAttribute"))
+                             (nil? (.getAttribute ^js canvas "tabindex")))
+        ime-input (attach-ime-input! canvas document (not (false? (:ime-input options))))
         handle (atom {:mounted? true
                       :state init-state
                       :canvas canvas
+                      :document document
+                      :added-tabindex? added-tabindex?
+                      :ime-input ime-input
                       :window win
                       :backend resolved-backend
                       :owned-backend? (boolean (or owned-backend? close-backend-on-unmount?))
@@ -1921,11 +2022,31 @@
                       :raf-id nil
                       :timer-id nil
                       :listeners []})
-        attach! (fn [target event-name handler]
+        attach! (fn [target event-name handler options]
                   (when (and target (fn? (aget target "addEventListener")))
-                    (.addEventListener ^js target event-name handler)
-                    (swap! handle update :listeners conj [target event-name handler])))
+                    (if options
+                      (.addEventListener ^js target event-name handler options)
+                      (.addEventListener ^js target event-name handler))
+                    (swap! handle update :listeners conj [target event-name handler options])))
         dom-handler (fn [e] (dispatch-dom-event! handle e))
+        blur-handler (fn [e]
+                       (let [target (aget e "relatedTarget")]
+                         (when-not (and ime-input (or (identical? target canvas)
+                                                      (identical? target ime-input)))
+                           (dom-handler e))))
+        ime-handler (fn [e]
+                      (let [type (aget e "type")
+                            composing? (get-in @handle [:state :ephemeral :ime :composing?])]
+                        ;; The core commits at compositionend. Some browsers
+                        ;; then deliver a final composition-specific input.
+                        (when-not (and (= "input" type) (not composing?)
+                                       (#{"insertFromComposition" "insertCompositionText"}
+                                        (aget e "inputType")))
+                          (dom-handler e))
+                        (when (or (= "compositionend" type)
+                                  (and (= "input" type)
+                                       (not (get-in @handle [:state :ephemeral :ime :composing?]))))
+                          (aset ime-input "value" ""))))
         resize-handler (fn [_e]
                          (let [w (or (when (and canvas (positive-finite? (aget canvas "clientWidth")))
                                        (aget canvas "clientWidth"))
@@ -1944,15 +2065,24 @@
                                                         :width w
                                                         :height h
                                                         :dpi-scale dpr})))]
-    ;; Canvas pointer / wheel / keyboard / IME / focus listeners
+    (when added-tabindex?
+      (.setAttribute ^js canvas "tabindex" "0"))
     (doseq [evt-name ["pointerdown" "pointermove" "pointerup" "pointercancel"
-                      "wheel" "keydown" "keyup"
-                      "compositionstart" "compositionupdate" "compositionend"
-                      "input" "focus" "blur"]]
-      (attach! canvas evt-name dom-handler))
+                      "wheel" "keydown" "keyup" "compositionstart" "compositionupdate"
+                      "compositionend" "input" "focus" "blur"]]
+      (attach! canvas evt-name (if (= "blur" evt-name) blur-handler dom-handler)
+               (when (= "wheel" evt-name) #js {:passive false})))
+    (doseq [evt-name ["keydown" "keyup" "compositionstart" "compositionupdate"
+                      "compositionend" "input" "focus" "blur"]]
+      (attach! ime-input evt-name
+               (case evt-name
+                 "blur" blur-handler
+                 ("keydown" "keyup" "focus") dom-handler
+                 ime-handler)
+               nil))
     ;; Window resize & blur listeners
-    (attach! win "resize" resize-handler)
-    (attach! win "blur" dom-handler)
+    (attach! win "resize" resize-handler nil)
+    (attach! win "blur" dom-handler nil)
     handle))
 
 
@@ -1962,15 +2092,21 @@
    Idempotent."
   [handle]
   (when (instance? Atom handle)
-    (let [{:keys [mounted? listeners backend owned-backend?]} @handle]
+    (let [{:keys [mounted? listeners backend owned-backend? canvas added-tabindex? ime-input]} @handle]
       (when mounted?
         (swap! handle assoc :mounted? false)
         (cancel-scheduled! handle)
-        (doseq [[target event-name handler] listeners]
+        (doseq [[target event-name handler options] listeners]
           (when (and target (fn? (aget target "removeEventListener")))
-            (try (.removeEventListener ^js target event-name handler)
+            (try (if options
+                   (.removeEventListener ^js target event-name handler options)
+                   (.removeEventListener ^js target event-name handler))
                  (catch :default _ nil))))
-        (swap! handle assoc :listeners [])
+        (when added-tabindex?
+          (.removeAttribute ^js canvas "tabindex"))
+        (when-let [parent (when ime-input (aget ime-input "parentNode"))]
+          (.removeChild ^js parent ime-input))
+        (swap! handle assoc :listeners [] :ime-input nil)
         (when (and owned-backend? backend)
           (try
             (cond
