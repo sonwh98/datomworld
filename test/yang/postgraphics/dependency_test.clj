@@ -71,6 +71,10 @@
 
 (deftest sibling-isolation
   (doseq [target [:clj :cljs :cljd :jolt]
-          root '[yang.postgraphics.interaction yang.postgraphics.software yang.postgraphics.a11y]]
+          root '[yang.postgraphics.interaction yang.postgraphics.a11y]]
     (is (empty? (filter #(re-find #"^(yang\.postgraphics\.wgpu|dao\.postgraphics|yin\.vm)(\.|$)" (str %))
+                        (keys (graph target [root]))))))
+  (doseq [target [:clj :cljs :cljd :jolt]
+          root '[yang.postgraphics.software yang.postgraphics.shade]]
+    (is (empty? (filter #(re-find #"^(yang\.postgraphics\.wgpu|dao\.nao\.wgpu\.(command|boundary|custodian|mock|native|web|ledger)|yin\.vm)(\.|$)" (str %))
                         (keys (graph target [root])))))))

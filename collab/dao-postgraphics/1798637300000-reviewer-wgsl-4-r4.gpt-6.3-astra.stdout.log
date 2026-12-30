@@ -1,0 +1,1259 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-4
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c716-637c-72a0-bdd9-73fdcf2570fc
+--------
+user
+Perform a focused read-only R4 final sign-off review of branch feat/wgsl-4-software-eval in /Users/sto/workspace/datomworld-wgsl-4. Read /Users/sto/workspace/datomworld-wgsl-4/collab/dao-postgraphics/1798636600000-reviewer-wgsl-4-r3.gpt-6.3-astra.findings.md and verify that the 3 remaining code items in src/cljc/yang/postgraphics/software.cljc and test/yang/postgraphics/software_test.cljc are completely resolved with zero regressions: (1) P1-1 prepared :source-derivation cannot be erased by :source-derivation nil and layer {:expected-stage :fragment :opts {:expected-stage :compute}} refuses; (2) P1-3 mip levels enforce integer? RGBA8 bytes and compatible :format across all mip levels; (3) P2-4 strict raw-definition :source-ast identity check and :definition-id preserved for admitted-record prepared reuse. Note: all 4 runtimes (CLJ 118/2756, Jolt 17/411, CLJS 16/399, CLJD 16/16) and clj-kondo (0/0) are already verified green. Please judge code correctness & regression closure independently (noting any external multi-backend GPU harness scope transparently as a P3 note, as in wgsl-5). Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll read the R3 findings, trace the three fixes through the evaluator and tests, and check nearby paths for regressions. I’ll keep the review read-only and treat the runtime results as supplied evidence.
+exec
+/bin/zsh -lc "git status --short --branch; git log -4 --oneline; cat collab/dao-postgraphics/1798636600000-reviewer-wgsl-4-r3.gpt-6.3-astra.findings.md; rg -n '"'^#|reviewer'"' docs/design/datom.world.md | head -100" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 6668ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-SIfkIx0s' (errno=Operation not permitted)
+2026-12-30 20:14:32.495 xcodebuild[84730:60902597]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:14:32.826 xcodebuild[84730:60902593] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-01qHNsw5' (errno=Operation not permitted)
+2026-12-30 20:14:33.713 xcodebuild[84733:60902645]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:14:33.898 xcodebuild[84733:60902644] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-4-software-eval
+ M src/cljc/yang/postgraphics/software.cljc
+ M src/cljc/yang/postgraphics/wgpu/scene.cljc
+ M test/yang/postgraphics/dependency_test.clj
+?? collab/dao-postgraphics/1798633800000-graphics-engineer-wgsl-4-software-eval.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798633800000-graphics-engineer-wgsl-4-software-eval.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798633800000-graphics-engineer-wgsl-4-software-eval.prompt.md
+?? collab/dao-postgraphics/1798634800000-reviewer-wgsl-4-software-eval.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798634800000-reviewer-wgsl-4-software-eval.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798634800000-reviewer-wgsl-4-software-eval.prompt.md
+?? collab/dao-postgraphics/1798635300000-graphics-engineer-wgsl-4-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798635300000-graphics-engineer-wgsl-4-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798635700000-reviewer-wgsl-4-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798635700000-reviewer-wgsl-4-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798636100000-graphics-engineer-wgsl-4-r3.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798636100000-graphics-engineer-wgsl-4-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798636600000-reviewer-wgsl-4-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798636600000-reviewer-wgsl-4-r3.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798636900000-graphics-engineer-wgsl-4-r4.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798637300000-reviewer-wgsl-4-r4.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798637300000-reviewer-wgsl-4-r4.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/shade.cljc
+?? test/yang/postgraphics/software_test.cljc
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-lnp4GlNU' (errno=Operation not permitted)
+2026-12-30 20:14:35.624 xcodebuild[84741:60902757]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:14:35.826 xcodebuild[84741:60902756] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-fdfrNmtB' (errno=Operation not permitted)
+2026-12-30 20:14:36.553 xcodebuild[84746:60902777]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:14:36.736 xcodebuild[84746:60902775] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+3940cdbea Merge branch 'feat/wgsl-3-uast-lowering' (wgsl-3)
+358fcc4cb docs(collab): archive wgsl-3 implementation and Codex R1-R5 sign-off artifacts
+ad655bc35 feat(yang.postgraphics.wgpu): add pure uast-to-wgsl lowering and consolidate specialize (wgsl-3)
+228e29d05 merge: fix/star-driver-cljd-compile — dao.star.signals JVM-only JSON require selected by the cljd reader (:clj is active on Dart) remapped to absent cljd.data.json, killing compile silently; explicit empty :cljd splicing branch excludes it on Dart, dart:convert path unchanged (countersigned: fresh-clone cljd compile of dao.star.driver-peer-test rc=0 on shiva; delegate ran direct compile + 2 fresh dart runs + full 374-ns bundle compile + JVM test + kondo)
+# R3 sign-off review
+
+**Two of five code findings are fully resolved.** Independent read-only CLJ probes uncovered remaining governance, texture-validation, and provenance defects.
+
+| Finding | R3 status | Result |
+|---|---|---|
+| P1-1 Caller governance | Partial | Policy bypass and conflicting layer stages |
+| P1-2 UV pre-reduction | Resolved | Large finite coordinates handled correctly |
+| P1-3 Texture validation | Partial | Strict mip halving works, incompatible mip storage remains accepted |
+| P2-4 Source identity | Partial | Incorrect source identity accepted and prepared reuse regresses |
+| P2-6 Specialization options | Resolved | Structured refusals confirmed |
+| P2-7 GPU parity | Outstanding | External empirical comparison required |
+
+## Blocking findings
+
+### P1-1 — Prepared policy governance remains bypassable
+
+[software.cljc:1083–1092](src/cljc/yang/postgraphics/software.cljc#L1083) · [software.cljc:1199–1223](src/cljc/yang/postgraphics/software.cljc#L1199)
+
+Confirmed experimentally:
+
+- A prepared heat-ramp program correctly refuses a different caller policy.
+- Adding `:source-derivation nil` to the shader layer makes the same render return `:ok`. The merge suppresses preserved provenance and generates a replacement under the caller policy.
+- A layer containing `{:expected-stage :fragment :opts {:expected-stage :compute}}` returns `:ok` because the first stage declaration masks the second.
+
+Preserve verified provenance against nil overrides and validate each explicit stage constraint independently.
+
+### P1-3 — Individual mip levels bypass storage validation
+
+[software.cljc:360–393](src/cljc/yang/postgraphics/software.cljc#L360) · [software.cljc:463–487](src/cljc/yang/postgraphics/software.cljc#L463)
+
+A valid 2×1 → 1×1 chain with `:format :rgba16float` on the second level returns `:ok` and samples its bytes using RGBA8 normalization.
+
+A mip containing fractional byte values `[0.5 1 2 255]` also returns `:ok`.
+
+Enforce compatible format declarations throughout the mip chain and require integral RGBA8 vector elements.
+
+### P2-4 — Source identity remains ambiguous, and prepared reuse regresses
+
+[software.cljc:561–596](src/cljc/yang/postgraphics/software.cljc#L561) · [software.cljc:817–820](src/cljc/yang/postgraphics/software.cljc#L817) · [software.cljc:1002–1006](src/cljc/yang/postgraphics/software.cljc#L1002)
+
+Two independent reproductions succeeded:
+
+- Replacing a raw definition’s Stage-1 `:source-ast` with its distinct normalized graph address and recomputing the parent returns `:ok`. The design requires the canonical direct-EDN source address (§6.4).
+- Preparing an admitted heat-ramp record with `{:definition-id :probe/other}` succeeds, but immediately evaluating that prepared program returns `:invalid-derivation`. The preparation options discard `:definition-id`, changing the reconstructed source identity.
+
+Require the actual source address when the original definition is available and preserve the identity needed for admitted-record reuse.
+
+## Confirmed resolutions
+
+- **P1-2:** Clamp, repeat and mirror produced correct results at `±2.0e9` and `Double/MAX_VALUE` without overflow.
+- **P2-6:** The specialization wrapper and recursive nonfinite rejection work for the reviewed cases, including nested negative infinity.
+- Strict mip halving and top-level unsupported-format rejection are implemented correctly.
+
+## Verification
+
+I independently reran the CLJ software suite. **17 tests, 373 assertions, zero failures and zero errors.** I accepted the supplied remaining runtime and lint results.
+
+P2-7 remains outside this empirical review. I did not execute Chrome WebGPU or native GPU comparisons. The three-backend acceptance requirement in [WGSL §10](docs/design/yang.postgraphics.wgsl.md#L481) remains unverified.
+
+No tracked files were modified.
+
+**VERDICT: CHANGES REQUESTED**5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "sed -n '112,157p' docs/design/datom.world.md; rg -n 'source-derivation|source-ast|definition-id|expected-stage|:format|valid-byte|integer\\?' src/cljc/yang/postgraphics/software.cljc test/yang/postgraphics/software_test.cljc; which java; ls ~/.m2/repository/org/clojure/clojure" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+test/yang/postgraphics/software_test.cljc:321:               :format :rgba8unorm
+test/yang/postgraphics/software_test.cljc:379:               :format :rgba8unorm
+test/yang/postgraphics/software_test.cljc:1061:          src-deriv (:source-derivation prep-lin)
+test/yang/postgraphics/software_test.cljc:1196:    (testing "Layer cannot override :expected-stage to :compute (inline or via :opts)"
+test/yang/postgraphics/software_test.cljc:1199:                          :expected-stage :compute
+test/yang/postgraphics/software_test.cljc:1204:                        :opts {:expected-stage :compute}
+test/yang/postgraphics/software_test.cljc:1209:                                 :opts {:expected-stage :compute}
+test/yang/postgraphics/software_test.cljc:1220:    (testing "P1-1 R3: Caller {:stage :compute} or {:expected-stage :compute} is refused with :stage-mismatch"
+test/yang/postgraphics/software_test.cljc:1228:                           {:expected-stage :compute})]
+test/yang/postgraphics/software_test.cljc:1259:    (testing "P1-1 R4: {:source-derivation nil} or nil governance keys never erase preserved provenance"
+test/yang/postgraphics/software_test.cljc:1264:                            {:shader prep :source-derivation nil :params {:sim/heat 0.5}}
+test/yang/postgraphics/software_test.cljc:1268:                           {:shader prep :opts {:source-derivation nil} :params {:sim/heat 0.5}}
+test/yang/postgraphics/software_test.cljc:1274:                         {:source-derivation nil})]
+test/yang/postgraphics/software_test.cljc:1281:        (is (= (:source-derivation prep) (:source-derivation res-px-nil)))))
+test/yang/postgraphics/software_test.cljc:1286:                                :expected-stage :fragment
+test/yang/postgraphics/software_test.cljc:1287:                                :opts {:expected-stage :compute}
+test/yang/postgraphics/software_test.cljc:1331:                                         {:rgba [128 128 128 255] :width 1 :height 1 :format :rgba8unorm-srgb}]}
+test/yang/postgraphics/software_test.cljc:1365:                                            :format :rgba16float
+test/yang/postgraphics/software_test.cljc:1372:                              :textures {:tex/albedo (assoc byte-tex :format :rgba16float)}})
+test/yang/postgraphics/software_test.cljc:1380:                             :textures {:tex/albedo (assoc byte-tex :format :rgba16float)}})
+test/yang/postgraphics/software_test.cljc:1384:                            :textures {:tex/albedo (assoc byte-tex :format :r8unorm)}})
+test/yang/postgraphics/software_test.cljc:1385:          ;; P1-3 R4: unsupported :format :rgba16float on mip level 1
+test/yang/postgraphics/software_test.cljc:1395:                                                            :format :rgba16float}]}}})]
+test/yang/postgraphics/software_test.cljc:1430:  (testing "Reusing a prepared program preserves the original Stage-1 :source-derivation and Stage-2 :derivation"
+test/yang/postgraphics/software_test.cljc:1435:      (is (= (:source-derivation prep) (:source-derivation eval-res)))
+test/yang/postgraphics/software_test.cljc:1438:             (get (:source-derivation eval-res) (uast/derivation-keys :source-ast))))))
+test/yang/postgraphics/software_test.cljc:1440:  (testing "Unverified :parent without :source-derivation or mismatched :parent is refused"
+test/yang/postgraphics/software_test.cljc:1442:          valid-src (:source-derivation prep)
+test/yang/postgraphics/software_test.cljc:1448:                         {:source-derivation valid-src :parent wrong-parent})
+test/yang/postgraphics/software_test.cljc:1451:                         {:source-derivation valid-src :parent valid-parent})]
+test/yang/postgraphics/software_test.cljc:1459:  (testing "P2-4 R3: Direct-EDN Stage-1 record with forged unrelated :source-ast is refused even with matching :parent"
+test/yang/postgraphics/software_test.cljc:1461:          forged-src (assoc (:source-derivation prep)
+test/yang/postgraphics/software_test.cljc:1462:                            (uast/derivation-keys :source-ast)
+test/yang/postgraphics/software_test.cljc:1467:                    {:source-derivation forged-src
+test/yang/postgraphics/software_test.cljc:1470:                     (assoc prep :source-derivation forged-src)
+test/yang/postgraphics/software_test.cljc:1477:  (testing "P2-4 R4: Raw definition refuses replacing :source-ast with distinct normalized graph address"
+test/yang/postgraphics/software_test.cljc:1481:          swapped-src (assoc (:source-derivation prep)
+test/yang/postgraphics/software_test.cljc:1482:                             (uast/derivation-keys :source-ast)
+test/yang/postgraphics/software_test.cljc:1487:                    {:source-derivation swapped-src
+test/yang/postgraphics/software_test.cljc:1490:                     (assoc prep :source-derivation swapped-src)
+test/yang/postgraphics/software_test.cljc:1498:  (testing "P2-4 R4: Preparing an admitted record with :definition-id preserves it across evaluation reuse"
+test/yang/postgraphics/software_test.cljc:1500:          prep (software/prepare-visual-program adm {:definition-id :probe/other})
+test/yang/postgraphics/software_test.cljc:1504:      (is (= (:source-derivation prep) (:source-derivation eval-res)))
+src/cljc/yang/postgraphics/software.cljc:83:  [:limits :approved :manifest :policy :parent :source-derivation :lowering
+src/cljc/yang/postgraphics/software.cljc:293:    (and (contains? opts :expected-stage) (some? (:expected-stage opts))
+src/cljc/yang/postgraphics/software.cljc:294:         (not (contains? uast/stages (:expected-stage opts))))
+src/cljc/yang/postgraphics/software.cljc:295:    (refuse :invalid-options (conj path :expected-stage)
+src/cljc/yang/postgraphics/software.cljc:296:            ":expected-stage must be one of :vertex, :fragment, :compute")
+src/cljc/yang/postgraphics/software.cljc:318:    (and (contains? opts :source-derivation) (some? (:source-derivation opts))
+src/cljc/yang/postgraphics/software.cljc:319:         (not (plain-map? (:source-derivation opts))))
+src/cljc/yang/postgraphics/software.cljc:320:    (refuse :invalid-derivation (conj path :source-derivation)
+src/cljc/yang/postgraphics/software.cljc:321:            ":source-derivation must be a plain map")
+src/cljc/yang/postgraphics/software.cljc:333:    (and (contains? opts :definition-id) (some? (:definition-id opts))
+src/cljc/yang/postgraphics/software.cljc:334:         (not (qualified-keyword? (:definition-id opts))))
+src/cljc/yang/postgraphics/software.cljc:335:    (refuse :invalid-options (conj path :definition-id)
+src/cljc/yang/postgraphics/software.cljc:336:            ":definition-id must be a qualified keyword")
+src/cljc/yang/postgraphics/software.cljc:350:  (and (integer/exact-integer? width) (pos? width)
+src/cljc/yang/postgraphics/software.cljc:351:       (integer/exact-integer? height) (pos? height)
+src/cljc/yang/postgraphics/software.cljc:386:                 (not (every? #(and (integer/exact-integer? %) (<= 0 % 255))
+src/cljc/yang/postgraphics/software.cljc:428:  (let [fmt (when (plain-map? tex) (:format tex))
+src/cljc/yang/postgraphics/software.cljc:429:        declared-fmt (:format declared-tex)]
+src/cljc/yang/postgraphics/software.cljc:432:      (refuse :unsupported-texture-format (conj path :format)
+src/cljc/yang/postgraphics/software.cljc:434:              {:format declared-fmt})
+src/cljc/yang/postgraphics/software.cljc:437:      (refuse :unsupported-texture-format (conj path :format)
+src/cljc/yang/postgraphics/software.cljc:439:              {:format fmt})
+src/cljc/yang/postgraphics/software.cljc:459:              (refuse :invalid-texture (conj path :format)
+src/cljc/yang/postgraphics/software.cljc:460:                      "Runtime texture :format does not match declared UAST texture format"
+src/cljc/yang/postgraphics/software.cljc:475:                                       lv-fmt (when (plain-map? raw-lv) (:format raw-lv))]
+src/cljc/yang/postgraphics/software.cljc:478:                                     (refuse :unsupported-texture-format (conj lv-path :format)
+src/cljc/yang/postgraphics/software.cljc:480:                                             {:format lv-fmt})
+src/cljc/yang/postgraphics/software.cljc:483:                                     (refuse :invalid-texture (conj lv-path :format)
+src/cljc/yang/postgraphics/software.cljc:484:                                             "Mip level :format does not match base or declared texture format"
+src/cljc/yang/postgraphics/software.cljc:581:              def-id (or (get opts :definition-id)
+src/cljc/yang/postgraphics/software.cljc:615:             :source-ast-addr (or (safe-world-address re-def) graph-addr)
+src/cljc/yang/postgraphics/software.cljc:632:         :source-ast-addr (or (safe-world-address source)
+src/cljc/yang/postgraphics/software.cljc:771:   - Refuses an unverified `:parent` without a matching `:source-derivation`
+src/cljc/yang/postgraphics/software.cljc:772:     and verifies `(= (:parent opts) (world/address source-derivation))` (P2-4).
+src/cljc/yang/postgraphics/software.cljc:773:   - For `:direct-edn` Stage-1 records, requires `:source-ast` to strictly equal
+src/cljc/yang/postgraphics/software.cljc:779:  [admitted graph-addr source-ast-addr has-raw-definition? limits opts]
+src/cljc/yang/postgraphics/software.cljc:806:            has-source-deriv? (and (contains? opts :source-derivation) (some? (:source-derivation opts)))
+src/cljc/yang/postgraphics/software.cljc:810:                  "Unverified :parent address requires a matching Stage-1 :source-derivation record")
+src/cljc/yang/postgraphics/software.cljc:813:                  (:source-derivation opts)
+src/cljc/yang/postgraphics/software.cljc:815:                    {:source-ast source-ast-addr
+src/cljc/yang/postgraphics/software.cljc:822:                src-ast (get source-deriv (uast/derivation-keys :source-ast))
+src/cljc/yang/postgraphics/software.cljc:826:              (refuse :invalid-derivation [:opts :source-derivation]
+src/cljc/yang/postgraphics/software.cljc:830:              (refuse :invalid-derivation [:opts :source-derivation]
+src/cljc/yang/postgraphics/software.cljc:834:              (refuse :invalid-derivation [:opts :source-derivation]
+src/cljc/yang/postgraphics/software.cljc:839:                     (not= src-ast source-ast-addr)
+src/cljc/yang/postgraphics/software.cljc:840:                     (not (contains? #{source-ast-addr graph-addr} src-ast))))
+src/cljc/yang/postgraphics/software.cljc:841:              (refuse :invalid-derivation [:opts :source-derivation]
+src/cljc/yang/postgraphics/software.cljc:842:                      "Direct-EDN Stage-1 :source-ast does not match actual canonical source address")
+src/cljc/yang/postgraphics/software.cljc:846:                      "Caller :policy does not match Stage-1 :source-derivation policy"
+src/cljc/yang/postgraphics/software.cljc:854:              (refuse :invalid-derivation [:opts :source-derivation]
+src/cljc/yang/postgraphics/software.cljc:859:                      ":parent address does not match Stage-1 :source-derivation content address")
+src/cljc/yang/postgraphics/software.cljc:873:                   :source-derivation source-deriv
+src/cljc/yang/postgraphics/software.cljc:987:           (let [{:keys [admitted graph graph-addr source-ast-addr source-definition limits]} adm-res
+src/cljc/yang/postgraphics/software.cljc:988:                 expected-stage (:expected-stage opts)
+src/cljc/yang/postgraphics/software.cljc:994:               (and expected-stage (not= expected-stage (:stage graph)))
+src/cljc/yang/postgraphics/software.cljc:996:                       (str "Expected UAST stage " (name expected-stage)
+src/cljc/yang/postgraphics/software.cljc:1012:               (let [prov (build-derivation-records admitted graph-addr source-ast-addr
+src/cljc/yang/postgraphics/software.cljc:1027:                                                              :stage :expected-stage :output-transfer
+src/cljc/yang/postgraphics/software.cljc:1029:                                                              :parent :source-derivation :frontend :policy
+src/cljc/yang/postgraphics/software.cljc:1030:                                                              :definition-id])
+src/cljc/yang/postgraphics/software.cljc:1032:                            :source-derivation (:source-derivation prov)
+src/cljc/yang/postgraphics/software.cljc:1070:  "Remove nil-valued entries from a map so explicit `{:source-derivation nil}`
+src/cljc/yang/postgraphics/software.cljc:1084:   `:source-ast` provenance is independently recomputed, preserves its validated
+src/cljc/yang/postgraphics/software.cljc:1085:   Stage-1 `:source-derivation` against nil overrides, and enforces explicit
+src/cljc/yang/postgraphics/software.cljc:1100:              src-deriv (:source-derivation source)
+src/cljc/yang/postgraphics/software.cljc:1108:            (refuse :invalid-derivation [:source :source-derivation]
+src/cljc/yang/postgraphics/software.cljc:1109:                    "Prepared program :source-derivation must be a plain map")
+src/cljc/yang/postgraphics/software.cljc:1122:                                        (not (contains? caller-clean :source-derivation)))
+src/cljc/yang/postgraphics/software.cljc:1123:                                   (assoc :source-derivation src-deriv))
+src/cljc/yang/postgraphics/software.cljc:1143:   Stage-1 `:source-derivation`), validates runtime texture and field bindings,
+src/cljc/yang/postgraphics/software.cljc:1158:                         specialization-key derivation source-derivation]} prep
+src/cljc/yang/postgraphics/software.cljc:1183:                      :source-derivation source-derivation})))))))))))
+src/cljc/yang/postgraphics/software.cljc:1235:        (let [stage-constraints [(:expected-stage layer)
+src/cljc/yang/postgraphics/software.cljc:1236:                                 (:expected-stage raw-layer-opts)
+src/cljc/yang/postgraphics/software.cljc:1241:            (refuse :stage-mismatch [:layers idx :expected-stage]
+src/cljc/yang/postgraphics/software.cljc:1248:                                                     :parent :source-derivation :frontend
+src/cljc/yang/postgraphics/software.cljc:1257:                  ;; and `:expected-stage :fragment` is enforced AFTER merging!
+src/cljc/yang/postgraphics/software.cljc:1262:                                   true (assoc :expected-stage :fragment))
+src/cljc/yang/postgraphics/software.cljc:1322:      `:approved`, `:manifest`, `:policy`, `:parent`, `:source-derivation`,
+src/cljc/yang/postgraphics/software.cljc:1323:      `:lowering`), enforces `:expected-stage :fragment`, checks static
+src/cljc/yang/postgraphics/software.cljc:1358:             (and (contains? opts :expected-stage) (some? (:expected-stage opts)) (not= :fragment (:expected-stage opts)))
+src/cljc/yang/postgraphics/software.cljc:1359:             (refuse :stage-mismatch [:opts :expected-stage]
+src/cljc/yang/postgraphics/software.cljc:1488:                        :source-derivations (vec (keep #(get-in % [:prep :source-derivation]) layers'))}))))))))))))
+src/cljc/yang/postgraphics/software.cljc:1526:         (if-not (and (integer/exact-integer? n) (<= 0 n uast/max-field-length))
+src/cljc/yang/postgraphics/software.cljc:1529:           (let [prep (prepare-or-reverify-source source (assoc opts :expected-stage :compute))]
+src/cljc/yang/postgraphics/software.cljc:1533:                             specialization-key derivation source-derivation]} prep
+src/cljc/yang/postgraphics/software.cljc:1629:                            :source-derivation source-derivation}))))))))))))))
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+1.10.0
+1.10.3
+1.11.1
+1.11.3
+1.11.4
+1.12.0
+1.12.4
+1.12.5
+1.2.1
+1.3.0
+1.4.0
+1.5.0
+1.5.1
+1.6.0
+1.7.0
+1.8.0
+1.9.0
+
+exec
+/bin/zsh -lc "sed -n '371,397p;425,511p;575,639p;1009,1035p;1090,1137p;1232,1265p' src/cljc/yang/postgraphics/software.cljc; rg -A12 'defn exact-integer\\?' src/cljc; sed -n '1320,1350p;1477,1508p' test/yang/postgraphics/software_test.cljc; ls -t .cpcache/*.cp | head" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+                "Texture requires positive integer :width and :height within texture pixel budget")
+
+        (nil? buf-len)
+        (refuse :invalid-texture path
+                "Texture requires an RGBA byte buffer (:rgba or :data)")
+
+        :else
+        (let [needed (* w h 4)]
+          (cond
+            (< buf-len needed)
+            (refuse :invalid-texture path
+                    "Texture RGBA buffer length is shorter than width * height * 4"
+                    {:expected needed :observed buf-len})
+
+            (and (vector? buf)
+                 (not (every? #(and (integer/exact-integer? %) (<= 0 % 255))
+                              (subvec buf 0 needed))))
+            (refuse :invalid-texture path
+                    "Texture RGBA vector must contain integral byte values in [0, 255]")
+
+            :else
+            {:status :ok
+             :level (assoc level :rgba buf :width w :height h)}))))))
+
+
+(defn- validate-mip-chain-halving
+  "Enforce strict WebGPU mip halving across successive levels: level k+1 MUST
+
+(defn- validate-texture-descriptor
+  [tex declared-tex path]
+  (let [fmt (when (plain-map? tex) (:format tex))
+        declared-fmt (:format declared-tex)]
+    (cond
+      (and (some? declared-fmt) (not (contains? supported-rgba8-formats declared-fmt)))
+      (refuse :unsupported-texture-format (conj path :format)
+              "Byte-backed RGBA8 software texture sampling supports only :rgba8unorm and :rgba8unorm-srgb"
+              {:format declared-fmt})
+
+      (and (some? fmt) (not (contains? supported-rgba8-formats fmt)))
+      (refuse :unsupported-texture-format (conj path :format)
+              "Byte-backed RGBA8 software texture sampling supports only :rgba8unorm and :rgba8unorm-srgb"
+              {:format fmt})
+
+      :else
+      (let [base-res (validate-texture-level tex path)]
+        (if (not= :ok (:status base-res))
+          base-res
+          (let [base (:level base-res)
+                wrap (:wrap tex)
+                filter-mode (:filter tex)
+                levels (:levels tex)]
+            (cond
+              (and (some? wrap) (not (contains? valid-texture-wraps wrap)))
+              (refuse :invalid-texture (conj path :wrap)
+                      "Unsupported texture :wrap mode")
+
+              (and (some? filter-mode) (not (contains? valid-texture-filters filter-mode)))
+              (refuse :invalid-texture (conj path :filter)
+                      "Unsupported texture :filter mode")
+
+              (and (some? fmt) (some? declared-fmt) (not= fmt declared-fmt))
+              (refuse :invalid-texture (conj path :format)
+                      "Runtime texture :format does not match declared UAST texture format"
+                      {:expected declared-fmt :observed fmt})
+
+              (and (contains? tex :levels) (some? levels))
+              (if-not (and (vector? levels) (seq levels))
+                (refuse :invalid-texture (conj path :levels)
+                        "Texture :levels must be a non-empty vector of mip level maps")
+                (let [expected-fmt (or fmt declared-fmt)
+                      lv-res (loop [i 0
+                                    acc []
+                                    seen-fmt expected-fmt]
+                               (if (= i (count levels))
+                                 {:status :ok :levels acc}
+                                 (let [raw-lv (nth levels i)
+                                       lv-path (conj path :levels i)
+                                       lv-fmt (when (plain-map? raw-lv) (:format raw-lv))]
+                                   (cond
+                                     (and (some? lv-fmt) (not (contains? supported-rgba8-formats lv-fmt)))
+                                     (refuse :unsupported-texture-format (conj lv-path :format)
+                                             "Byte-backed RGBA8 mip level supports only :rgba8unorm and :rgba8unorm-srgb"
+                                             {:format lv-fmt})
+
+                                     (and (some? lv-fmt) (some? seen-fmt) (not= lv-fmt seen-fmt))
+                                     (refuse :invalid-texture (conj lv-path :format)
+                                             "Mip level :format does not match base or declared texture format"
+                                             {:expected seen-fmt :observed lv-fmt})
+
+                                     :else
+                                     (let [r (validate-texture-level raw-lv lv-path)]
+                                       (if (not= :ok (:status r))
+                                         r
+                                         (recur (inc i)
+                                                (conj acc (:level r))
+                                                (or seen-fmt lv-fmt))))))))]
+                  (if (not= :ok (:status lv-res))
+                    lv-res
+                    (let [valid-levels (:levels lv-res)
+                          lv0 (first valid-levels)]
+                      (if-not (and (= (:width base) (:width lv0))
+                                   (= (:height base) (:height lv0)))
+                        (refuse :invalid-texture (conj path :levels 0)
+                                "Mip level 0 dimensions must match base texture dimensions")
+                        (let [halve-res (validate-mip-chain-halving valid-levels (conj path :levels))]
+                          (if (not= :ok (:status halve-res))
+                            halve-res
+                            {:status :ok
+                             :texture (assoc base :levels valid-levels)})))))))
+
+              :else
+              {:status :ok :texture base})))))))
+
+
+        :else
+        (let [graph-addr (safe-world-address graph)
+              norm-key-consts (safe-world-normalize (:constants key))
+              norm-graph-consts (when (and (vector? (get graph :constants []))
+                                           (every? plain-map? (get graph :constants [])))
+                                  (safe-world-normalize (uast/constants-of (get graph :constants []))))
+              def-id (or (get opts :definition-id)
+                         (get source uast/definition-key)
+                         :software/re-admitted)
+              re-def (assoc graph
+                            uast/definition-key def-id
+                            :version uast/version)
+              admit-opts (cond-> {}
+                           (contains? opts :stage) (assoc :stage (:stage opts))
+                           (contains? opts :limits) (assoc :limits (:limits opts)))
+              local-adm (uast/admit re-def admit-opts)]
+          (cond
+            (or (nil? graph-addr)
+                (not= (:graph key) graph-addr)
+                (not= (:stage graph) (:stage key))
+                (= ::invalid norm-key-consts)
+                (not= norm-key-consts norm-graph-consts))
+            (refuse :unverified-admission [:source :key]
+                    "Admitted record digest, stage, or constants do not match graph content")
+
+            (not= :admitted (:status local-adm))
+            (refuse :unverified-admission [:source :graph]
+                    "Local re-admission refused supplied graph"
+                    {:admission-diagnostics (:diagnostics local-adm)})
+
+            (or (not= (get-in local-adm [:key :graph]) graph-addr)
+                (not= (:uniformity key) (get-in local-adm [:key :uniformity])))
+            (refuse :unverified-admission [:source :key]
+                    "Admitted record uniformity or normalized graph digest does not match local re-admission")
+
+            :else
+            {:status :ok
+             :admitted local-adm
+             :graph (:graph local-adm)
+             :graph-addr (get-in local-adm [:key :graph])
+             :source-ast-addr (or (safe-world-address re-def) graph-addr)
+             :limits (:limits local-adm)}))))
+
+    ;; Case 2: Raw model definition map — admit locally.
+    (contains? source uast/definition-key)
+    (let [admit-opts (cond-> {}
+                       (contains? opts :stage) (assoc :stage (:stage opts))
+                       (contains? opts :limits) (assoc :limits (:limits opts)))
+          local-adm (uast/admit source admit-opts)]
+      (if (not= :admitted (:status local-adm))
+        (refuse :admission-refused [:source]
+                "Local UAST admission refused shader definition"
+                {:admission-diagnostics (:diagnostics local-adm)})
+        {:status :ok
+         :admitted local-adm
+         :graph (:graph local-adm)
+         :graph-addr (get-in local-adm [:key :graph])
+         :source-ast-addr (or (safe-world-address source)
+                              (get-in local-adm [:key :graph]))
+         :source-definition source
+         :limits (:limits local-adm)}))
+
+    :else
+    (refuse :untrusted-input [:source]
+            "Shader source must carry :dao.postgraphics.model/definition or be an admitted UAST record")))
+               ir-res
+
+               :else
+               (let [prov (build-derivation-records admitted graph-addr source-ast-addr
+                                                    (some? source-definition) limits
+                                                    (assoc opts :input-realizations (:realizations ir-res)))]
+                 (if (not= :ok (:status prov))
+                   prov
+                   (cond-> {:status :ok
+                            :profile visual-profile
+                            :admitted admitted
+                            :graph graph
+                            :graph-addr graph-addr
+                            :output-transfer (get opts :output-transfer :linear)
+                            :alpha-mode (get opts :alpha-mode :premultiplied)
+                            :input-realizations (:realizations ir-res)
+                            :prepared-opts (select-keys opts [:manifest :approved :lowering :entry
+                                                              :attribute-signature :features :limits
+                                                              :stage :expected-stage :output-transfer
+                                                              :alpha-mode :input-realizations
+                                                              :parent :source-derivation :frontend :policy
+                                                              :definition-id])
+                            :specialization-key (:specialization-key prov)
+                            :source-derivation (:source-derivation prov)
+                            :derivation (:derivation prov)}
+                     (some? source-definition)
+                     (assoc :source-definition source-definition))))))))))))
+    (if (not= :ok (:status opt-check))
+      opt-check
+      (if (and (plain-map? source)
+               (= :ok (:status source))
+               (= visual-profile (:profile source))
+               (plain-map? (:admitted source)))
+        (let [prep-opts (:prepared-opts source)
+              prep-check (if (contains? source :prepared-opts)
+                           (validate-options prep-opts [:source :prepared-opts])
+                           {:status :ok})
+              src-deriv (:source-derivation source)
+              src-def (:source-definition source)
+              has-src-def? (contains? source :source-definition)]
+          (cond
+            (not= :ok (:status prep-check))
+            prep-check
+
+            (and (some? src-deriv) (not (plain-map? src-deriv)))
+            (refuse :invalid-derivation [:source :source-derivation]
+                    "Prepared program :source-derivation must be a plain map")
+
+            (and has-src-def? (some? src-def) (not (plain-map? src-def)))
+            (refuse :unverified-admission [:source :source-definition]
+                    "Prepared program :source-definition must be a plain map")
+
+            :else
+            (let [base-opts (strip-nil-vals
+                              (or prep-opts
+                                  (select-keys source [:output-transfer :alpha-mode :input-realizations])))
+                  caller-clean (strip-nil-vals (dissoc opts :apply-output-transfer?))
+                  preserved-base (cond-> base-opts
+                                   (and (some? src-deriv)
+                                        (not (contains? caller-clean :source-derivation)))
+                                   (assoc :source-derivation src-deriv))
+                  combined-limits (tighten-limits (:limits preserved-base) (:limits caller-clean))
+                  merged-opts (cond-> (merge preserved-base caller-clean)
+                                (some? combined-limits) (assoc :limits combined-limits))
+                  adm-target (if (some? src-def) src-def (:admitted source))
+                  res (prepare-visual-program adm-target merged-opts)]
+              (if (and (= :ok (:status res))
+                       (some? src-def)
+                       (not= (:graph-addr res)
+                             (safe-world-address (get-in source [:admitted :graph]))))
+                (refuse :unverified-admission [:source :source-definition]
+                        "Prepared program :source-definition does not match :admitted graph")
+                res))))
+        (prepare-visual-program source (dissoc opts :apply-output-transfer?))))))
+
+                             {:status :ok})]
+      (if (not= :ok (:status layer-opts-check))
+        layer-opts-check
+        (let [stage-constraints [(:expected-stage layer)
+                                 (:expected-stage raw-layer-opts)
+                                 (:stage layer)
+                                 (:stage raw-layer-opts)]
+              bad-stage (first (filter #(and (some? %) (not= :fragment %)) stage-constraints))]
+          (if (some? bad-stage)
+            (refuse :stage-mismatch [:layers idx :expected-stage]
+                    "Surface layers must execute in :fragment stage"
+                    {:observed bad-stage})
+            (let [shader-src (or (:shader layer) (:definition layer))
+                  layer-inline (strip-nil-vals
+                                 (select-keys layer [:profile :input-realizations :manifest
+                                                     :approved :entry :limits :lowering
+                                                     :parent :source-derivation :frontend
+                                                     :policy :features :stage]))
+                  layer-merged (merge {:output-transfer (:output-transfer surface-opts)
+                                       :alpha-mode (:alpha-mode surface-opts)}
+                                      (strip-nil-vals raw-layer-opts)
+                                      layer-inline)
+                  clean-caller-gov (strip-nil-vals caller-governance)
+                  ;; P1-1: Caller-supplied governance options ALWAYS govern every
+                  ;; layer (layers cannot weaken limits or bypass approval pins),
+                  ;; and `:expected-stage :fragment` is enforced AFTER merging!
+                  combined-limits (tighten-limits (:limits layer-merged) (:limits clean-caller-gov))
+                  effective-opts (cond-> (merge layer-merged
+                                                (dissoc clean-caller-gov :limits))
+                                   (some? combined-limits) (assoc :limits combined-limits)
+                                   true (assoc :expected-stage :fragment))
+                  prep (prepare-or-reverify-source shader-src effective-opts)]
+              (if (not= :ok (:status prep))
+                prep
+src/cljc/dao/host/integer.cljc:(defn exact-integer?
+src/cljc/dao/host/integer.cljc-  "True when `x` is an exact integer in any carrier the host has: a JVM
+src/cljc/dao/host/integer.cljc-   `long`, `int`, `short`, `byte`, `BigInt` or `BigInteger`; a JS
+src/cljc/dao/host/integer.cljc-   safe-integer `Number` other than `-0`, or a `BigInt`; a Dart `int` or
+src/cljc/dao/host/integer.cljc-   `BigInt`. A float with an integral value is not, except on JS, which
+src/cljc/dao/host/integer.cljc-   cannot tell `1.0` from `1`."
+src/cljc/dao/host/integer.cljc-  [x]
+src/cljc/dao/host/integer.cljc-  #?(:cljd (or (dart/is? x int) (dart/is? x BigInt))
+src/cljc/dao/host/integer.cljc-     :clj (or (instance? Long x) (instance? Integer x) (instance? Short x)
+src/cljc/dao/host/integer.cljc-              (instance? Byte x) (instance? clojure.lang.BigInt x)
+src/cljc/dao/host/integer.cljc-              (instance? BigInteger x))
+src/cljc/dao/host/integer.cljc-     :cljs (or (js-bigint? x)
+src/cljc/dao/host/integer.cljc-               (and (number? x)
+                                      {:rgba [128 128 128 255] :width 1 :height 1}]}
+          ;; P1-3 R4: fractional byte values in base or mip level, and format mismatch on mip level 1
+          frac-base-tex {:rgba [0.5 1 2 255, 255 255 255 255]
+                         :width 2 :height 1}
+          frac-mip-tex {:rgba [0 0 0 255, 255 255 255 255]
+                        :width 2 :height 1
+                        :levels [{:rgba [0 0 0 255, 255 255 255 255] :width 2 :height 1}
+                                 {:rgba [0.5 1 2 255] :width 1 :height 1}]}
+          mismatch-mip-fmt-tex {:rgba [0 0 0 255, 255 255 255 255]
+                                :width 2 :height 1
+                                :levels [{:rgba [0 0 0 255, 255 255 255 255] :width 2 :height 1}
+                                         {:rgba [128 128 128 255] :width 1 :height 1 :format :rgba8unorm-srgb}]}
+          valid-mip-tex {:rgba [0 0 0 255, 255 255 255 255]
+                         :width 2 :height 1
+                         :levels [{:rgba [0 0 0 255, 255 255 255 255] :width 2 :height 1}
+                                  {:rgba [128 128 128 255] :width 1 :height 1}]}
+          base-params {:paint/uv [0.25 0.5] :paint/lod 0.0 :paint/tint [1.0 1.0 1.0 1.0]}]
+      (doseq [bad-tex [empty-tex short-tex zero-dim-tex bad-mip-buf-tex
+                       non-halving-mip-tex extra-1x1-mip-tex
+                       frac-base-tex frac-mip-tex mismatch-mip-fmt-tex]]
+        (let [px-res (software/evaluate-visual-pixel
+                       textured-explicit-lod-def
+                       {:params base-params :textures {:tex/albedo bad-tex}})
+              sink-calls (atom 0)
+              surf-res (software/render-visual-surface
+                         {:shader textured-explicit-lod-def
+                          :uv-param :paint/uv
+                          :params {:paint/lod 0.0 :paint/tint [1.0 1.0 1.0 1.0]}
+                          :textures {:tex/albedo bad-tex}}
+                         {:width 2 :height 2 :put-pixel! (fn [_ _ _] (swap! sink-calls inc))})]
+          (is (= :refused (:status px-res)))
+  (testing "P2-4 R4: Raw definition refuses replacing :source-ast with distinct normalized graph address"
+    (let [prep (software/prepare-visual-program heat-ramp-def)
+          graph-addr (:graph-addr prep)
+          raw-addr (world/address heat-ramp-def)
+          swapped-src (assoc (:source-derivation prep)
+                             (uast/derivation-keys :source-ast)
+                             graph-addr)
+          swapped-parent (world/address swapped-src)
+          res-raw (software/prepare-visual-program
+                    heat-ramp-def
+                    {:source-derivation swapped-src
+                     :parent swapped-parent})
+          res-prep (software/evaluate-visual-pixel
+                     (assoc prep :source-derivation swapped-src)
+                     {:params {:sim/heat 0.5}})]
+      (is (not= raw-addr graph-addr))
+      (is (= :refused (:status res-raw)))
+      (is (= :invalid-derivation (:reason res-raw)))
+      (is (= :refused (:status res-prep)))
+      (is (= :invalid-derivation (:reason res-prep)))))
+
+  (testing "P2-4 R4: Preparing an admitted record with :definition-id preserves it across evaluation reuse"
+    (let [adm (uast/admit heat-ramp-def)
+          prep (software/prepare-visual-program adm {:definition-id :probe/other})
+          eval-res (software/evaluate-visual-pixel prep {:params {:sim/heat 0.5}})]
+      (is (= :ok (:status prep)))
+      (is (= :ok (:status eval-res)))
+      (is (= (:source-derivation prep) (:source-derivation eval-res)))
+      (is (= (:derivation prep) (:derivation eval-res))))))
+
+
+(deftest exact-simulation-kernel-refusal-and-honest-cpu-backend-p2-5
+.cpcache/3936417337.cp
+.cpcache/3644903311.cp
+.cpcache/2410757473.cp
+.cpcache/3246607206.cp
+.cpcache/868029096.cp
+.cpcache/1736137140.cp
+.cpcache/4183786633.cp
+.cpcache/2276128749.cp
+
+exec
+/bin/zsh -lc 'for f in .cpcache/*.cp; do echo $f; cut -c1-125 "$f"; done; sed -n '"'780,853p;1069,1083p' src/cljc/yang/postgraphics/software.cljc; rg -n 'defn admit|unknown|definition-key|:meta' src/cljc/yang/postgraphics/uast.cljc; head -45 test/yang/postgraphics/software_test.cljc; sed -n '477,495p' docs/design/yang.postgraphics.wgsl.md" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+.cpcache/1736137140.cp
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes
+.cpcache/2276128749.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/
+.cpcache/2410757473.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/
+.cpcache/3246607206.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/U
+.cpcache/3644903311.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/U
+.cpcache/3936417337.cp
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+.cpcache/4183786633.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/U
+.cpcache/868029096.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/
+  (let [graph (:graph admitted)
+        manifest (get opts :manifest default-software-manifest)
+        lowering (get opts :lowering (if (hash-digest-keyword? manifest)
+                                       manifest
+                                       default-software-manifest))
+        entry (get opts :entry :software/main)
+        output-transfer (get opts :output-transfer :linear)
+        alpha-mode (get opts :alpha-mode :premultiplied)
+        features (or (:features opts) #{})
+        input-realizations (get opts :input-realizations {})
+        attr-sig (get opts :attribute-signature
+                      (mapv (juxt :name :type :uniform) (:inputs graph)))
+        sk-basis (cond-> {:manifest manifest
+                          :entry entry
+                          :attribute-signature attr-sig
+                          :precision :f32
+                          :features features
+                          :output-transfer output-transfer
+                          :alpha-mode alpha-mode}
+                   (seq input-realizations)
+                   (assoc :input-realizations input-realizations))
+        sk-res (safe-specialization-key admitted sk-basis)]
+    (if (not= :ok (:status sk-res))
+      sk-res
+      (let [sk (:sk sk-res)
+            has-parent? (and (contains? opts :parent) (some? (:parent opts)))
+            has-source-deriv? (and (contains? opts :source-derivation) (some? (:source-derivation opts)))
+            has-caller-policy? (and (contains? opts :policy) (some? (:policy opts)))]
+        (if (and has-parent? (not has-source-deriv?))
+          (refuse :invalid-derivation [:opts :parent]
+                  "Unverified :parent address requires a matching Stage-1 :source-derivation record")
+          (let [source-deriv
+                (if has-source-deriv?
+                  (:source-derivation opts)
+                  (uast/source-admission-record
+                    {:source-ast source-ast-addr
+                     :frontend (get opts :frontend {:id :direct-edn})
+                     :restricted graph-addr
+                     :policy (or (:policy opts) (policy-digest-for-limits limits))}))
+                computed-parent (safe-world-address source-deriv)
+                parent-addr (if has-parent? (:parent opts) computed-parent)
+                frontend-id (:id (get source-deriv (uast/derivation-keys :frontend)))
+                src-ast (get source-deriv (uast/derivation-keys :source-ast))
+                src-policy (get source-deriv (uast/derivation-keys :policy))]
+            (cond
+              (not (uast/derivation-record? source-deriv))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Stage-1 source-admission derivation record failed schema validation")
+
+              (not= :source-admission (get source-deriv (uast/derivation-keys :kind)))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Stage-1 provenance must have :source-admission kind")
+
+              (not= graph-addr (get source-deriv (uast/derivation-keys :restricted)))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Stage-1 provenance :restricted address does not match admitted graph")
+
+              (and (= :direct-edn frontend-id)
+                   (if has-raw-definition?
+                     (not= src-ast source-ast-addr)
+                     (not (contains? #{source-ast-addr graph-addr} src-ast))))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Direct-EDN Stage-1 :source-ast does not match actual canonical source address")
+
+              (and has-source-deriv? has-caller-policy? (not= (:policy opts) src-policy))
+              (refuse :policy-mismatch [:opts :policy]
+                      "Caller :policy does not match Stage-1 :source-derivation policy"
+                      {:expected (:policy opts) :observed src-policy})
+
+              (not (hash-digest-keyword? lowering))
+              (refuse :invalid-derivation [:opts :lowering]
+                      "Lowering manifest digest must be a canonical hash digest keyword")
+
+              (not (world/content-address? computed-parent))
+(defn- strip-nil-vals
+  "Remove nil-valued entries from a map so explicit `{:source-derivation nil}`
+   or nil governance keys never erase preserved provenance or caller governance
+   during map merges (P1-1)."
+  [m]
+  (reduce-kv (fn [acc k v]
+               (if (nil? v) acc (assoc acc k v)))
+             {}
+             (or m {})))
+
+
+(defn- prepare-or-reverify-source
+  "Locally re-admit `source` (either a raw definition, an admitted record, or a
+   previously prepared program). When reusing a prepared program, validates its
+   `:prepared-opts`, re-verifies `:source-definition` when present so direct-EDN
+rg: src/cljc/yang/postgraphics/uast.cljc: IO error for operation on src/cljc/yang/postgraphics/uast.cljc: No such file or directory (os error 2)
+(ns yang.postgraphics.software-test
+  "Portable 4-runtime test suite (CLJ, CLJS, CLJD, Jolt) for `wgsl-4`:
+   neutral pure shade math (`yang.postgraphics.shade`), per-pixel software
+   UAST evaluation, linear-light compositing, dual CPU profiles
+   (`:profile/visual` vs `:profile/exact-f32`), pre-flight `:derivative-unevaluable`
+   refusal, Stage-2 software provenance (no `:wgsl-hash`), governance, and
+   `software/project` backwards compatibility."
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.engine :as engine]
+            [dao.postgraphics.uast :as uast]
+            [dao.postgraphics.world :as world]
+            [yang.postgraphics.shade :as shade]
+            [yang.postgraphics.software :as software]
+            #?@(:cljd []
+                :clj [[clojure.java.io :as io]
+                      [clojure.string :as str]])))
+
+
+;; =============================================================================
+;; Portable Helpers & Canonical UAST Fixtures (Self-Contained for 4 Runtimes)
+;; =============================================================================
+
+(defn- abs-d
+  [x]
+  (let [d (double x)]
+    (if (neg? d) (- d) d)))
+
+
+(defn- approx=
+  ([a b] (approx= a b 1.0e-5))
+  ([a b tol] (<= (abs-d (- (double a) (double b))) tol)))
+
+
+(defn- vec-approx=
+  ([xs ys] (vec-approx= xs ys 1.0e-5))
+  ([xs ys tol]
+   (and (= (count xs) (count ys))
+        (every? true? (map #(approx= %1 %2 tol) xs ys)))))
+
+
+(defn- flatten-floats
+  [x]
+  (if (vector? x)
+    (vec (mapcat flatten-floats x))
+    [(double x)]))
+| **wgsl-0** | Fix all static-proof soundness bugs (§5.1 items 1–6: fold length, fold-acc uniformity, aggregate work, zero-count fold range, wrap-sound interval proofs & inverted-clamp refusal, unified fold-count proof) and ingress-hardening gaps (§5.1 items 7–10) in `dao.postgraphics.uast`; implement operator-by-type parity fixes (§6.5, incl. `:round`, `:mod`, integer `:div` truncation-toward-zero, vector-bool typing, bool outputs, i32/u32 wrap, symmetric cast clamping); define canonical lowercase-hex `specialization-key` and two-stage derivation record schemas (§5.2); freeze baseline tests for `wgpu.cljc` (`test/yang/postgraphics/wgpu_test.cljc`) and `compute.cljc` (`test/dao/engine_test.cljc`, `test/yang/postgraphics/catalog_test.cljc`) unchanged | (1) All `B2` and `R2-B1` counterexamples (over-length fold, divergent derivative via fold acc, aggregate `2 × 64×64` work overflow, zero-count fold OOB init, modular overflow/underflow index `1u - min(x + 1u, 1u)`) plus unknown descriptor keys and oversized ASTs are refused statically before evaluation; disjoint clamp `[-10,-10]` to `[5,10]` infers sound `[5,5]` (rejecting unsafe dependent indexing), and non-literal singleton fold counts either receive consistent work accounting or are conservatively refused; (2) table-driven operator × edge-case suite (including `7/2`, `-7/2`, `INT_MIN/-1`) passes identically across CLJ, CLJS, CLJD, and Jolt; (3) distinct `:output-transfer` / `:binding-realization` / manifest / attribute-signature values produce distinct lowercase-hex `specialization-key` digests while runtime param changes preserve the key; (4) existing `wgpu_test.cljc`, `engine_test.cljc`, and `catalog_test.cljc` suites pass unchanged. |
+| **wgsl-1** | Register `yang.wgsl` (Layer 3) in `src/dev/subsystems.edn`; implement pure `.cljc` `src/cljc/yang/wgsl.cljc` (v1 closed grammar, context-sensitive flattener, structural validator, topological reachable-helper pruner, host-independent float/canonical tree-preserving formatter, binding/entry-point extractor, `yang.wgsl/content-hash` over `dao.host.{bytes,hash,text}`) | (1) Identical emitted WGSL bytes and `:content-hash` across CLJ, CLJS, CLJD, and Jolt for golden fixtures covering all v1 grammar forms (including `[:var-decl]`, `[:vec :bool n]`, component-less `:vec2/:vec3/:vec4`, right-nested float trees `a + (b + c)` / `a * (b * c)`), randomized map construction, and edge floats (`1.0`, `0.0`, `1e-6`, `0.0031308`, `12.92`, `-0.0`, `:f32-lit`); (2) malformed identifiers, reserved words, unknown/deferred tags (atomics/barriers), expression-position nested seqs, boolean vectors in host-shareable buffer structs, duplicate `[group binding]` / `@location`, invalid runtime-sized array placement, helper cycles, and non-finite literals return structured `:yang.wgsl/*` refusals; (3) representative emitted modules pass Naga (native) and Chrome WebGPU validation; (4) `clj ./bin/analyze-deps.clj` **plus an explicit namespace allowlist test** confirm `yang.wgsl` imports ONLY `clojure.string` and `dao.host.{bytes,float,hash,text}`. |
+| **wgsl-2** | Migrate `yang.postgraphics.wgpu.shaders.{source,mesh_unlit}` to `yang.wgsl`; delegate `source/content-hash` to `yang.wgsl/content-hash`; preserve string exports for unmigrated shader suites | (1) Emitted `mesh_unlit` WGSL passes Naga (native) and Chrome WebGPU validation for all 9 `{:target :image}` combinations (`{:linear :srgb-target :srgb-unorm}` × `{:linear :srgb-unorm :depth}`); (2) `test/yang/postgraphics/wgpu/srgb_transfer_test.clj` passes with identical Chebyshev error bounds (`≤ 4.98e-6` encode, `≤ 7.4e-7` decode), exhaustive binary32 checks, and zero `pow()` calls; (3) all existing `mesh`, `draw2d`, `post`, `cascades`, and `media` tests pass unchanged; (4) zero raw `(str ...)` WGSL templates remain in `source.cljc` and `mesh_unlit.cljc`. |
+| **wgsl-3** | Implement pure `yang.postgraphics.wgpu.uast` (`lower-wgsl` → `yang.wgsl/emit` + `compile-wgsl`, zero raw WGSL templates, compute scaffolding per §6.3 rule 3); refactor `yang.postgraphics.wgpu/specialize` onto it via `:legacy-material-v1` preserving approval pins and interface limits; explicitly migrate formatting/unrolling string assertions in `test/yang/postgraphics/wgpu_test.cljc` while preserving all semantic, approval, layout, digest, and bounds assertions (`R2-B2`); enforce `var<storage, read>` for fields, versioned binding realizations, scalar/vector-only `select`, explicit color-conversion placement, and target derivation records | (1) Identical `specialization-key` and `content-hash` across CLJ, CLJS, CLJD, and Jolt for `:hash/heat-ramp`, `:material/velvet`, visual `:hash/advect` (compute scaffolding), 2D gradient fill, and scalar-array/vec3/matrix-if layout fixtures; (2) every emitted WGSL module passes Naga (native) and Chrome WebGPU validation with zero warnings/errors; (3) stale specialization, mismatched approval manifest, and peer-supplied `{:status :admitted}` / `yang.wgsl` EDN are rejected before submission; (4) migrated `wgpu_test.cljc` passes through the consolidated path with independent CPU result verification, approval rejection, binding identity, and digest round-trip checks intact; (5) no temporary raw-string UAST emitter is ever introduced. |
+| **wgsl-4** | Build per-pixel software shader evaluation & compositing in `yang.postgraphics.software` (extracting neutral pure shade math out of `wgpu.scene` with zero upward `dao.postgraphics.raster → yang.*` dep); enforce `:profile/visual` (`uast/evaluate`) vs `:profile/exact-f32` (`dao.engine` exclusive ownership) | (1) Visual profile: table-driven operator × edge-case fixtures plus `:hash/heat-ramp`, `:material/velvet`, and visual `:hash/advect` match across native `dao.nao.wgpu`, Chrome WebGPU, and software peer within `v11.md` §3.2.1 visual bounds; (2) Exact profile: `:hash/advect` executes exclusively via `dao.engine` (`advect-step-cpu` / `select-backend`) matching bit-for-bit per tick or selecting CPU upfront before tick 0; (3) derivative-bearing and implicit-LOD shaders refuse cleanly with `:derivative-unevaluable` on CPU before committing partial frame output. |
+| **wgsl-5** | Migrate `yang.postgraphics.wgpu.shaders.draw2d` (full 2D/UI shader corpus, all entry points, `UI_PREMULTIPLY` and target variants) | Emitted `draw2d` WGSL compiles cleanly in Naga and Chrome WebGPU for all premultiply/target variants, preserves exact `draw2d` struct sizes/offsets (`Parameters` 192 B, `Paint` 560 B, `Instance` 48 B, `Instances` header 48 B), and passes `dao.postgraphics.v11.md` §9 Workload A SDR parity tiers across native, browser, and software reference. |
+| **wgsl-6** | Extend `dao.postgraphics.world/paint?` with profile-governed semantic paint reference; wire `yang.postgraphics.wgpu.draw2d` (custom `:vector/shape` `:fill`) and `yang.postgraphics.wgpu.scene` (`:emissive` & custom `:material`); migrate `compute.cljc` `advect-wgsl` onto `yang.wgsl` | Custom 2D procedural fill and 3D `:hash/heat-ramp` / `:material/velvet` fixtures render within `v11.md` §9 SDR parity tiers across native `dao.nao.wgpu`, Chrome WebGPU, and software peer with zero `dao.nao.wgpu` host ABI changes; negative-contract tests confirm zero MSDF/WGSL fields in `dao.postgraphics.world` and clean refusal for unsupported coverage. |
+| **wgsl-7** | Complete `dao.star.v3.md` `star3-4` contract for `:gui/surface` contributors through separate verified semantic and lowering manifests | (1) Negative-contract audit confirms zero WGSL/pixel fields in `dao.gui`; (2) **both** fragment-shader AND compute-generated `[field-id tick]` buffer contributors pass §9 SDR parity tiers on `dao.nao.wgpu` and software peer independently; (3) exact presented-revision texel hit-mapping, single-owner sealed-revision assembly, lease retirement, delayed-reader recovery, and `yang.html` declarative fallback all pass falsifiable tests. |
+| **wgsl-8** | Implement `yang.postgraphics.yin-to-uast` lowering restricted `Yin` `uAST` from two pinned `Yang` frontends (`yang.clojure` and `yang.python.antlr.*`; future frontends such as Scheme follow the same contract) → `dao.postgraphics.uast` → local `admit` + source-admission provenance record | (1) Equivalent `:hash/heat-ramp` shaders authored in two distinct pinned frontends lower to identical normalized `uast` graphs, identical `specialization-key` digests, and byte-identical WGSL; (2) unsupported syntax (closures, recursion, unbounded loops, host effects) returns structured node-path refusals; (3) original Universal AST is retrievable from the derivation record after cache eviction and independent replay. |
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e "(require '"'yang.postgraphics.software-test) (in-ns 'yang.postgraphics.software-test) (clojure.test/run-tests *ns*) (prn heat-ramp-def)\"" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 3515ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x276af32d "yang.postgraphics.software-test"]
+
+Testing yang.postgraphics.software-test
+
+Ran 17 tests containing 411 assertions.
+0 failures, 0 errors.
+{:test 17, :pass 411, :fail 0, :error 0, :type :summary}
+{:stage :fragment, :fields [], :functions {}, :dao.postgraphics.model/definition :hash/heat-ramp, :inputs [{:name :sim/heat, :type :f32, :range [0 1], :uniform false, :units :kelvin, :domain :temperature}], :outputs [{:name :material/radiance, :type [:vec :f32 3], :range [0 1], :units :linear-radiance, :domain :linear-srgb}], :textures [], :version 1, :bodies #:material{:radiance {:type :if, :test {:type :call, :op :less, :args [{:type :param, :name :sim/heat} {:type :constant, :name :material/ember}]}, :then {:type :call, :op :mix, :args [{:type :constant, :name :material/cold} {:type :constant, :name :material/ember-color} {:type :call, :op :div, :args [{:type :call, :op :clamp, :args [{:type :param, :name :sim/heat} {:type :constant, :name :material/zero} {:type :constant, :name :material/one}]} {:type :constant, :name :material/ember}]}]}, :else {:type :call, :op :mix, :args [{:type :constant, :name :material/ember-color} {:type :constant, :name :material/peak} {:type :call, :op :div, :args [{:type :call, :op :sub, :args [{:type :call, :op :clamp, :args [{:type :param, :name :sim/heat} {:type :constant, :name :material/zero} {:type :constant, :name :material/one}]} {:type :constant, :name :material/ember}]} {:type :call, :op :sub, :args [{:type :constant, :name :material/one} {:type :constant, :name :material/ember}]}]}]}}}, :constants [{:name :material/zero, :type :f32, :value 0.0} {:name :material/one, :type :f32, :value 1.0} {:name :material/ember, :type :f32, :value 0.6} {:name :material/cold, :type [:vec :f32 3], :value [0.1 0.2 0.5]} {:name :material/ember-color, :type [:vec :f32 3], :value [1.0 0.4 0.1]} {:name :material/peak, :type [:vec :f32 3], :value [1.0 1.0 0.6]}]}
+
+exec
+/bin/zsh -lc "rg -n 'defn admit|definition-key|:meta|world/address|:rgba' src/cljc/dao/postgraphics/uast.cljc | head -45; sed -n '1259,1300p' test/yang/postgraphics/software_test.cljc; rg -n 'defn.*address|defn normalize' src/cljc/dao/postgraphics/world.cljc" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+40:(def definition-key
+272:       (contains? #{:rgba8unorm :rgba16float :r8unorm :rg8unorm} (:format t))
+1240:(def ^:private definition-keys
+1246:(def ^:private required-definition-keys
+1614:       :key {:graph (world/address graph)
+1626:(defn admit
+1675:                  (get definition definition-key ::definition)
+1690:       (refuse! :structural [] definition-key :definition-required definition))
+1707:         (if (> (count definition) (+ (count definition-keys) 16))
+1709:                    {:count (count definition) :limit (inc (count definition-keys))})
+1711:             (when-not (or (= key definition-key) (contains? definition-keys key))
+1712:               (refuse! :structural [key] key :definition-key-unknown key))))
+1713:         (doseq [key required-definition-keys]
+1716:         (rule :structural [definition-key] definition-key :address-required
+1717:               (get definition definition-key)
+1718:               (qualified-keyword? (get definition definition-key)))
+1876:     :address (world/address full)
+    (testing "P1-1 R4: {:source-derivation nil} or nil governance keys never erase preserved provenance"
+      (let [policy-a (keyword "hash" (str "blake3-" (world/digest {:policy :policy-r4-a})))
+            policy-b (keyword "hash" (str "blake3-" (world/digest {:policy :policy-r4-b})))
+            prep (software/prepare-visual-program heat-ramp-def {:policy policy-a})
+            res-layer-nil (software/render-visual-surface
+                            {:shader prep :source-derivation nil :params {:sim/heat 0.5}}
+                            surface
+                            {:policy policy-b})
+            res-opts-nil (software/render-visual-surface
+                           {:shader prep :opts {:source-derivation nil} :params {:sim/heat 0.5}}
+                           surface
+                           {:policy policy-b})
+            res-px-nil (software/evaluate-visual-pixel
+                         prep
+                         {:params {:sim/heat 0.5}}
+                         {:source-derivation nil})]
+        (is (= :refused (:status res-layer-nil)))
+        (is (= :policy-mismatch (:reason res-layer-nil)))
+        (is (= :refused (:status res-opts-nil)))
+        (is (= :policy-mismatch (:reason res-opts-nil)))
+        (is (= 0 @sink-calls))
+        (is (= :ok (:status res-px-nil)))
+        (is (= (:source-derivation prep) (:source-derivation res-px-nil)))))
+
+    (testing "P1-1 R4: Conflicting layer/opts stage declarations are checked independently"
+      (let [res-conflict-exp (software/render-visual-surface
+                               {:shader heat-ramp-def
+                                :expected-stage :fragment
+                                :opts {:expected-stage :compute}
+                                :params {:sim/heat 0.5}}
+                               surface)
+            res-conflict-stg (software/render-visual-surface
+                               {:shader heat-ramp-def
+                                :stage :fragment
+                                :opts {:stage :compute}
+                                :params {:sim/heat 0.5}}
+                               surface)]
+        (is (= :refused (:status res-conflict-exp)))
+        (is (= :stage-mismatch (:reason res-conflict-exp)))
+        (is (= :refused (:status res-conflict-stg)))
+        (is (= :stage-mismatch (:reason res-conflict-stg)))
+        (is (= 0 @sink-calls))))))
+154:(defn normalize-number
+235:(defn normalize
+268:(defn address
+275:(defn content-address?
+329:(defn- chunk-tree-address
+351:(defn chunk-address
+1085:(defn require-address
+2365:(defn- collect-addresses
+
+exec
+/bin/zsh -lc "sed -n '1598,1626p' src/cljc/dao/postgraphics/uast.cljc; sed -n '228,275p' src/cljc/dao/postgraphics/world.cljc; sed -n '353,373p;545,580p' src/cljc/yang/postgraphics/software.cljc; rg -n 'byte-at|:rgba|:levels' src/cljc/yang/postgraphics/shade.cljc" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+                            (let [proof (get @(:memo ctx) [:bodies name])]
+                              [name (select-keys proof [:type :uniform :range])])))
+                     outputs)]
+    (when graph
+      {:status :admitted
+       :stage stage
+       :limits limits
+       :graph graph
+       :types (into {} (map (fn [[name proof]] [name (:type proof)]) proofs))
+       :uniformity (into {} (map (fn [[name proof]]
+                                   [name (if (:uniform proof)
+                                           :uniform :varying)])
+                                 proofs))
+       :range (into {} (map (fn [[name proof]] [name (:range proof)]) proofs))
+       :work (work-of {:graph graph})
+       :proofs proofs
+       :key {:graph (world/address graph)
+             :stage stage
+             :uniformity (into {} (map (fn [[name proof]]
+                                         [name (if (:uniform proof) :uniform :varying)])
+                                       proofs))
+             :constants (constants-of (:constants definition))}})))
+
+
+;; =============================================================================
+;; Admission
+;; =============================================================================
+
+(defn admit
+    (or (list? x) (seq? x)) (norm-seq x path)
+    (symbol? x) (reject :unsupported-value x path)
+    (fn? x) (reject :unsupported-value x path)
+    (cbor/byte-payload? x) (reject :writable-value x path)
+    :else (number* x path)))
+
+
+(defn normalize
+  "v with every number, key, set member and collection in canonical form,
+   the one form `dao.jing/canonical-bytes` encodes alike on every host.
+
+   Collections are rebuilt (lists become vectors, metadata other than reader
+   position keys is refused `:metadata`), so the answer shares no mutable or
+   lazy structure with v. Refused, with an `ex-info` whose data carries
+   `:dao.postgraphics/refusal` and the `:path` of the offender:
+   `:unsafe-integer`, `:nonfinite`, `:unsupported-number`,
+   `:duplicate-key`, `:duplicate-element`, `:metadata`, `:writable-value`
+   (a host byte array), `:unsupported-value` (a symbol, function or record)."
+  [v]
+  (try
+    (norm v nil)
+    (catch #?(:cljd Object :clj Throwable :cljs :default) e
+      (if (and (refusal-reason e) (nil? (:path (ex-data e))))
+        (norm v [])
+        (throw e)))))
+
+
+(defn canonical-bytes
+  "The canonical CBOR bytes of v after normalization: the exact bytes
+   content hashing digests."
+  [v]
+  (jing/canonical-bytes (norm v nil)))
+
+
+(defn digest
+  "The BLAKE3-256 lowercase hex digest of v's canonical bytes."
+  [v]
+  (jing/blake3-bytes (canonical-bytes v)))
+
+
+(defn address
+  "The content address of v: `:segment/blake3-<hex>`, minted from
+   `dao.jing/canonical-bytes` with the registry's default algorithm."
+  [v]
+  (jing/segment-key (norm v nil)))
+
+
+(defn content-address?
+       (<= height (quot max-pixels width))))
+
+
+;; =============================================================================
+;; Runtime Texture & Field Binding Validation (P1-3, §1.4)
+;; =============================================================================
+
+(defn- validate-texture-level
+  [level path]
+  (if-not (plain-map? level)
+    (refuse :invalid-texture path "Texture level must be a plain map")
+    (let [w (:width level)
+          h (:height level)
+          buf (if (contains? level :rgba) (:rgba level) (:data level))
+          buf-len (shade/texel-buffer-length buf)]
+      (cond
+        (not (overflow-safe-area-ok? w h max-texture-pixels))
+        (refuse :invalid-texture path
+                "Texture requires positive integer :width and :height within texture pixel budget")
+
+        (nil? buf-len)
+   record unverified; rejects raw WGSL or `yang.wgsl` EDN."
+  [source opts]
+  (cond
+    (untrusted-wgsl-input? source)
+    (refuse :untrusted-input [:source]
+            "Raw WGSL and yang.wgsl EDN are prohibited on portable software shader paths")
+
+    (not (plain-map? source))
+    (refuse :untrusted-input [:source]
+            "Shader source must be a plain UAST definition or admitted record map")
+
+    (some? (bounded-value-check source))
+    (refuse :untrusted-input [:source]
+            "Shader source exceeds structural bounds or contains unsupported sorted collection")
+
+    ;; Case 1: Peer-supplied or locally produced admitted record — MUST verify & re-admit!
+    (contains? source :status)
+    (let [{:keys [status graph key]} source]
+      (cond
+        (not= :admitted status)
+        (refuse :unverified-admission [:source]
+                "Refused or non-admitted shader record cannot execute")
+
+        (not (and (plain-map? graph)
+                  (plain-map? key)
+                  (= allowed-admitted-key-keys (set (keys key)))
+                  (every? allowed-graph-keys (keys graph))))
+        (refuse :unverified-admission [:source]
+                "Admitted record envelope or key shape is invalid")
+
+        :else
+        (let [graph-addr (safe-world-address graph)
+              norm-key-consts (safe-world-normalize (:constants key))
+              norm-graph-consts (when (and (vector? (get graph :constants []))
+                                           (every? plain-map? (get graph :constants [])))
+                                  (safe-world-normalize (uast/constants-of (get graph :constants []))))
+362:  "Sample a single mip level {:rgba [r g b a …] :width w :height h} at UV
+363:   (u, v) with :wrap/:filter.  :rgba holds 0–255 byte values; returns
+393:  "Sample a texture at UV (u, v).  opts: :wrap :filter :mip-level :levels.
+394:   When :levels (a vector of {:rgba :width :height} mip levels, finest first)
+396:   levels; otherwise sample the base {:rgba :width :height} at level 0.  :rgba
+446:   successively halved mip levels, each {:rgba <bytes> :width :height}.
+450:  (loop [levels [{:rgba rgba, :width (int width), :height (int height)}]]
+451:    (let [{prev :rgba, pw :width, ph :height} (peek levels)
+486:          (recur (conj levels {:rgba out, :width nw, :height nh})))))))
+585:   `:filter` (`:linear`, `:nearest`), and trilinear `:levels` / `:mip-level`.
+614:   for a validated texture descriptor `{:rgba :width :height :wrap? :filter? :levels?}`.
+625:         mip-levels (or levels (:levels texture))]
+630:                                             :levels mip-levels
+717:                                      :levels (:levels tex-source),
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e "(require '"'yang.postgraphics.software-test) (in-ns 'yang.postgraphics.software-test) (doseq [d [(with-meta heat-ramp-def {:probe true}) (assoc (uast/admit heat-ramp-def) uast/definition-key :probe/other)]] (let [p (software/prepare-visual-program d) a (:graph-addr p) s (assoc (:source-derivation p) (uast/derivation-keys :source-ast) a)] (prn (try (world/address d) (catch Throwable e :no-address)) (select-keys p [:status :reason]) (= a (get (:source-derivation p) (uast/derivation-keys :source-ast))) (select-keys (software/prepare-visual-program d {:source-derivation s :parent (world/address s)}) [:status :reason]) (select-keys (software/evaluate-visual-pixel p {:params {:sim/heat 0.5}}) [:status :reason]))))\"" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 2664ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x7c9ecd9e "yang.postgraphics.software-test"]
+:no-address {:status :refused, :reason :admission-refused} true {:status :refused, :reason :admission-refused} {:status :refused, :reason :unverified-admission}
+:segment/blake3-a0893cd135b96e49e9f2326f6fb305738abdc9fcd912f89ea4662cb88f000cba {:status :ok} false {:status :ok} {:status :refused, :reason :invalid-derivation}
+
+codex
+The focused CLJ suite passed all 411 assertions. I also found a related reuse failure when the admitted record itself supplies the definition ID. I’ll check that case against the explicit option and the default before signing off.
+exec
+/bin/zsh -lc "sed -n '955,990p' src/cljc/yang/postgraphics/software.cljc; sed -n '38,45p' src/cljc/dao/postgraphics/uast.cljc; rg -n 'definition-id|definition-key|re-admitted' test/yang/postgraphics/software_test.cljc src/cljc/yang/postgraphics/wgpu/uast.cljc | head -25" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+      (let [data (ex-data e)]
+        (if-let [reason (:dao.postgraphics/refusal data)]
+          {:status :refused
+           :reason reason
+           :path (:path data)
+           :detail (:detail data)
+           :diagnostics [(diag reason (or (:path data) [])
+                               (str "Software UAST evaluation refused: " (name reason))
+                               (:detail data))]}
+          (throw e))))))
+
+
+;; =============================================================================
+;; Visual Reference Profile (`:profile/visual`) — Prepare, Pixel, Surface, Compute
+;; =============================================================================
+
+(defn prepare-visual-program
+  "Locally re-admit, govern, and pre-flight a UAST shader for `:profile/visual`
+   software execution. Refuses `:profile/exact-f32`, untrusted WGSL/EDN,
+   tampered admissions, unapproved pins, invalid transfer/realization/option
+   shapes, and derivative-bearing or implicit-LOD shaders BEFORE any execution
+   or frame buffer allocation. Emits Stage-1 + Stage-2 software derivation
+   provenance (backend `:software`, NO `:wgsl-hash`)."
+  ([source] (prepare-visual-program source {}))
+  ([source opts]
+   (let [opts (if (nil? opts) {} opts)
+         opt-check (validate-options opts [:opts])]
+     (if (not= :ok (:status opt-check))
+       opt-check
+       (let [adm-res (verify-local-admission source opts)]
+         (if (not= :ok (:status adm-res))
+           adm-res
+           (let [{:keys [admitted graph graph-addr source-ast-addr source-definition limits]} adm-res
+                 expected-stage (:expected-stage opts)
+                 approved (:approved opts)
+                 manifest (get opts :manifest default-software-manifest)
+
+
+(def definition-key
+  "The key a model definition carries its identity under."
+  :dao.postgraphics.model/definition)
+
+
+(def stages
+test/yang/postgraphics/software_test.cljc:1498:  (testing "P2-4 R4: Preparing an admitted record with :definition-id preserves it across evaluation reuse"
+test/yang/postgraphics/software_test.cljc:1500:          prep (software/prepare-visual-program adm {:definition-id :probe/other})
+src/cljc/yang/postgraphics/wgpu/uast.cljc:5:   Repository Layer 3 (v11 Layer 2): lowers locally re-admitted
+src/cljc/yang/postgraphics/wgpu/uast.cljc:1068:   uses ONLY the locally re-admitted canonical graph while restoring original
+src/cljc/yang/postgraphics/wgpu/uast.cljc:1145:   Always returns the locally re-admitted canonical graph and locally
+src/cljc/yang/postgraphics/wgpu/uast.cljc:1154:            "Untrusted input; only locally re-admitted UAST graphs may be lowered")
+src/cljc/yang/postgraphics/wgpu/uast.cljc:1274:                           :re-admitted re})))))))))))))
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e "(require '"'yang.postgraphics.software-test) (in-ns 'yang.postgraphics.software-test) (let [a (uast/admit heat-ramp-def) b (assoc a uast/definition-key :probe/other) o {:definition-id :probe/other}] (doseq [[d opts] [[a {}] [a o] [b {}] [b o]]] (let [p (software/prepare-visual-program d opts) r (software/evaluate-visual-pixel p {:params {:sim/heat 0.5}})] (prn (:status p) (get-in p [:prepared-opts :definition-id]) (select-keys r [:status :reason :path :detail]) (= (:derivation p) (:derivation r))))))\"" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 3390ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x276af32d "yang.postgraphics.software-test"]
+:ok nil {:status :ok} true
+:ok :probe/other {:status :ok} true
+:ok nil {:status :refused, :reason :invalid-derivation} false
+:ok :probe/other {:status :ok} true
+
+codex
+## R4 sign-off review
+
+One remaining P2 defect prevents unconditional approval.
+
+| Finding | Status |
+|---|---|
+| P1-1 — Prepared provenance and stage governance | Resolved |
+| P1-3 — Integral RGBA8 bytes and compatible mip formats | Resolved |
+| P2-4 — Strict source identity and prepared reuse | Partial |
+
+### P2-4 — Admitted-record identity can still be lost
+
+[software.cljc:581–583](src/cljc/yang/postgraphics/software.cljc#L581) · [software.cljc:1026–1030](src/cljc/yang/postgraphics/software.cljc#L1026)
+
+The explicit `:definition-id` option now survives reuse, and the raw-definition graph-address substitution is correctly refused.
+
+However, independent CLJ probes confirmed another accepted identity path fails:
+
+```clojure
+(let [adm (assoc (uast/admit heat-ramp-def)
+                 uast/definition-key :probe/other)
+      prep (software/prepare-visual-program adm)]
+  (software/evaluate-visual-pixel
+    prep {:params {:sim/heat 0.5}}))
+```
+
+Preparation returns `:ok`. Immediate evaluation returns `:invalid-derivation`.
+
+The evaluator derives the effective identity from the admitted record but preserves only explicitly supplied options. Persist the resolved identity in `:prepared-opts` and add a regression test alongside [software_test.cljc:1498](test/yang/postgraphics/software_test.cljc#L1498).
+
+### Verification
+
+- Independently reran CLJ software tests — **17 tests, 411 assertions, zero failures or errors**.
+- Confirmed default and explicit-option admitted-record reuse both succeed.
+- Accepted the supplied four-runtime and clj-kondo results.
+- No files modified.
+
+**P3 — External GPU harness scope.** Native WebGPU, Chrome WebGPU, and software empirical parity under [WGSL §10](docs/design/yang.postgraphics.wgsl.md#L481) remains outside this focused review. This is nonblocking for code review.
+
+**VERDICT: CHANGES REQUESTED**
+tokens used
+27,907
+## R4 sign-off review
+
+One remaining P2 defect prevents unconditional approval.
+
+| Finding | Status |
+|---|---|
+| P1-1 — Prepared provenance and stage governance | Resolved |
+| P1-3 — Integral RGBA8 bytes and compatible mip formats | Resolved |
+| P2-4 — Strict source identity and prepared reuse | Partial |
+
+### P2-4 — Admitted-record identity can still be lost
+
+[software.cljc:581–583](src/cljc/yang/postgraphics/software.cljc#L581) · [software.cljc:1026–1030](src/cljc/yang/postgraphics/software.cljc#L1026)
+
+The explicit `:definition-id` option now survives reuse, and the raw-definition graph-address substitution is correctly refused.
+
+However, independent CLJ probes confirmed another accepted identity path fails:
+
+```clojure
+(let [adm (assoc (uast/admit heat-ramp-def)
+                 uast/definition-key :probe/other)
+      prep (software/prepare-visual-program adm)]
+  (software/evaluate-visual-pixel
+    prep {:params {:sim/heat 0.5}}))
+```
+
+Preparation returns `:ok`. Immediate evaluation returns `:invalid-derivation`.
+
+The evaluator derives the effective identity from the admitted record but preserves only explicitly supplied options. Persist the resolved identity in `:prepared-opts` and add a regression test alongside [software_test.cljc:1498](test/yang/postgraphics/software_test.cljc#L1498).
+
+### Verification
+
+- Independently reran CLJ software tests — **17 tests, 411 assertions, zero failures or errors**.
+- Confirmed default and explicit-option admitted-record reuse both succeed.
+- Accepted the supplied four-runtime and clj-kondo results.
+- No files modified.
+
+**P3 — External GPU harness scope.** Native WebGPU, Chrome WebGPU, and software empirical parity under [WGSL §10](docs/design/yang.postgraphics.wgsl.md#L481) remains outside this focused review. This is nonblocking for code review.
+
+**VERDICT: CHANGES REQUESTED**

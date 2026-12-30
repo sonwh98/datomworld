@@ -1,0 +1,679 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-4
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c71a-bafd-7942-ac2e-d6dca0467f5f
+--------
+user
+Perform a focused read-only R5 final sign-off check of branch feat/wgsl-4-software-eval in /Users/sto/workspace/datomworld-wgsl-4. Read /Users/sto/workspace/datomworld-wgsl-4/collab/dao-postgraphics/1798637300000-reviewer-wgsl-4-r4.gpt-6.3-astra.findings.md and verify that the single remaining P2-4 admitted-record uast/definition-key persistence fix in src/cljc/yang/postgraphics/software.cljc and its regression test in test/yang/postgraphics/software_test.cljc completely close P2-4 with zero regressions. All 4 runtimes (CLJ 118/2760, Jolt 17/415, CLJS 16/403, CLJD 16/16) and clj-kondo (0/0) are already verified green. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll read the R4 finding, trace the persistence fix through the evaluator, and check the regression test against the original failure. I’ll keep the review read-only and use the green runtime and lint results you provided.
+exec
+/bin/zsh -lc "pwd; git status --short --branch; git log -4 --oneline; cat collab/dao-postgraphics/1798637300000-reviewer-wgsl-4-r4.gpt-6.3-astra.findings.md; rg -n '"'^#|reviewer'"' docs/design/datom.world.md | head -90" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 6817ms:
+/Users/sto/workspace/datomworld-wgsl-4
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-68aH1mZx' (errno=Operation not permitted)
+2026-12-30 20:19:17.884 xcodebuild[90592:60921192]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:19:18.184 xcodebuild[90592:60921190] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-1URoMbhk' (errno=Operation not permitted)
+2026-12-30 20:19:19.027 xcodebuild[90658:60921331]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:19:19.204 xcodebuild[90658:60921330] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-4-software-eval
+ M src/cljc/yang/postgraphics/software.cljc
+ M src/cljc/yang/postgraphics/wgpu/scene.cljc
+ M test/yang/postgraphics/dependency_test.clj
+?? collab/dao-postgraphics/1798633800000-graphics-engineer-wgsl-4-software-eval.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798633800000-graphics-engineer-wgsl-4-software-eval.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798633800000-graphics-engineer-wgsl-4-software-eval.prompt.md
+?? collab/dao-postgraphics/1798634800000-reviewer-wgsl-4-software-eval.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798634800000-reviewer-wgsl-4-software-eval.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798634800000-reviewer-wgsl-4-software-eval.prompt.md
+?? collab/dao-postgraphics/1798635300000-graphics-engineer-wgsl-4-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798635300000-graphics-engineer-wgsl-4-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798635700000-reviewer-wgsl-4-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798635700000-reviewer-wgsl-4-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798636100000-graphics-engineer-wgsl-4-r3.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798636100000-graphics-engineer-wgsl-4-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798636600000-reviewer-wgsl-4-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798636600000-reviewer-wgsl-4-r3.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798636900000-graphics-engineer-wgsl-4-r4.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798637300000-reviewer-wgsl-4-r4.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798637300000-reviewer-wgsl-4-r4.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798637500000-graphics-engineer-wgsl-4-r5.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798637800000-reviewer-wgsl-4-r5.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798637800000-reviewer-wgsl-4-r5.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/shade.cljc
+?? test/yang/postgraphics/software_test.cljc
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-nlCid9PJ' (errno=Operation not permitted)
+2026-12-30 20:19:20.946 xcodebuild[90665:60921436]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:19:21.136 xcodebuild[90665:60921435] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-RRunzKJq' (errno=Operation not permitted)
+2026-12-30 20:19:21.838 xcodebuild[90668:60921452]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 20:19:22.078 xcodebuild[90668:60921450] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+3940cdbea Merge branch 'feat/wgsl-3-uast-lowering' (wgsl-3)
+358fcc4cb docs(collab): archive wgsl-3 implementation and Codex R1-R5 sign-off artifacts
+ad655bc35 feat(yang.postgraphics.wgpu): add pure uast-to-wgsl lowering and consolidate specialize (wgsl-3)
+228e29d05 merge: fix/star-driver-cljd-compile — dao.star.signals JVM-only JSON require selected by the cljd reader (:clj is active on Dart) remapped to absent cljd.data.json, killing compile silently; explicit empty :cljd splicing branch excludes it on Dart, dart:convert path unchanged (countersigned: fresh-clone cljd compile of dao.star.driver-peer-test rc=0 on shiva; delegate ran direct compile + 2 fresh dart runs + full 374-ns bundle compile + JVM test + kondo)
+## R4 sign-off review
+
+One remaining P2 defect prevents unconditional approval.
+
+| Finding | Status |
+|---|---|
+| P1-1 — Prepared provenance and stage governance | Resolved |
+| P1-3 — Integral RGBA8 bytes and compatible mip formats | Resolved |
+| P2-4 — Strict source identity and prepared reuse | Partial |
+
+### P2-4 — Admitted-record identity can still be lost
+
+[software.cljc:581–583](src/cljc/yang/postgraphics/software.cljc#L581) · [software.cljc:1026–1030](src/cljc/yang/postgraphics/software.cljc#L1026)
+
+The explicit `:definition-id` option now survives reuse, and the raw-definition graph-address substitution is correctly refused.
+
+However, independent CLJ probes confirmed another accepted identity path fails:
+
+```clojure
+(let [adm (assoc (uast/admit heat-ramp-def)
+                 uast/definition-key :probe/other)
+      prep (software/prepare-visual-program adm)]
+  (software/evaluate-visual-pixel
+    prep {:params {:sim/heat 0.5}}))
+```
+
+Preparation returns `:ok`. Immediate evaluation returns `:invalid-derivation`.
+
+The evaluator derives the effective identity from the admitted record but preserves only explicitly supplied options. Persist the resolved identity in `:prepared-opts` and add a regression test alongside [software_test.cljc:1498](test/yang/postgraphics/software_test.cljc#L1498).
+
+### Verification
+
+- Independently reran CLJ software tests — **17 tests, 411 assertions, zero failures or errors**.
+- Confirmed default and explicit-option admitted-record reuse both succeed.
+- Accepted the supplied four-runtime and clj-kondo results.
+- No files modified.
+
+**P3 — External GPU harness scope.** Native WebGPU, Chrome WebGPU, and software empirical parity under [WGSL §10](docs/design/yang.postgraphics.wgsl.md#L481) remains outside this focused review. This is nonblocking for code review.
+
+**VERDICT: CHANGES REQUESTED**5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "sed -n '112,165p' docs/design/datom.world.md; rg -n 'definition-key|definition-id|prepared-opts|derivation|prepare-visual-program' src/cljc/yang/postgraphics/software.cljc; sed -n '1460,1555p' test/yang/postgraphics/software_test.cljc" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+18:   - Two-stage software derivation provenance (`uast/target-lowering-record`
+83:  [:limits :approved :manifest :policy :parent :source-derivation :lowering
+305:    (refuse :invalid-derivation (conj path :lowering)
+310:    (refuse :invalid-derivation (conj path :policy)
+315:    (refuse :invalid-derivation (conj path :parent)
+318:    (and (contains? opts :source-derivation) (some? (:source-derivation opts))
+319:         (not (plain-map? (:source-derivation opts))))
+320:    (refuse :invalid-derivation (conj path :source-derivation)
+321:            ":source-derivation must be a plain map")
+325:    (refuse :invalid-derivation (conj path :frontend)
+333:    (and (contains? opts :definition-id) (some? (:definition-id opts))
+334:         (not (qualified-keyword? (:definition-id opts))))
+335:    (refuse :invalid-options (conj path :definition-id)
+336:            ":definition-id must be a qualified keyword")
+581:              def-id (or (get opts :definition-id)
+582:                         (get source uast/definition-key)
+585:                            uast/definition-key def-id
+616:             :definition-id def-id
+620:    (contains? source uast/definition-key)
+767:(defn- build-derivation-records
+770:   derivation records verified via `uast/derivation-record?` (§5.2).
+772:   - Refuses an unverified `:parent` without a matching `:source-derivation`
+773:     and verifies `(= (:parent opts) (world/address source-derivation))` (P2-4).
+778:     verifies `(= caller-policy (:dao.postgraphics.derivation/policy source-deriv))`
+807:            has-source-deriv? (and (contains? opts :source-derivation) (some? (:source-derivation opts)))
+810:          (refuse :invalid-derivation [:opts :parent]
+811:                  "Unverified :parent address requires a matching Stage-1 :source-derivation record")
+814:                  (:source-derivation opts)
+822:                frontend-id (:id (get source-deriv (uast/derivation-keys :frontend)))
+823:                src-ast (get source-deriv (uast/derivation-keys :source-ast))
+824:                src-policy (get source-deriv (uast/derivation-keys :policy))]
+826:              (not (uast/derivation-record? source-deriv))
+827:              (refuse :invalid-derivation [:opts :source-derivation]
+828:                      "Stage-1 source-admission derivation record failed schema validation")
+830:              (not= :source-admission (get source-deriv (uast/derivation-keys :kind)))
+831:              (refuse :invalid-derivation [:opts :source-derivation]
+834:              (not= graph-addr (get source-deriv (uast/derivation-keys :restricted)))
+835:              (refuse :invalid-derivation [:opts :source-derivation]
+842:              (refuse :invalid-derivation [:opts :source-derivation]
+847:                      "Caller :policy does not match Stage-1 :source-derivation policy"
+851:              (refuse :invalid-derivation [:opts :lowering]
+855:              (refuse :invalid-derivation [:opts :source-derivation]
+859:              (refuse :invalid-derivation [:opts :parent]
+860:                      ":parent address does not match Stage-1 :source-derivation content address")
+868:                (if-not (and (uast/derivation-record? target-deriv)
+869:                             (not (contains? target-deriv (uast/derivation-keys :wgsl-hash))))
+870:                  (refuse :invalid-derivation [:derivation]
+871:                          "Stage-2 software derivation record failed validation")
+874:                   :source-derivation source-deriv
+875:                   :derivation target-deriv})))))))))
+972:(defn prepare-visual-program
+977:   or frame buffer allocation. Emits Stage-1 + Stage-2 software derivation
+979:  ([source] (prepare-visual-program source {}))
+988:           (let [{:keys [admitted graph graph-addr source-ast-addr source-definition definition-id limits]} adm-res
+1013:               (let [prov (build-derivation-records admitted graph-addr source-ast-addr
+1026:                            :prepared-opts (cond-> (select-keys opts [:manifest :approved :lowering :entry
+1030:                                                                      :parent :source-derivation :frontend :policy
+1031:                                                                      :definition-id])
+1032:                                             (some? definition-id)
+1033:                                             (assoc :definition-id definition-id))
+1035:                            :source-derivation (:source-derivation prov)
+1036:                            :derivation (:derivation prov)}
+1073:  "Remove nil-valued entries from a map so explicit `{:source-derivation nil}`
+1086:   `:prepared-opts`, re-verifies `:source-definition` when present so direct-EDN
+1088:   Stage-1 `:source-derivation` against nil overrides, and enforces explicit
+1099:        (let [prep-opts (:prepared-opts source)
+1100:              prep-check (if (contains? source :prepared-opts)
+1101:                           (validate-options prep-opts [:source :prepared-opts])
+1103:              src-deriv (:source-derivation source)
+1111:            (refuse :invalid-derivation [:source :source-derivation]
+1112:                    "Prepared program :source-derivation must be a plain map")
+1125:                                        (not (contains? caller-clean :source-derivation)))
+1126:                                   (assoc :source-derivation src-deriv))
+1131:                  res (prepare-visual-program adm-target merged-opts)]
+1139:        (prepare-visual-program source (dissoc opts :apply-output-transfer?))))))
+1146:   Stage-1 `:source-derivation`), validates runtime texture and field bindings,
+1150:   returns Stage-2 software derivation provenance (without `:wgsl-hash`)."
+1161:                         specialization-key derivation source-derivation]} prep
+1185:                      :derivation derivation
+1186:                      :source-derivation source-derivation})))))))))))
+1251:                                                     :parent :source-derivation :frontend
+1325:      `:approved`, `:manifest`, `:policy`, `:parent`, `:source-derivation`,
+1490:                        :derivations (vec (keep #(get-in % [:prep :derivation]) layers'))
+1491:                        :source-derivations (vec (keep #(get-in % [:prep :source-derivation]) layers'))}))))))))))))
+1536:                             specialization-key derivation source-derivation]} prep
+1631:                            :derivation derivation
+1632:                            :source-derivation source-derivation}))))))))))))))
+    (let [prep (software/prepare-visual-program heat-ramp-def)
+          forged-src (assoc (:source-derivation prep)
+                            (uast/derivation-keys :source-ast)
+                            (world/address {:forged :unrelated-source}))
+          forged-parent (world/address forged-src)
+          res-raw (software/prepare-visual-program
+                    heat-ramp-def
+                    {:source-derivation forged-src
+                     :parent forged-parent})
+          res-prep (software/evaluate-visual-pixel
+                     (assoc prep :source-derivation forged-src)
+                     {:params {:sim/heat 0.5}})]
+      (is (= :refused (:status res-raw)))
+      (is (= :invalid-derivation (:reason res-raw)))
+      (is (= :refused (:status res-prep)))
+      (is (= :invalid-derivation (:reason res-prep)))))
+
+  (testing "P2-4 R4: Raw definition refuses replacing :source-ast with distinct normalized graph address"
+    (let [prep (software/prepare-visual-program heat-ramp-def)
+          graph-addr (:graph-addr prep)
+          raw-addr (world/address heat-ramp-def)
+          swapped-src (assoc (:source-derivation prep)
+                             (uast/derivation-keys :source-ast)
+                             graph-addr)
+          swapped-parent (world/address swapped-src)
+          res-raw (software/prepare-visual-program
+                    heat-ramp-def
+                    {:source-derivation swapped-src
+                     :parent swapped-parent})
+          res-prep (software/evaluate-visual-pixel
+                     (assoc prep :source-derivation swapped-src)
+                     {:params {:sim/heat 0.5}})]
+      (is (not= raw-addr graph-addr))
+      (is (= :refused (:status res-raw)))
+      (is (= :invalid-derivation (:reason res-raw)))
+      (is (= :refused (:status res-prep)))
+      (is (= :invalid-derivation (:reason res-prep)))))
+
+  (testing "P2-4 R4/R5: Preparing an admitted record with :definition-id or uast/definition-key preserves it across evaluation reuse"
+    (let [adm (uast/admit heat-ramp-def)
+          prep-opt (software/prepare-visual-program adm {:definition-id :probe/other})
+          eval-opt (software/evaluate-visual-pixel prep-opt {:params {:sim/heat 0.5}})
+          adm-tagged (assoc adm uast/definition-key :probe/other)
+          prep-tagged (software/prepare-visual-program adm-tagged)
+          eval-tagged (software/evaluate-visual-pixel prep-tagged {:params {:sim/heat 0.5}})]
+      (is (= :ok (:status prep-opt)))
+      (is (= :ok (:status eval-opt)))
+      (is (= (:source-derivation prep-opt) (:source-derivation eval-opt)))
+      (is (= (:derivation prep-opt) (:derivation eval-opt)))
+      (is (= :ok (:status prep-tagged)))
+      (is (= :ok (:status eval-tagged)))
+      (is (= (:source-derivation prep-tagged) (:source-derivation eval-tagged)))
+      (is (= (:derivation prep-tagged) (:derivation eval-tagged))))))
+
+
+(deftest exact-simulation-kernel-refusal-and-honest-cpu-backend-p2-5
+  (let [initial [1.0 12.0 25.5 -4.0 99.9 20.0 0.05 -15.0]]
+    (testing "Unsupported kernel (anything other than :hash/advect) returns :unsupported-kernel"
+      (let [res-other (software/run-exact-simulation
+                        (assoc-in exact-advect-stage [:kernel :definition] :hash/other)
+                        initial
+                        {:ticks [{:tick 1 :wind [0.0 0.0 0.0 0.0]}]})
+            res-nil (software/run-exact-simulation
+                      (dissoc exact-advect-stage :kernel)
+                      initial
+                      {:ticks []})]
+        (is (= :refused (:status res-other)))
+        (is (= :unsupported-kernel (:reason res-other)))
+        (is (= :refused (:status res-nil)))
+        (is (= :unsupported-kernel (:reason res-nil)))))
+
+    (testing "CPU execution never claims :backend :wgpu or :exact-gpu-verified even when GPU capabilities are passed"
+      (let [res (software/run-exact-simulation
+                  exact-advect-stage
+                  initial
+                  {:capabilities {:wgpu-available? true :exact-f32-parity? true}
+                   :ticks [{:tick 1 :wind [0.5 -0.25 1.0 0.0]}]})]
+        (is (= :ok (:status res)))
+        (is (= :cpu (:backend res)))
+        (is (= :cpu (get-in res [:state :backend])))
+        (is (not= :exact-gpu-verified (:backend-selection-reason res)))
+        (is (= :software-cpu-runner (:backend-selection-reason res)))))))
+
+
+(deftest bounded-options-and-overflow-safe-surface-dimensions-p2-6
+  (testing "Malformed :prepared-opts {:features 42} returns structured refusal (never IllegalArgumentException)"
+    (let [adm (uast/admit heat-ramp-def)
+          bad-prep {:status :ok
+                    :profile :profile/visual
+                    :admitted adm
+                    :prepared-opts {:features 42}}
+          res-prep (software/evaluate-visual-pixel bad-prep {:params {:sim/heat 0.5}})
+          res-direct (software/prepare-visual-program heat-ramp-def {:features 42})]
+      (is (= :refused (:status res-prep)))
+      (is (= :invalid-options (:reason res-prep)))
+      (is (= :refused (:status res-direct)))
+
+exec
+/bin/zsh -lc "sed -n '562,658p;812,845p;1014,1040p;1094,1140p' src/cljc/yang/postgraphics/software.cljc; rg -n 'definition-key|defn admit' src/cljc/yang/postgraphics/uast.cljc; ls .cpcache | head; which java" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+    (let [{:keys [status graph key]} source]
+      (cond
+        (not= :admitted status)
+        (refuse :unverified-admission [:source]
+                "Refused or non-admitted shader record cannot execute")
+
+        (not (and (plain-map? graph)
+                  (plain-map? key)
+                  (= allowed-admitted-key-keys (set (keys key)))
+                  (every? allowed-graph-keys (keys graph))))
+        (refuse :unverified-admission [:source]
+                "Admitted record envelope or key shape is invalid")
+
+        :else
+        (let [graph-addr (safe-world-address graph)
+              norm-key-consts (safe-world-normalize (:constants key))
+              norm-graph-consts (when (and (vector? (get graph :constants []))
+                                           (every? plain-map? (get graph :constants [])))
+                                  (safe-world-normalize (uast/constants-of (get graph :constants []))))
+              def-id (or (get opts :definition-id)
+                         (get source uast/definition-key)
+                         :software/re-admitted)
+              re-def (assoc graph
+                            uast/definition-key def-id
+                            :version uast/version)
+              admit-opts (cond-> {}
+                           (contains? opts :stage) (assoc :stage (:stage opts))
+                           (contains? opts :limits) (assoc :limits (:limits opts)))
+              local-adm (uast/admit re-def admit-opts)]
+          (cond
+            (or (nil? graph-addr)
+                (not= (:graph key) graph-addr)
+                (not= (:stage graph) (:stage key))
+                (= ::invalid norm-key-consts)
+                (not= norm-key-consts norm-graph-consts))
+            (refuse :unverified-admission [:source :key]
+                    "Admitted record digest, stage, or constants do not match graph content")
+
+            (not= :admitted (:status local-adm))
+            (refuse :unverified-admission [:source :graph]
+                    "Local re-admission refused supplied graph"
+                    {:admission-diagnostics (:diagnostics local-adm)})
+
+            (or (not= (get-in local-adm [:key :graph]) graph-addr)
+                (not= (:uniformity key) (get-in local-adm [:key :uniformity])))
+            (refuse :unverified-admission [:source :key]
+                    "Admitted record uniformity or normalized graph digest does not match local re-admission")
+
+            :else
+            {:status :ok
+             :admitted local-adm
+             :graph (:graph local-adm)
+             :graph-addr (get-in local-adm [:key :graph])
+             :source-ast-addr (or (safe-world-address re-def) graph-addr)
+             :definition-id def-id
+             :limits (:limits local-adm)}))))
+
+    ;; Case 2: Raw model definition map — admit locally.
+    (contains? source uast/definition-key)
+    (let [admit-opts (cond-> {}
+                       (contains? opts :stage) (assoc :stage (:stage opts))
+                       (contains? opts :limits) (assoc :limits (:limits opts)))
+          local-adm (uast/admit source admit-opts)]
+      (if (not= :admitted (:status local-adm))
+        (refuse :admission-refused [:source]
+                "Local UAST admission refused shader definition"
+                {:admission-diagnostics (:diagnostics local-adm)})
+        {:status :ok
+         :admitted local-adm
+         :graph (:graph local-adm)
+         :graph-addr (get-in local-adm [:key :graph])
+         :source-ast-addr (or (safe-world-address source)
+                              (get-in local-adm [:key :graph]))
+         :source-definition source
+         :limits (:limits local-adm)}))
+
+    :else
+    (refuse :untrusted-input [:source]
+            "Shader source must carry :dao.postgraphics.model/definition or be an admitted UAST record")))
+
+
+(defn- find-derivative-in-expr
+  "Walk a UAST expression statically looking for `:dpdx`, `:dpdy`, `:fwidth`,
+   or implicit-LOD `:sample` (sample without `:lod`). Returns a diagnostic map
+   on the first offending node, or nil when derivative-free."
+  [node path]
+  (when (map? node)
+    (case (:type node)
+      :call
+      (if (contains? uast/derivative-ops (:op node))
+        (diag :derivative-unevaluable path
+              (str "Implicit derivative operator " (name (:op node))
+                   " is unevaluable on CPU software profile")
+              {:op (:op node)})
+        (some (fn [[i arg]]
+                (find-derivative-in-expr arg (conj path :args i)))
+              (map-indexed vector (:args node))))
+          (let [source-deriv
+                (if has-source-deriv?
+                  (:source-derivation opts)
+                  (uast/source-admission-record
+                    {:source-ast source-ast-addr
+                     :frontend (get opts :frontend {:id :direct-edn})
+                     :restricted graph-addr
+                     :policy (or (:policy opts) (policy-digest-for-limits limits))}))
+                computed-parent (safe-world-address source-deriv)
+                parent-addr (if has-parent? (:parent opts) computed-parent)
+                frontend-id (:id (get source-deriv (uast/derivation-keys :frontend)))
+                src-ast (get source-deriv (uast/derivation-keys :source-ast))
+                src-policy (get source-deriv (uast/derivation-keys :policy))]
+            (cond
+              (not (uast/derivation-record? source-deriv))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Stage-1 source-admission derivation record failed schema validation")
+
+              (not= :source-admission (get source-deriv (uast/derivation-keys :kind)))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Stage-1 provenance must have :source-admission kind")
+
+              (not= graph-addr (get source-deriv (uast/derivation-keys :restricted)))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Stage-1 provenance :restricted address does not match admitted graph")
+
+              (and (= :direct-edn frontend-id)
+                   (if has-raw-definition?
+                     (not= src-ast source-ast-addr)
+                     (not (contains? #{source-ast-addr graph-addr} src-ast))))
+              (refuse :invalid-derivation [:opts :source-derivation]
+                      "Direct-EDN Stage-1 :source-ast does not match actual canonical source address")
+
+              (and has-source-deriv? has-caller-policy? (not= (:policy opts) src-policy))
+                                                    (some? source-definition) limits
+                                                    (assoc opts :input-realizations (:realizations ir-res)))]
+                 (if (not= :ok (:status prov))
+                   prov
+                   (cond-> {:status :ok
+                            :profile visual-profile
+                            :admitted admitted
+                            :graph graph
+                            :graph-addr graph-addr
+                            :output-transfer (get opts :output-transfer :linear)
+                            :alpha-mode (get opts :alpha-mode :premultiplied)
+                            :input-realizations (:realizations ir-res)
+                            :prepared-opts (cond-> (select-keys opts [:manifest :approved :lowering :entry
+                                                                      :attribute-signature :features :limits
+                                                                      :stage :expected-stage :output-transfer
+                                                                      :alpha-mode :input-realizations
+                                                                      :parent :source-derivation :frontend :policy
+                                                                      :definition-id])
+                                             (some? definition-id)
+                                             (assoc :definition-id definition-id))
+                            :specialization-key (:specialization-key prov)
+                            :source-derivation (:source-derivation prov)
+                            :derivation (:derivation prov)}
+                     (some? source-definition)
+                     (assoc :source-definition source-definition))))))))))))
+
+
+      opt-check
+      (if (and (plain-map? source)
+               (= :ok (:status source))
+               (= visual-profile (:profile source))
+               (plain-map? (:admitted source)))
+        (let [prep-opts (:prepared-opts source)
+              prep-check (if (contains? source :prepared-opts)
+                           (validate-options prep-opts [:source :prepared-opts])
+                           {:status :ok})
+              src-deriv (:source-derivation source)
+              src-def (:source-definition source)
+              has-src-def? (contains? source :source-definition)]
+          (cond
+            (not= :ok (:status prep-check))
+            prep-check
+
+            (and (some? src-deriv) (not (plain-map? src-deriv)))
+            (refuse :invalid-derivation [:source :source-derivation]
+                    "Prepared program :source-derivation must be a plain map")
+
+            (and has-src-def? (some? src-def) (not (plain-map? src-def)))
+            (refuse :unverified-admission [:source :source-definition]
+                    "Prepared program :source-definition must be a plain map")
+
+            :else
+            (let [base-opts (strip-nil-vals
+                              (or prep-opts
+                                  (select-keys source [:output-transfer :alpha-mode :input-realizations])))
+                  caller-clean (strip-nil-vals (dissoc opts :apply-output-transfer?))
+                  preserved-base (cond-> base-opts
+                                   (and (some? src-deriv)
+                                        (not (contains? caller-clean :source-derivation)))
+                                   (assoc :source-derivation src-deriv))
+                  combined-limits (tighten-limits (:limits preserved-base) (:limits caller-clean))
+                  merged-opts (cond-> (merge preserved-base caller-clean)
+                                (some? combined-limits) (assoc :limits combined-limits))
+                  adm-target (if (some? src-def) src-def (:admitted source))
+                  res (prepare-visual-program adm-target merged-opts)]
+              (if (and (= :ok (:status res))
+                       (some? src-def)
+                       (not= (:graph-addr res)
+                             (safe-world-address (get-in source [:admitted :graph]))))
+                (refuse :unverified-admission [:source :source-definition]
+                        "Prepared program :source-definition does not match :admitted graph")
+                res))))
+        (prepare-visual-program source (dissoc opts :apply-output-transfer?))))))
+
+rg: src/cljc/yang/postgraphics/uast.cljc: IO error for operation on src/cljc/yang/postgraphics/uast.cljc: No such file or directory (os error 2)
+1736137140.basis
+1736137140.cp
+1736137140.main
+2276128749.basis
+2276128749.cp
+2410757473.basis
+2410757473.cp
+2410757473.main
+3246607206.basis
+3246607206.cp
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+
+exec
+/bin/zsh -lc "head -40 test/yang/postgraphics/software_test.cljc; rg 'definition-key|defn admit' "'$(rg --files src | grep '"'/uast.cljc"'$'"') | head -25; for f in .cpcache/*.cp; do echo "'$f; cut -c1-140 $f; done | head -20' in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 0ms:
+(ns yang.postgraphics.software-test
+  "Portable 4-runtime test suite (CLJ, CLJS, CLJD, Jolt) for `wgsl-4`:
+   neutral pure shade math (`yang.postgraphics.shade`), per-pixel software
+   UAST evaluation, linear-light compositing, dual CPU profiles
+   (`:profile/visual` vs `:profile/exact-f32`), pre-flight `:derivative-unevaluable`
+   refusal, Stage-2 software provenance (no `:wgsl-hash`), governance, and
+   `software/project` backwards compatibility."
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.engine :as engine]
+            [dao.postgraphics.uast :as uast]
+            [dao.postgraphics.world :as world]
+            [yang.postgraphics.shade :as shade]
+            [yang.postgraphics.software :as software]
+            #?@(:cljd []
+                :clj [[clojure.java.io :as io]
+                      [clojure.string :as str]])))
+
+
+;; =============================================================================
+;; Portable Helpers & Canonical UAST Fixtures (Self-Contained for 4 Runtimes)
+;; =============================================================================
+
+(defn- abs-d
+  [x]
+  (let [d (double x)]
+    (if (neg? d) (- d) d)))
+
+
+(defn- approx=
+  ([a b] (approx= a b 1.0e-5))
+  ([a b tol] (<= (abs-d (- (double a) (double b))) tol)))
+
+
+(defn- vec-approx=
+  ([xs ys] (vec-approx= xs ys 1.0e-5))
+  ([xs ys tol]
+   (and (= (count xs) (count ys))
+        (every? true? (map #(approx= %1 %2 tol) xs ys)))))
+
+
+src/cljc/dao/postgraphics/uast.cljc:(def definition-key
+src/cljc/dao/postgraphics/uast.cljc:(def ^:private definition-keys
+src/cljc/dao/postgraphics/uast.cljc:(def ^:private required-definition-keys
+src/cljc/dao/postgraphics/uast.cljc:(defn admit
+src/cljc/dao/postgraphics/uast.cljc:                  (get definition definition-key ::definition)
+src/cljc/dao/postgraphics/uast.cljc:       (refuse! :structural [] definition-key :definition-required definition))
+src/cljc/dao/postgraphics/uast.cljc:         (if (> (count definition) (+ (count definition-keys) 16))
+src/cljc/dao/postgraphics/uast.cljc:                    {:count (count definition) :limit (inc (count definition-keys))})
+src/cljc/dao/postgraphics/uast.cljc:             (when-not (or (= key definition-key) (contains? definition-keys key))
+src/cljc/dao/postgraphics/uast.cljc:               (refuse! :structural [key] key :definition-key-unknown key))))
+src/cljc/dao/postgraphics/uast.cljc:         (doseq [key required-definition-keys]
+src/cljc/dao/postgraphics/uast.cljc:         (rule :structural [definition-key] definition-key :address-required
+src/cljc/dao/postgraphics/uast.cljc:               (get definition definition-key)
+src/cljc/dao/postgraphics/uast.cljc:               (qualified-keyword? (get definition definition-key)))
+.cpcache/1736137140.cp
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2
+.cpcache/2276128749.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+.cpcache/2410757473.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+.cpcache/3246607206.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/3644903311.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/3936417337.cp
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/4183786633.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/868029096.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3246607206.cp)" clojure.main -e "(require '"'[yang.postgraphics.software-test :as t] '[yang.postgraphics.software :as s] '[dao.postgraphics.uast :as u]) (clojure.test/run-tests 'yang.postgraphics.software-test) (let [a (u/admit @#'t/heat-ramp-def) b (assoc a u/definition-key :probe/other) ev #(s/evaluate-visual-pixel % {:params {:sim/heat 0.5}})] (doseq [[x o] [[a {}] [b {}] [b {:definition-id :probe/override}]]] (let [p (s/prepare-visual-program x o) r (ev p)] (println (get-in p [:prepared-opts :definition-id]) (:status r) (= (:source-derivation p) (:source-derivation r)) (= (:derivation p) (:derivation r)) (:reason (ev (update p :prepared-opts dissoc :definition-id)))))))\"" in /Users/sto/workspace/datomworld-wgsl-4
+ succeeded in 3455ms:
+Loading initial Timbre config from: :default
+
+Testing yang.postgraphics.software-test
+
+Ran 17 tests containing 415 assertions.
+0 failures, 0 errors.
+{:test 17, :pass 415, :fail 0, :error 0, :type :summary}
+:software/re-admitted :ok true true nil
+:probe/other :ok true true :invalid-derivation
+:probe/override :ok true true :invalid-derivation
+
+codex
+## R5 final sign-off
+
+**P2-4 is fully resolved.** No regressions found within the focused review scope.
+
+- [software.cljc:1032–1033](src/cljc/yang/postgraphics/software.cljc#L1032) correctly persists the resolved definition identity in `:prepared-opts`.
+- [software_test.cljc:1498](test/yang/postgraphics/software_test.cljc#L1498) covers both explicit and admitted-record identities, verifying preservation of both derivation records across reuse.
+- Independent CLJ probes confirmed default identity, tagged identity, and explicit override precedence. Removing the persisted identity reproduced the original `:invalid-derivation` failure.
+
+**Independent verification:** CLJ software tests passed with 17 tests, 415 assertions, zero failures or errors. Accepted the supplied four-runtime and clj-kondo results.
+
+No files modified. No outstanding blocking findings.
+
+VERDICT: APPROVED
+tokens used
+15,121
+## R5 final sign-off
+
+**P2-4 is fully resolved.** No regressions found within the focused review scope.
+
+- [software.cljc:1032–1033](src/cljc/yang/postgraphics/software.cljc#L1032) correctly persists the resolved definition identity in `:prepared-opts`.
+- [software_test.cljc:1498](test/yang/postgraphics/software_test.cljc#L1498) covers both explicit and admitted-record identities, verifying preservation of both derivation records across reuse.
+- Independent CLJ probes confirmed default identity, tagged identity, and explicit override precedence. Removing the persisted identity reproduced the original `:invalid-derivation` failure.
+
+**Independent verification:** CLJ software tests passed with 17 tests, 415 assertions, zero failures or errors. Accepted the supplied four-runtime and clj-kondo results.
+
+No files modified. No outstanding blocking findings.
+
+VERDICT: APPROVED
