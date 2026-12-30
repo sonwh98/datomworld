@@ -3,14 +3,19 @@
    alpha coverage; no host tessellator, mutable cache, or I/O is involved.
    See dao.postgraphics.w3 r5 §§2.2–2.5."
   (:require [dao.host.bytes :as bytes]
+            [dao.host.text :as htext]
             [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.word :as word]
             [dao.stream.base64 :as base64]
             [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.uast :as uast]
             [dao.postgraphics.world :as world]
+            [yang.postgraphics.software :as software]
             [yang.postgraphics.wgpu.scene :as m]
             [yang.postgraphics.wgpu.shaders.draw2d :as shader]
-            [yang.postgraphics.wgpu.text :as text]))
+            [yang.postgraphics.wgpu.text :as text]
+            [yang.postgraphics.wgpu.uast :as wgpu-uast]))
 
 
 (def MIN_DASH_INTERVAL 1.0e-6)
@@ -2153,6 +2158,7 @@
   (into (node-layer1-requirements node)
         (cond-> #{}
           (= :rounded-rect shape-kind) (conj :ui/rounded-rect)
+          (world/semantic-paint? (:fill node)) (conj :paint/semantic)
           (profile/mandatory-isolation? node) (conj :ui/isolation)
           (:shadow node) (conj :ui/shadow)
           (:backdrop node) (conj :ui/backdrop)
@@ -2231,18 +2237,24 @@
   "Validate fill/stroke paint kinds BEFORE effect coverage so an unsupported
    paint kind always refuses `:unsupported-paint` ahead of any missing
    capability coverage. Answers a refusal result or nil. Mirrors
-   lower-fill-paint / lower-gradient / lower-stroke-paint kind support."
+   lower-fill-paint / lower-gradient / lower-semantic-fill / lower-stroke-paint
+   kind support."
   [node]
   (let [fill (:fill node)
         stroke (:stroke node)]
     (cond
-      (and (map? fill) (not (gradient-fill? fill)))
+      (and (map? fill)
+           (not (gradient-fill? fill))
+           (not (world/semantic-paint? fill)))
       (refuse-result :unsupported-paint {:fill fill})
 
       (and (some? fill) (not (map? fill)) (not (vector? fill)))
       (refuse-result :unsupported-paint {:fill fill})
 
-      (and (some? stroke) (not (map? stroke)))
+      (and (some? stroke)
+           (or (not (map? stroke))
+               (world/semantic-paint? stroke)
+               (world/semantic-paint? (:color stroke))))
       (refuse-result :unsupported-stroke {:stroke stroke})
 
       :else nil)))
@@ -2359,10 +2371,251 @@
                 (mapv (fn [[t c]] [t (scale-rgba-opacity c op)]) stops))))))
 
 
+(defn- untrusted-semantic-shader-def?
+  "True when a catalog entry attempts to smuggle raw WGSL, yang.wgsl EDN,
+   or an unverified pre-admitted `{:status :admitted ...}` record."
+  [raw-def]
+  (or (string? raw-def)
+      (and (vector? raw-def) (seq raw-def) (= :wgsl/module (first raw-def)))
+      (not (wgpu-uast/plain-map? raw-def))
+      (contains? raw-def :wgsl)
+      (contains? raw-def :wgsl-edn)
+      (contains? raw-def :status)))
+
+
+(defn- wgpu-binding->command-binding
+  [{:keys [group binding kind stage]}]
+  (let [opts (case kind
+               :texture {:sample :float :dim :2d}
+               :sampler {:kind :filtering}
+               {})]
+    [[group binding] kind #{stage} opts]))
+
+
+(defn- resolve-semantic-approval
+  [shader-id context]
+  (let [entry (get-in context [:approved-shaders shader-id])]
+    (cond
+      (and (map? entry) (not (sorted? entry)))
+      {:approved (:approved entry)
+       :manifest (or (:manifest entry) (:manifest context))}
+
+      (and (vector? entry) (= 2 (count entry)))
+      {:approved entry
+       :manifest (or (:manifest context) (second entry))}
+
+      :else
+      {:approved (:approved context)
+       :manifest (:manifest context)})))
+
+
+(defn- color-output-type?
+  [t]
+  (or (= [:vec :f32 3] t) (= [:vec :f32 4] t)))
+
+
+(defn- semantic-sink-coverage-error
+  [sink]
+  (when (some? sink)
+    (let [features (set (:features sink))
+          caps (when (contains? sink :capabilities) (set (:capabilities sink)))]
+      (cond
+        (not (map? sink))
+        (refuse-result :unsupported-coverage {:sink sink :reason :invalid-sink})
+
+        (not (contains? features :paint/semantic))
+        (refuse-result :unsupported-coverage
+                       {:required :paint/semantic :features features})
+
+        (and (some? caps) (not (contains? caps :vector/rich-styling)))
+        (refuse-result :unsupported-coverage
+                       {:required :vector/rich-styling :capabilities caps})
+
+        :else nil))))
+
+
+(defn lower-semantic-fill
+  "Lower a Layer 1 `:kind :semantic` paint reference for a 2D `:vector/shape`
+   `:fill` through local `dao.postgraphics.uast/admit` re-admission, approval-pin
+   and profile governance, `yang.postgraphics.wgpu.uast/compile-wgsl`, and
+   `wgpu-uast/pack-uniforms`, emitting a normalized `:dao.nao.wgpu/program`
+   command (zero `dao.nao.wgpu` host ABI changes) paired with a prepared
+   `yang.postgraphics.software` visual evaluator for CPU parity/fallback.
+
+   Refuses cleanly without throwing for malformed semantic paint maps,
+   unsupported profiles, unknown/untrusted/unapproved shaders, derivative-bearing
+   shaders without coverage, unsupported sink coverage, or invalid uniform inputs."
+  [fill context]
+  (let [ctx (if (map? context) context {})
+        shader-id (when (map? fill) (:shader fill))
+        paint-profile (when (map? fill) (:profile fill))
+        paint-space (when (map? fill) (:space fill))
+        target-space (or paint-space (context-working-space ctx))
+        allowed-profiles (or (:allowed-profiles ctx) #{software/visual-profile})
+        require-sw? (get ctx :require-software-parity? true)
+        output-transfer (get ctx :output-transfer :linear)
+        alpha-mode (get ctx :alpha-mode :premultiplied)]
+    (cond
+      (not (world/semantic-paint? fill))
+      (refuse-result :unsupported-paint {:fill fill :reason :invalid-semantic-paint})
+
+      (not (contains? profile/working-color-spaces target-space))
+      (refuse-result :color-space-unsupported {:space target-space :fill fill})
+
+      (or (= software/exact-profile paint-profile)
+          (not (contains? allowed-profiles paint-profile)))
+      (refuse-result :unsupported-profile
+                     {:profile paint-profile :allowed allowed-profiles :fill fill})
+
+      :else
+      (if-let [cov-err (semantic-sink-coverage-error (:sink ctx))]
+        cov-err
+        (let [catalog (:semantic-shaders ctx)
+              raw-def (when (wgpu-uast/plain-map? catalog) (get catalog shader-id))]
+          (cond
+            (nil? raw-def)
+            (refuse-result :unsupported-paint
+                           {:shader shader-id :reason :unknown-semantic-shader})
+
+            (untrusted-semantic-shader-def? raw-def)
+            (refuse-result :untrusted-shader
+                           {:shader shader-id :reason :untrusted-shader-definition})
+
+            :else
+            (let [admit-opts (cond-> {:stage :fragment}
+                               (:limits ctx) (assoc :limits (:limits ctx)))
+                  admitted (uast/admit raw-def admit-opts)]
+              (if (not= :admitted (:status admitted))
+                {:status :refused
+                 :reason :admission-refused
+                 :detail {:shader shader-id}
+                 :diagnostics (:diagnostics admitted)}
+                (let [graph (:graph admitted)
+                      deriv-diag (software/derivative-diagnostic graph)]
+                  (cond
+                    (not (some #(color-output-type? (:type %)) (:outputs graph)))
+                    (refuse-result :unsupported-paint
+                                   {:shader shader-id :reason :color-output-required})
+
+                    (and require-sw? (some? deriv-diag))
+                    {:status :refused
+                     :reason :unsupported-coverage
+                     :detail {:shader shader-id
+                              :cause :derivative-unevaluable
+                              :diagnostic deriv-diag}
+                     :diagnostics [deriv-diag]}
+
+                    :else
+                    (let [{:keys [approved manifest]} (resolve-semantic-approval shader-id ctx)
+                          entry (get ctx :entry :draw2d/semantic_fill)
+                          attr-sig (mapv (juxt :name :type :uniform) (:inputs graph))
+                          basis (cond-> {:manifest manifest
+                                         :approved approved
+                                         :binding-realization (get ctx :binding-realization :packed-uniform-v1)
+                                         :entry entry
+                                         :attribute-signature attr-sig
+                                         :precision :f32
+                                         :features (or (:features ctx) #{})
+                                         :output-transfer output-transfer
+                                         :alpha-mode alpha-mode}
+                                  (:input-realizations ctx)
+                                  (assoc :input-realizations (:input-realizations ctx))
+                                  (:limits ctx)
+                                  (assoc :limits (:limits ctx)))
+                          compiled (wgpu-uast/compile-wgsl admitted basis)]
+                      (if (not= :ok (:status compiled))
+                        {:status :refused
+                         :reason (:reason compiled)
+                         :detail {:shader shader-id}
+                         :diagnostics (:diagnostics compiled)}
+                        (let [uniform-size (get-in compiled [:layout :uniforms :size] 0)
+                              fill-inputs (or (:inputs fill) {})
+                              packed (if (pos? uniform-size)
+                                       (wgpu-uast/pack-uniforms compiled fill-inputs)
+                                       {:status :ok :size 0 :bytes []})]
+                          (if (not= :ok (:status packed))
+                            {:status :refused
+                             :reason (:reason packed)
+                             :detail {:shader shader-id}
+                             :diagnostics (:diagnostics packed)}
+                            (let [sw-prep (when require-sw?
+                                            (software/prepare-visual-program
+                                              raw-def
+                                              (cond-> {:profile paint-profile
+                                                       :manifest manifest
+                                                       :approved approved
+                                                       :entry entry
+                                                       :output-transfer output-transfer
+                                                       :alpha-mode alpha-mode
+                                                       :features (or (:features ctx) #{})}
+                                                (:input-realizations ctx)
+                                                (assoc :input-realizations (:input-realizations ctx))
+                                                (:limits ctx)
+                                                (assoc :limits (:limits ctx)))))]
+                              (if (and require-sw? (not= :ok (:status sw-prep)))
+                                {:status :refused
+                                 :reason (:reason sw-prep)
+                                 :detail {:shader shader-id :stage :software-prepare}
+                                 :diagnostics (:diagnostics sw-prep)}
+                                (let [wgsl (:wgsl compiled)
+                                      cmd-bindings (mapv wgpu-binding->command-binding (:bindings compiled))
+                                      prog-id (or (:program-id ctx)
+                                                  (keyword "draw2d-semantic"
+                                                           (str (name shader-id)
+                                                                "-"
+                                                                (subs (:content-hash compiled) 0 12))))
+                                      prog-cmd (command/normalize
+                                                 {:dao.nao.wgpu/op :dao.nao.wgpu/program
+                                                  :dao.nao.wgpu/epoch (get ctx :epoch 1)
+                                                  :dao.nao.wgpu/request (get ctx :request word/one)
+                                                  :dao.nao.wgpu/id prog-id
+                                                  :dao.nao.wgpu/digest (jing/blake3-bytes (htext/utf8-encode wgsl))
+                                                  :dao.nao.wgpu/wgsl wgsl
+                                                  :dao.nao.wgpu/bindings cmd-bindings
+                                                  :dao.nao.wgpu/vertex []})]
+                                  (cond-> {:status :ok
+                                           :paint-kind :semantic
+                                           :shader shader-id
+                                           :profile paint-profile
+                                           :space target-space
+                                           :inputs fill-inputs
+                                           :program prog-cmd
+                                           :wgsl wgsl
+                                           :content-hash (:content-hash compiled)
+                                           :specialization-key (:specialization-key compiled)
+                                           :layout (:layout compiled)
+                                           :bindings (:bindings compiled)
+                                           :uniforms packed
+                                           :derivation (:derivation compiled)}
+                                    (:source-derivation compiled)
+                                    (assoc :source-derivation (:source-derivation compiled))
+                                    sw-prep
+                                    (assoc :software-program sw-prep)))))))))))))))))))
+
+
+(defn evaluate-semantic-fill-pixel
+  "Evaluate a lowered semantic 2D fill at one pixel via `yang.postgraphics.software`
+   for CPU fallback and SDR parity verification. Merges the fill's static uniform
+   `:inputs` with per-pixel `:params` (e.g. `{:paint/uv [u v]}`)."
+  [semantic-fill {:keys [params fields textures samples] :as pixel-inputs}]
+  (let [sw-prog (:software-program semantic-fill)]
+    (if-not sw-prog
+      (refuse-result :unsupported-coverage {:cause :software-program-unavailable})
+      (software/evaluate-visual-pixel
+        sw-prog
+        (cond-> {:params (merge (:inputs semantic-fill) (or params {}))}
+          (some? fields) (assoc :fields fields)
+          (some? textures) (assoc :textures textures)
+          (some? samples) (assoc :samples samples))
+        (select-keys pixel-inputs [:output-transfer :alpha-mode :apply-output-transfer?])))))
+
+
 (defn- lower-fill-paint
   ([fill subpaths fill-rule source-default-space target-space model-m]
-   (lower-fill-paint fill subpaths fill-rule source-default-space target-space model-m 1.0))
+   (lower-fill-paint fill subpaths fill-rule source-default-space target-space model-m 1.0 nil))
   ([fill subpaths fill-rule source-default-space target-space model-m opacity]
+   (lower-fill-paint fill subpaths fill-rule source-default-space target-space model-m opacity nil))
+  ([fill subpaths fill-rule source-default-space target-space model-m opacity context]
    (cond
      (nil? fill)
      {:status :ok :pass nil}
@@ -2380,6 +2633,21 @@
                    :space target-space
                    :color rgba
                    :vertices vs}})))
+
+     (world/semantic-paint? fill)
+     (if (< (double opacity) 1.0)
+       (refuse-result :unsupported-coverage
+                      {:cause :semantic-fill-opacity-unsupported
+                       :opacity opacity})
+       (let [sem-res (lower-semantic-fill fill (assoc (or context {}) :space target-space))]
+         (if (not= :ok (:status sem-res))
+           sem-res
+           (let [base-vs (triangulate-fill subpaths {:color [1.0 1.0 1.0 1.0]
+                                                     :fill-rule fill-rule})]
+             {:status :ok
+              :pass (assoc (dissoc sem-res :status)
+                           :phase :fill
+                           :vertices base-vs)}))))
 
      (map? fill)
      (let [g-res (lower-gradient fill source-default-space target-space model-m)]
@@ -2442,8 +2710,10 @@
      (nil? stroke)
      {:status :ok :pass nil}
 
-     (not (map? stroke))
-     (refuse-result :unsupported-paint {:stroke stroke})
+     (or (not (map? stroke))
+         (world/semantic-paint? stroke)
+         (world/semantic-paint? (:color stroke)))
+     (refuse-result :unsupported-stroke {:stroke stroke})
 
      (not (valid-stroke-spec? stroke))
      (refuse-result :unsupported-paint {:stroke stroke :reason :invalid-stroke})
@@ -3182,148 +3452,148 @@
                               (let [model-m (:model-m xf-res)]
                                 (if-not (mat4-invertible? model-m)
                                   (refuse-result :singular-projective-transform {:matrix model-m})
-                                          (let [phys-s (::dpi-scale context)
-                                                phys-p (::physical-placement context)
-                                                phys-snap? (and (some? phys-s)
-                                                                (map? phys-p)
-                                                                (true? (:axis-aligned? phys-p))
-                                                                (nil? (:path node))
-                                                                (vector? (:px-bounds phys-p))
-                                                                (= 4 (count (:px-bounds phys-p))))
-                                                eff-model-m (if (and (some? phys-s) (not phys-snap?))
-                                                              (m/mat4-mul (m/mat4-scale [(double phys-s) (double phys-s) 1.0])
-                                                                          model-m)
-                                                              model-m)
-                                                ;; Place path glyphs in logical coordinates first so arc-length
-                                                ;; offsets and glyph advances share one scale, then uniformly
-                                                ;; scale finished geometry by DPI (never snapping path glyphs).
-                                                raw-path-res (when (:path node)
-                                                               (place-shaped-glyphs-on-path (:path node) glyphs model-m))
-                                                path-res (if (and raw-path-res (= :ok (:status raw-path-res)) phys-s)
-                                                           (update raw-path-res :path-placement scale-path-placement phys-s)
-                                                           raw-path-res)]
-                                            (if (and path-res (= :refused (:status path-res)))
-                                              path-res
-                                              (let [[ox oy] (or raw-origin [0.0 0.0])
-                                                    out-runs (:runs run-results)
-                                                    run-color (fn [ri] (:color (nth out-runs ri)))
-                                                    run-size (fn [ri] (:size (nth out-runs ri)))
-                                                    placements (get-in path-res [:path-placement :placements])
-                                                    out-verts-res
-                                                    (cond
-                                                      placements
-                                                      {:status :ok
-                                                       :vertices
-                                                       (vec
-                                                         (mapcat
-                                                           (fn [p]
-                                                             (let [ri (:run-index p)
-                                                                   sz (let [raw-sz (run-size ri)]
-                                                                        (if phys-s (* raw-sz (double phys-s)) raw-sz))
-                                                                   col (run-color ri)
-                                                                   adv (:advance p)
-                                                                   x0 (:x p)
-                                                                   y0 (:y p)
-                                                                   c (m/mcos (:angle p))
-                                                                   s (m/msin (:angle p))
-                                                                   pt (fn [lx ly u v]
-                                                                        (into [(+ x0 (- (* lx c) (* ly s)))
-                                                                               (+ y0 (* lx s) (* ly c))
-                                                                               0.0 u v 0.0 0.0 1.0]
-                                                                              col))
-                                                                   a (pt 0.0 0.0 0.0 1.0)
-                                                                   b (pt adv 0.0 1.0 1.0)
-                                                                   vc (pt 0.0 sz 0.0 0.0)
-                                                                   d (pt adv sz 1.0 0.0)]
-                                                               [a b vc vc b d]))
-                                                           placements))}
+                                  (let [phys-s (::dpi-scale context)
+                                        phys-p (::physical-placement context)
+                                        phys-snap? (and (some? phys-s)
+                                                        (map? phys-p)
+                                                        (true? (:axis-aligned? phys-p))
+                                                        (nil? (:path node))
+                                                        (vector? (:px-bounds phys-p))
+                                                        (= 4 (count (:px-bounds phys-p))))
+                                        eff-model-m (if (and (some? phys-s) (not phys-snap?))
+                                                      (m/mat4-mul (m/mat4-scale [(double phys-s) (double phys-s) 1.0])
+                                                                  model-m)
+                                                      model-m)
+                                        ;; Place path glyphs in logical coordinates first so arc-length
+                                        ;; offsets and glyph advances share one scale, then uniformly
+                                        ;; scale finished geometry by DPI (never snapping path glyphs).
+                                        raw-path-res (when (:path node)
+                                                       (place-shaped-glyphs-on-path (:path node) glyphs model-m))
+                                        path-res (if (and raw-path-res (= :ok (:status raw-path-res)) phys-s)
+                                                   (update raw-path-res :path-placement scale-path-placement phys-s)
+                                                   raw-path-res)]
+                                    (if (and path-res (= :refused (:status path-res)))
+                                      path-res
+                                      (let [[ox oy] (or raw-origin [0.0 0.0])
+                                            out-runs (:runs run-results)
+                                            run-color (fn [ri] (:color (nth out-runs ri)))
+                                            run-size (fn [ri] (:size (nth out-runs ri)))
+                                            placements (get-in path-res [:path-placement :placements])
+                                            out-verts-res
+                                            (cond
+                                              placements
+                                              {:status :ok
+                                               :vertices
+                                               (vec
+                                                 (mapcat
+                                                   (fn [p]
+                                                     (let [ri (:run-index p)
+                                                           sz (let [raw-sz (run-size ri)]
+                                                                (if phys-s (* raw-sz (double phys-s)) raw-sz))
+                                                           col (run-color ri)
+                                                           adv (:advance p)
+                                                           x0 (:x p)
+                                                           y0 (:y p)
+                                                           c (m/mcos (:angle p))
+                                                           s (m/msin (:angle p))
+                                                           pt (fn [lx ly u v]
+                                                                (into [(+ x0 (- (* lx c) (* ly s)))
+                                                                       (+ y0 (* lx s) (* ly c))
+                                                                       0.0 u v 0.0 0.0 1.0]
+                                                                      col))
+                                                           a (pt 0.0 0.0 0.0 1.0)
+                                                           b (pt adv 0.0 1.0 1.0)
+                                                           vc (pt 0.0 sz 0.0 0.0)
+                                                           d (pt adv sz 1.0 0.0)]
+                                                       [a b vc vc b d]))
+                                                   placements))}
 
-                                                      phys-snap?
-                                                      (let [scale (double phys-s)
-                                                            [px0 py0 _ _] (:px-bounds phys-p)
-                                                            base-y (double (if (number? (:px-baseline phys-p))
-                                                                             (:px-baseline phys-p)
-                                                                             py0))
-                                                            start-x (+ (double px0) (* (double ox) scale))]
-                                                        (loop [gs glyphs
-                                                               pen start-x
-                                                               vs []]
-                                                          (if-let [g (first gs)]
-                                                            (let [ri (glyph-run-index g)
-                                                                  sz (* (run-size ri) scale)
-                                                                  col (run-color ri)
-                                                                  adv (* (double (:x-advance g)) scale)
-                                                                  gx (+ pen (* (double (get g :x-offset 0.0)) scale))
-                                                                  gy (+ base-y (* (+ (double oy) (double (get g :y-offset 0.0))) scale))
-                                                                  a (into [gx gy 0.0 0.0 1.0 0.0 0.0 1.0] col)
-                                                                  b (into [(+ gx adv) gy 0.0 1.0 1.0 0.0 0.0 1.0] col)
-                                                                  vc (into [gx (+ gy sz) 0.0 0.0 0.0 0.0 0.0 1.0] col)
-                                                                  d (into [(+ gx adv) (+ gy sz) 0.0 1.0 0.0 0.0 0.0 1.0] col)]
-                                                              (recur (next gs) (+ pen adv)
-                                                                     (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
-                                                            {:status :ok :vertices vs})))
+                                              phys-snap?
+                                              (let [scale (double phys-s)
+                                                    [px0 py0 _ _] (:px-bounds phys-p)
+                                                    base-y (double (if (number? (:px-baseline phys-p))
+                                                                     (:px-baseline phys-p)
+                                                                     py0))
+                                                    start-x (+ (double px0) (* (double ox) scale))]
+                                                (loop [gs glyphs
+                                                       pen start-x
+                                                       vs []]
+                                                  (if-let [g (first gs)]
+                                                    (let [ri (glyph-run-index g)
+                                                          sz (* (run-size ri) scale)
+                                                          col (run-color ri)
+                                                          adv (* (double (:x-advance g)) scale)
+                                                          gx (+ pen (* (double (get g :x-offset 0.0)) scale))
+                                                          gy (+ base-y (* (+ (double oy) (double (get g :y-offset 0.0))) scale))
+                                                          a (into [gx gy 0.0 0.0 1.0 0.0 0.0 1.0] col)
+                                                          b (into [(+ gx adv) gy 0.0 1.0 1.0 0.0 0.0 1.0] col)
+                                                          vc (into [gx (+ gy sz) 0.0 0.0 0.0 0.0 0.0 1.0] col)
+                                                          d (into [(+ gx adv) (+ gy sz) 0.0 1.0 0.0 0.0 0.0 1.0] col)]
+                                                      (recur (next gs) (+ pen adv)
+                                                             (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
+                                                    {:status :ok :vertices vs})))
 
-                                                      :else
-                                                      (loop [gs glyphs
-                                                             pen (double ox)
-                                                             vs []]
-                                                        (if-let [g (first gs)]
-                                                          (let [ri (glyph-run-index g)
-                                                                sz (run-size ri)
-                                                                col (run-color ri)
-                                                                adv (double (:x-advance g))
-                                                                gx (+ pen (double (get g :x-offset 0.0)))
-                                                                gy (+ (double oy) (double (get g :y-offset 0.0)))
-                                                                p0 (when (and (safe-coord? gx) (safe-coord? gy))
-                                                                     (project-point-2d eff-model-m [gx gy]))
-                                                                p1 (when (and (safe-coord? (+ gx adv)) (safe-coord? gy))
-                                                                     (project-point-2d eff-model-m [(+ gx adv) gy]))
-                                                                p2 (when (and (safe-coord? gx) (safe-coord? (+ gy sz)))
-                                                                     (project-point-2d eff-model-m [gx (+ gy sz)]))
-                                                                p3 (when (and (safe-coord? (+ gx adv)) (safe-coord? (+ gy sz)))
-                                                                     (project-point-2d eff-model-m [(+ gx adv) (+ gy sz)]))]
-                                                            (if (and p0 p1 p2 p3)
-                                                              (let [[p0x p0y] p0
-                                                                    [p1x p1y] p1
-                                                                    [p2x p2y] p2
-                                                                    [p3x p3y] p3
-                                                                    a (into [p0x p0y 0.0 0.0 1.0 0.0 0.0 1.0] col)
-                                                                    b (into [p1x p1y 0.0 1.0 1.0 0.0 0.0 1.0] col)
-                                                                    vc (into [p2x p2y 0.0 0.0 0.0 0.0 0.0 1.0] col)
-                                                                    d (into [p3x p3y 0.0 1.0 0.0 0.0 0.0 1.0] col)]
-                                                                (recur (next gs) (+ pen adv)
-                                                                       (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
-                                                              (refuse-result :clipped-behind-near-plane
-                                                                             {:glyph g :matrix eff-model-m :origin [gx gy]})))
-                                                          {:status :ok :vertices vs})))]
-                                                (if (= :refused (:status out-verts-res))
-                                                  out-verts-res
-                                                  (cond-> {:status :ok
-                                                           :id (:id node)
-                                                           :kind :styled-runs
-                                                           :runs out-runs
-                                                           :glyphs glyphs
-                                                           :clusters clusters
-                                                           :caret-stops caret-stops
-                                                           :caret-map caret-stops
-                                                           :bidi (:bidi shaped)
-                                                           :features (or (:features shaped) (mapv :features runs))
-                                                           :ligatures ligatures
-                                                           :shaper-id shaper-id
-                                                           :path-placement (:path-placement path-res)
-                                                           :vertices (:vertices out-verts-res)
-                                                           :logical-length (:logical-length run-results)
-                                                           :opacity opacity
-                                                           :model-m eff-model-m
-                                                           :space space
-                                                           :outline (when outline
-                                                                      (assoc outline
-                                                                             :color (scale-rgba-opacity (:rgba outline-color-res) opacity)
-                                                                             :space space))}
-                                                    (some? phys-s) (assoc :snapped? phys-snap? :dpi-scale (double phys-s))
-                                                    phys-snap? (assoc :px-bounds (:px-bounds phys-p))
-                                                    (and phys-snap? (number? (:px-baseline phys-p)))
-                                                    (assoc :px-baseline (:px-baseline phys-p))))))))))))))))))))))
+                                              :else
+                                              (loop [gs glyphs
+                                                     pen (double ox)
+                                                     vs []]
+                                                (if-let [g (first gs)]
+                                                  (let [ri (glyph-run-index g)
+                                                        sz (run-size ri)
+                                                        col (run-color ri)
+                                                        adv (double (:x-advance g))
+                                                        gx (+ pen (double (get g :x-offset 0.0)))
+                                                        gy (+ (double oy) (double (get g :y-offset 0.0)))
+                                                        p0 (when (and (safe-coord? gx) (safe-coord? gy))
+                                                             (project-point-2d eff-model-m [gx gy]))
+                                                        p1 (when (and (safe-coord? (+ gx adv)) (safe-coord? gy))
+                                                             (project-point-2d eff-model-m [(+ gx adv) gy]))
+                                                        p2 (when (and (safe-coord? gx) (safe-coord? (+ gy sz)))
+                                                             (project-point-2d eff-model-m [gx (+ gy sz)]))
+                                                        p3 (when (and (safe-coord? (+ gx adv)) (safe-coord? (+ gy sz)))
+                                                             (project-point-2d eff-model-m [(+ gx adv) (+ gy sz)]))]
+                                                    (if (and p0 p1 p2 p3)
+                                                      (let [[p0x p0y] p0
+                                                            [p1x p1y] p1
+                                                            [p2x p2y] p2
+                                                            [p3x p3y] p3
+                                                            a (into [p0x p0y 0.0 0.0 1.0 0.0 0.0 1.0] col)
+                                                            b (into [p1x p1y 0.0 1.0 1.0 0.0 0.0 1.0] col)
+                                                            vc (into [p2x p2y 0.0 0.0 0.0 0.0 0.0 1.0] col)
+                                                            d (into [p3x p3y 0.0 1.0 0.0 0.0 0.0 1.0] col)]
+                                                        (recur (next gs) (+ pen adv)
+                                                               (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
+                                                      (refuse-result :clipped-behind-near-plane
+                                                                     {:glyph g :matrix eff-model-m :origin [gx gy]})))
+                                                  {:status :ok :vertices vs})))]
+                                        (if (= :refused (:status out-verts-res))
+                                          out-verts-res
+                                          (cond-> {:status :ok
+                                                   :id (:id node)
+                                                   :kind :styled-runs
+                                                   :runs out-runs
+                                                   :glyphs glyphs
+                                                   :clusters clusters
+                                                   :caret-stops caret-stops
+                                                   :caret-map caret-stops
+                                                   :bidi (:bidi shaped)
+                                                   :features (or (:features shaped) (mapv :features runs))
+                                                   :ligatures ligatures
+                                                   :shaper-id shaper-id
+                                                   :path-placement (:path-placement path-res)
+                                                   :vertices (:vertices out-verts-res)
+                                                   :logical-length (:logical-length run-results)
+                                                   :opacity opacity
+                                                   :model-m eff-model-m
+                                                   :space space
+                                                   :outline (when outline
+                                                              (assoc outline
+                                                                     :color (scale-rgba-opacity (:rgba outline-color-res) opacity)
+                                                                     :space space))}
+                                            (some? phys-s) (assoc :snapped? phys-snap? :dpi-scale (double phys-s))
+                                            phys-snap? (assoc :px-bounds (:px-bounds phys-p))
+                                            (and phys-snap? (number? (:px-baseline phys-p)))
+                                            (assoc :px-baseline (:px-baseline phys-p))))))))))))))))))))))
     (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) e
       (refuse-result (or (:dao.postgraphics/reason (ex-data e)) :invalid-shaping-evidence)
                      {:message (ex-message e)}))))
@@ -4136,7 +4406,8 @@
                                                {:status :ok :pass nil}
                                                (lower-fill-paint (:fill node) fill-subpaths
                                                                  fill-rule
-                                                                 src-space space fill-model-m opacity))
+                                                                 src-space space fill-model-m opacity
+                                                                 context))
                                     stroke-res (if collapsed?
                                                  {:status :ok :pass nil}
                                                  (lower-stroke-paint eff-stroke stroke-subpaths
@@ -4503,14 +4774,14 @@
                                       {:op/kind :meta/region :field bad-field})
                :prefix-revision cur-rev
                :prefix-digest cur-digest}
-                  (let [cov (check-effects-coverage context #{})]
-                    (case (:status cov)
-                      :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest
-                                :placement-cursor cur-cursor}
-                      {:result {:status :ok :id (:id node) :op/kind :meta/region :rect (:rect node)}
-                       :prefix-revision cur-rev
-                       :prefix-digest cur-digest
-                       :placement-cursor cur-cursor})))
+              (let [cov (check-effects-coverage context #{})]
+                (case (:status cov)
+                  :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest
+                            :placement-cursor cur-cursor}
+                  {:result {:status :ok :id (:id node) :op/kind :meta/region :rect (:rect node)}
+                   :prefix-revision cur-rev
+                   :prefix-digest cur-digest
+                   :placement-cursor cur-cursor})))
 
             {:result (refuse-result :unsupported-ui-node {:op/kind (:op/kind node)})
              :prefix-revision cur-rev
@@ -4630,7 +4901,7 @@
                  :dao.nao.wgpu/wgsl wgsl
                  :dao.nao.wgpu/digest (jing/blake3 wgsl)
                  :dao.nao.wgpu/vertex [{:stride 48 :step :vertex
-                                       :attrs [[0 0 :float32x3] [1 12 :float32x2] [3 32 :float32x4]]}]
+                                        :attrs [[0 0 :float32x3] [1 12 :float32x2] [3 32 :float32x4]]}]
                  :dao.nao.wgpu/bindings [[[0 0] :uniform #{:vertex :fragment} {:min-size 192}]]}]
     [(assoc program :dao.nao.wgpu/id :draw2d/solid)
      (-> program
@@ -4646,14 +4917,18 @@
    :text/paragraph #{:runs :fill :align :wrap?}
    :meta/region #{:rect :clip :shape :order :target/id}})
 
+
 (def ^:private slice-sink
   {:sink :wgpu/draw2d :features #{:ui/rounded-rect}
    :output-spaces #{:linear-srgb}})
 
-(defn- slice-refuse! [reason node evidence]
+
+(defn- slice-refuse!
+  [reason node evidence]
   (throw (ex-info "Draw2d fragment cannot realize the requested World"
                   {:reason reason :node-id (:id node) :op/kind (:op/kind node)
                    :evidence evidence})))
+
 
 (defn- paragraph-vertices
   ([node model opacity]
@@ -4705,7 +4980,8 @@
    (let [root (:dao.postgraphics/world w)
          nodes (:nodes w)
          dpi-scale (:dpi-scale placement-cursor)]
-     (letfn [(visit [id parent clip path cursor]
+     (letfn [(visit
+               [id parent clip path cursor]
                (let [{:keys [op/kind transform children shape fill opacity] :as node} (get nodes id)
                      allowed (get slice-fields kind)
                      fields (into #{:id :op/kind :op/meta :transform :opacity} allowed)
@@ -4732,7 +5008,7 @@
                            {:keys [tx ty]} (m/matrix4->affine model)
                            clip (if own
                                   (do (when-not (and (vector? own) (= 2 (count own))
-                                                    (= :rect (first own)) (positive-rect? rect))
+                                                     (= :rect (first own)) (positive-rect? rect))
                                         (slice-refuse! :unsupported-ui-clip node {:clip own}))
                                       (when clip
                                         (let [shifted (-> rect (update 0 + tx) (update 1 + ty))
@@ -4821,13 +5097,16 @@
          (filterv #(seq (:vertices %)) raw-draws))))))
 
 
-(defn- buffer-put [id usage data]
+(defn- buffer-put
+  [id usage data]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
    :dao.nao.wgpu/id id :dao.nao.wgpu/kind :buffer :dao.nao.wgpu/next-revision [1 0]
    :dao.nao.wgpu/usage #{usage :copy-dst} :dao.nao.wgpu/size (bytes/length data)
    :dao.nao.wgpu/data (base64/encode data)})
 
-(defn- atlas-put [id]
+
+(defn- atlas-put
+  [id]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
    :dao.nao.wgpu/id id :dao.nao.wgpu/kind :texture :dao.nao.wgpu/next-revision [1 0]
    :dao.nao.wgpu/usage #{:sampled :copy-dst}
@@ -4835,8 +5114,10 @@
    :dao.nao.wgpu/layout {:bytes-per-row 1024 :rows-per-image 256}
    :dao.nao.wgpu/data (base64/encode (text/atlas-rgba-bytes))})
 
+
 (def ^:private premultiplied-over
   {:operation :add :src-factor :one :dst-factor :one-minus-src-alpha})
+
 
 (defn lower-ui-fragment
   "Realize a top-left World as one composer fragment. Use programs from the
@@ -4885,7 +5166,7 @@
                         (let [v-id (conj (into [:draw2d/vertices] scope) i)
                               p-id (conj (into [:draw2d/parameters] scope) i)
                               params (m/pack-f32-bytes (concat transform (repeat 16 0)
-                                                              [0 0 1 0] (repeat 4 0) clip (repeat 4 0)))
+                                                               [0 0 1 0] (repeat 4 0) clip (repeat 4 0)))
                               glyph? (= :glyph kind)]
                           (-> acc
                               (update :setup conj
@@ -4910,7 +5191,7 @@
            :fragment {:segment segment
                       :setup (into (if glyph? programs [(first programs)]) setup)
                       :steps [{:kind :render :colors [(cond-> {:target :surface :load (if clear :clear :load) :store :store}
-                                                          clear (assoc :clear clear))]
+                                                        clear (assoc :clear clear))]
                                :ops ops}]}}))
       (catch #?(:cljd Object :jolt Exception :cljs :default :clj Exception) e
         (let [{:keys [reason node-id op/kind evidence]} (ex-data e)

@@ -4,10 +4,12 @@
    Lowers field-step descriptors onto the existing closed dao.nao.wgpu.command
    vocabulary (zero host ABI additions) and provides fair compute/display
    scheduling under a single device writer with reserved simulation capacity."
-  (:require [dao.host.text :as text]
+  (:require [dao.host.integer :as integer]
+            [dao.host.text :as text]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
-            [dao.nao.wgpu.word :as word]))
+            [dao.nao.wgpu.word :as word]
+            [yang.wgsl :as wgsl]))
 
 
 (defn cadence
@@ -24,6 +26,18 @@
 ;; =============================================================================
 
 (def default-workgroup-size 64)
+(def max-workgroup-size 256)
+
+
+(defn- check-workgroup-size!
+  [workgroup-size]
+  (when-not (and (integer/exact-integer? workgroup-size)
+                 (<= 1 workgroup-size max-workgroup-size))
+    (throw (ex-info "Invalid compute workgroup size"
+                    {:reason :invalid-workgroup-size
+                     :workgroup-size workgroup-size
+                     :min 1
+                     :max max-workgroup-size}))))
 
 
 (defn workgroup-dispatch
@@ -38,64 +52,81 @@
    [(quot (+ element-count (dec workgroup-size)) workgroup-size) 1 1]))
 
 
+(defn advect-wgsl-module
+  "Pure closed v1 `yang.wgsl` EDN module for the canonical 1D particle
+   advection compute kernel with fixed operation order, wrap/open boundary
+   semantics, optional per-particle wind field, and disjoint per-index writes
+   matching `dao.engine/advect-step-cpu`:
+   - [0 0] read-only storage `src_field`: `array<vec2<f32>>`
+   - [0 1] read-write storage `dst_field`: `array<vec2<f32>>`
+   - [0 2] uniform `params`: `Params` (32 bytes, 8 fields, 16-byte aligned)
+   - [0 3] read-only storage `wind_field`: `array<f32>`"
+  ([] (advect-wgsl-module default-workgroup-size))
+  ([workgroup-size]
+   (check-workgroup-size! workgroup-size)
+   [:wgsl/module
+    [:struct :Params
+     [[:dt :f32]
+      [:drag :f32]
+      [:wind :f32]
+      [:count :u32]
+      [:boundary_mode :u32]
+      [:wind_mode :u32]
+      [:bound_lo :f32]
+      [:bound_hi :f32]]]
+    [:var {:group 0 :binding 0 :space :storage :access :read}
+     :src_field [:array [:vec2 :f32]]]
+    [:var {:group 0 :binding 1 :space :storage :access :read-write}
+     :dst_field [:array [:vec2 :f32]]]
+    [:var {:group 0 :binding 2 :space :uniform}
+     :params :Params]
+    [:var {:group 0 :binding 3 :space :storage :access :read}
+     :wind_field [:array :f32]]
+    [:fn :wrap_f32 [[:x :f32] [:lo :f32] [:hi :f32]] :f32
+     [:let :span [:- :hi :lo]]
+     [:if [:<= :span 0.0]
+      [[:return :x]]]
+     [:var :v :x]
+     [:for [:var :guard :u32 [:u32 0]]
+      [:< :guard [:u32 64]]
+      [:set! :guard [:+ :guard [:u32 1]]]
+      [:if [:< :v :lo]
+       [[:set! :v [:+ :v :span]]]
+       [:if [:>= :v :hi]
+        [[:set! :v [:- :v :span]]]
+        [[:break]]]]]
+     [:return :v]]
+    [:fn :main [[:gid [:vec3 :u32] {:builtin :global_invocation_id}]] :void
+     {:stage :compute :workgroup-size [workgroup-size 1 1]}
+     [:let :i [:. :gid :x]]
+     [:if [:>= :i [:. :params :count]]
+      [[:return]]]
+     [:let :pv [:nth :src_field :i]]
+     [:var :w [:. :params :wind]]
+     [:if [:!= [:. :params :wind_mode] [:u32 0]]
+      [[:set! :w [:nth :wind_field :i]]]]
+     [:let :drag_factor [:- 1.0 [:* [:. :params :drag] [:. :params :dt]]]]
+     [:let :v_damped [:* [:. :pv :y] :drag_factor]]
+     [:let :v_next [:+ :v_damped [:* :w [:. :params :dt]]]]
+     [:let :p_raw [:+ [:. :pv :x] [:* :v_next [:. :params :dt]]]]
+     [:var :p_next :p_raw]
+     [:if [:== [:. :params :boundary_mode] [:u32 1]]
+      [[:set! :p_next [:call :wrap_f32 :p_raw [:. :params :bound_lo] [:. :params :bound_hi]]]]]
+     [:set! [:nth :dst_field :i] [:call [:vec2 :f32] :p_next :v_next]]]]))
+
+
 (defn advect-wgsl
-  "Canonical WGSL compute kernel for 1D particle advection with fixed operation
-   order, wrap/open boundary semantics, optional per-particle wind field, and
-   disjoint per-index writes matching `dao.engine/advect-step-cpu`:
-   - [0 0] read-only storage src_field: array<vec2<f32>>
-   - [0 1] read-write storage dst_field: array<vec2<f32>>
-   - [0 2] uniform params: Params (32 bytes, 16-byte aligned)
-   - [0 3] read-only storage wind_field: array<f32>"
+  "Canonical WGSL compute kernel for 1D particle advection emitted via
+   `yang.wgsl/emit` from `advect-wgsl-module` (zero raw string templates)."
   ([] (advect-wgsl default-workgroup-size))
   ([workgroup-size]
-   (str "struct Params {\n"
-        "  dt: f32,\n"
-        "  drag: f32,\n"
-        "  wind: f32,\n"
-        "  count: u32,\n"
-        "  boundary_mode: u32,\n"
-        "  wind_mode: u32,\n"
-        "  bound_lo: f32,\n"
-        "  bound_hi: f32,\n"
-        "};\n"
-        "@group(0) @binding(0) var<storage, read> src_field: array<vec2<f32>>;\n"
-        "@group(0) @binding(1) var<storage, read_write> dst_field: array<vec2<f32>>;\n"
-        "@group(0) @binding(2) var<uniform> params: Params;\n"
-        "@group(0) @binding(3) var<storage, read> wind_field: array<f32>;\n"
-        "fn wrap_f32(x: f32, lo: f32, hi: f32) -> f32 {\n"
-        "  let span = hi - lo;\n"
-        "  if (span <= 0.0) { return x; }\n"
-        "  var v = x;\n"
-        "  for (var guard: u32 = 0u; guard < 64u; guard = guard + 1u) {\n"
-        "    if (v < lo) {\n"
-        "      v = v + span;\n"
-        "    } else if (v >= hi) {\n"
-        "      v = v - span;\n"
-        "    } else {\n"
-        "      break;\n"
-        "    }\n"
-        "  }\n"
-        "  return v;\n"
-        "}\n"
-        "@compute @workgroup_size(" workgroup-size ", 1, 1)\n"
-        "fn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n"
-        "  let i = gid.x;\n"
-        "  if (i >= params.count) { return; }\n"
-        "  let pv = src_field[i];\n"
-        "  var w = params.wind;\n"
-        "  if (params.wind_mode != 0u) {\n"
-        "    w = wind_field[i];\n"
-        "  }\n"
-        "  let drag_factor = 1.0 - (params.drag * params.dt);\n"
-        "  let v_damped = pv.y * drag_factor;\n"
-        "  let v_next = v_damped + (w * params.dt);\n"
-        "  let p_raw = pv.x + (v_next * params.dt);\n"
-        "  var p_next = p_raw;\n"
-        "  if (params.boundary_mode == 1u) {\n"
-        "    p_next = wrap_f32(p_raw, params.bound_lo, params.bound_hi);\n"
-        "  }\n"
-        "  dst_field[i] = vec2<f32>(p_next, v_next);\n"
-        "}\n")))
+   (let [res (wgsl/emit (advect-wgsl-module workgroup-size))]
+     (when-not (= :ok (:status res))
+       (throw (ex-info "Failed to emit advect WGSL module"
+                       {:reason :wgsl-emit-error
+                        :workgroup-size workgroup-size
+                        :diagnostics (:diagnostics res)})))
+     (:wgsl res))))
 
 
 (def advect-bindings
