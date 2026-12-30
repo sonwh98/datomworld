@@ -13,3 +13,20 @@ Commands and return codes:
 - Dart green reruns, Node build/run and kondo: not run; no fix exists to verify.
 
 Decision needed: authorize implementing the Dart source-reader capability, or allow the Dart tests to assert the documented refusal. No merge performed.
+
+## Decision and clean re-derivation (2026-12-30)
+
+The user authorized asserting the documented Dart refusal and asked for a clean compiler re-derivation. Baseline code was master `a68039cf3655cbb1e7426d6c02dca9cf1b49a681`, before edits. A fresh baseline `bb src/dev/cljd_agg.clj --only yang.clojure.reader-jolt-conditionals-test` returned 1 with the same two reader-refusal failures. The prior application-tree observation was not evidence of a quoted-form defect: `(yang/compile '[[a b c] {:k 1}])` passes the evaluated vector to the frontend; its symbols are expressions, so both JVM and Dart produce the same constructor application tree. To supply a quoted *guest form*, `(yang/compile (list 'quote value))` is required. Vector, map, and nested vector/map values all compile to `{:type :literal :value value}` on Dart and JVM. No compiler fix or documented Dart compiler limitation was found.
+
+The test now asserts the exact reader refusal data on Dart, retaining JVM/Node assertions, and checks quoted collections and the direct vector's constructor tree on all three hosts. Dart's thrown ex-info is caught as `Object`; an initial `Exception` catch did not catch it.
+
+Verification (target namespace):
+
+- Dart baseline: rc=1, two reader-refusal failures; `/tmp/rjolt-baseline.log`.
+- Initial revised Dart run: rc=1; quoted collections passed, but both refusal tests exposed the incorrect catch type; `/tmp/rjolt-after1.log`.
+- Dart corrected run 1: rc=0, 4 tests pass; `/tmp/rjolt-final1.log`.
+- JVM `clojure -M:test -n yang.clojure.reader-jolt-conditionals-test`: rc=0, 4 tests, 14 assertions, 0 failures/errors; `/tmp/rjolt-jvm-final.log`.
+- Targeted kondo: rc=0, 0 errors/warnings; `/tmp/rjolt-kondo.log`.
+- Node targeted bundle compile with `:autorun false` and namespace regex: rc=0. First Node execution rc=1, missing npm dependencies; `bb deps:npm` rc=0; rerun rc=0, 4 tests, 14 assertions, 0 failures/errors. Initial untargeted compile was interrupted (rc=130) before completion to avoid running the full suite.
+- Dart corrected fresh compile/run 2: rc=0, 4 tests pass; `/tmp/rjolt-final2.log`. Both Dart runs were before a whitespace-only cljstyle formatting pass.
+- `cljstyle check` after formatting: rc=0. No merge performed.
