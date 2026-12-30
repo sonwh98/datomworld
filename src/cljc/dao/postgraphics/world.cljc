@@ -1681,10 +1681,68 @@
        (every? (fn [[a b]] (<= (first a) (first b))) (partition 2 1 stops))))
 
 
-(defn- paint?
+(def semantic-paint-keys
+  "The closed key set of a profile-governed Layer 1 semantic paint reference
+   (docs/design/yang.postgraphics.wgsl.md §7.4, §9). Zero WGSL, MSDF, atlas,
+   halo, @group/@binding, or GPU handle fields may enter Layer 1."
+  #{:kind :shader :profile :inputs :space})
+
+
+(defn- finite-semantic-number?
+  [x]
+  (cond
+    (integer/exact-integer? x)
+    (let [b (integer/promote x)]
+      (and (not (neg? (integer/compare-big b min-safe-big)))
+           (not (pos? (integer/compare-big b max-safe-big)))))
+
+    (or (integer/host-float? x) (cbor/float64? x))
+    (float/finite? (number/float-value x))
+
+    :else false))
+
+
+(defn- finite-semantic-input?
+  [v]
+  (or (finite-semantic-number? v)
+      (and (vector? v)
+           (pos? (count v))
+           (<= (count v) 256)
+           (every? finite-semantic-number? v))))
+
+
+(defn semantic-paint?
+  "True when `p` is a strictly closed, profile-governed Layer 1 semantic paint
+   reference (`:kind :semantic`). Rejects any extra/unknown key, non-finite
+   input values, strings, nested maps, or target/GPU concepts."
+  [p]
+  (and (map? p)
+       (not (sorted? p))
+       (= :semantic (:kind p))
+       (every? semantic-paint-keys (keys p))
+       (or (content-address? (:shader p))
+           (qualified-keyword? (:shader p)))
+       (qualified-keyword? (:profile p))
+       (or (not (contains? p :inputs))
+           (let [inputs (:inputs p)]
+             (and (map? inputs)
+                  (not (sorted? inputs))
+                  (every? (fn [[k v]]
+                            (and (qualified-keyword? k)
+                                 (finite-semantic-input? v)))
+                          inputs))))
+       (or (not (contains? p :space))
+           (keyword? (:space p)))))
+
+
+(defn paint?
+  "True for a valid Layer 1 paint value: solid RGBA color, linear/radial/conic
+   gradient, or a closed profile-governed `:kind :semantic` paint reference."
   [p]
   (or (color? p)
+      (semantic-paint? p)
       (and (map? p)
+           (not (sorted? p))
            (contains? #{:linear :radial :conic} (:kind p))
            (keyword? (:space p))
            (stops? (:stops p))
@@ -2392,7 +2450,9 @@
                  [:attributes :placements :prior :skin :morphs :material :runs])
          (when-let [definition (or (get-in node [:material :emissive :definition])
                                    (get-in node [:emissive :definition]))]
-           [definition]))))
+           [definition])
+         (when (semantic-paint? (:fill node))
+           [(:shader (:fill node))]))))
 
 
 (def kind-rules

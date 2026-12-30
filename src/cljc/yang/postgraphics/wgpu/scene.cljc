@@ -2,8 +2,14 @@
   "Portable geometry, reference shading, and skin/morph/instanced prototype
    lowering onto the canonical dao.nao.wgpu command vocabulary."
   (:require [dao.host.bytes :as bytes]
+            [dao.host.text :as htext]
             [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [dao.nao.wgpu.word :as word]
+            [dao.postgraphics.uast :as uast]
             [yang.postgraphics.shade :as shade]
+            [yang.postgraphics.software :as software]
+            [yang.postgraphics.wgpu.uast :as wgpu-uast]
             #?(:cljd ["dart:math" :as math])))
 
 
@@ -2547,3 +2553,386 @@
            :draws draws
            :prototypes-uploaded (count proto-cache)
            :diagnostics diags})))))
+
+
+;; =============================================================================
+;; Additive Custom 3D Semantic Material & Emissive Hooks (wgsl-6)
+;; =============================================================================
+
+(def ^:private forbidden-semantic-scene-keys
+  #{:wgsl :wgsl-edn :msdf :atlas :halo :group :binding :gpu-handle})
+
+
+(def ^:private material-scalar-param-aliases
+  "Maps Layer 1 scalar PBR keys onto `:material/*` uniform parameter names.
+   Note: Layer 1 `world/material?` constrains `:sheen` to `[0, 1]`; values
+   outside `[0, 1]` (e.g. `:material/velvet`'s `(1, 4]` sheen range) must be
+   supplied via `:param-values` in context or numeric `:inputs`."
+  {:roughness :material/roughness
+   :sheen :material/sheen
+   :metallic :material/metallic
+   :clearcoat :material/clearcoat
+   :transmission :material/transmission})
+
+
+(defn- numeric-input-value?
+  [v]
+  (or (finite-number? v)
+      (and (vector? v) (pos? (count v)) (every? finite-number? v))))
+
+
+(defn- check-descriptor-inputs
+  "Fail closed on non-numeric `:inputs` entries (such as unresolved field
+   references like `{:sim/heat :field/heat}`) instead of silently dropping them."
+  [role descriptor]
+  (when (and (contains? descriptor :inputs) (some? (:inputs descriptor)))
+    (let [inputs (:inputs descriptor)]
+      (if-not (wgpu-uast/plain-map? inputs)
+        {:status :refused
+         :reason :unsupported-coverage
+         :detail {:role role
+                  :cause :unresolved-field-binding
+                  :inputs inputs}}
+        (some (fn [[k v]]
+                (when-not (numeric-input-value? v)
+                  {:status :refused
+                   :reason :unsupported-coverage
+                   :detail {:role role
+                            :cause :unresolved-field-binding
+                            :input k
+                            :binding v}}))
+              (sort-by #(str (key %)) inputs))))))
+
+
+(def ^:private scene-material-feature-map
+  {:clearcoat :material/coat
+   :transmission :material/transmission
+   :sheen :material/sheen
+   :normal :material/normal-map
+   :occlusion :material/occlusion-map
+   :emissive :material/emissive
+   :double-sided? :material/double-sided})
+
+
+(defn- untrusted-scene-shader-def?
+  [raw-def]
+  (or (string? raw-def)
+      (and (vector? raw-def) (seq raw-def) (= :wgsl/module (first raw-def)))
+      (not (wgpu-uast/plain-map? raw-def))
+      (contains? raw-def :wgsl)
+      (contains? raw-def :wgsl-edn)
+      (contains? raw-def :status)))
+
+
+(defn- scene-wgpu-binding->command-binding
+  [{:keys [group binding kind stage]}]
+  (let [opts (case kind
+               :texture {:sample :float :dim :2d}
+               :sampler {:kind :filtering}
+               {})]
+    [[group binding] kind #{stage} opts]))
+
+
+(defn- resolve-scene-shader-approval
+  [shader-id context]
+  (let [entry (get-in context [:approved-shaders shader-id])]
+    (cond
+      (and (map? entry) (not (sorted? entry)))
+      {:approved (:approved entry)
+       :manifest (or (:manifest entry) (:manifest context))}
+
+      (and (vector? entry) (= 2 (count entry)))
+      {:approved entry
+       :manifest (or (:manifest context) (second entry))}
+
+      :else
+      {:approved (:approved context)
+       :manifest (:manifest context)})))
+
+
+(defn- scene-sink-coverage-error
+  [role descriptor sink]
+  (when (some? sink)
+    (if-not (wgpu-uast/plain-map? sink)
+      {:status :refused
+       :reason :unsupported-coverage
+       :detail {:role role :sink sink :cause :invalid-sink}}
+      (let [features (set (:features sink))
+            caps (when (contains? sink :capabilities) (set (:capabilities sink)))
+            req-features (case role
+                           :emissive #{:material/emissive}
+                           :material (into #{:material/custom}
+                                           (keep (fn [[k feat]]
+                                                   (when (contains? descriptor k) feat))
+                                                 scene-material-feature-map)))
+            missing-features (vec (sort-by str (remove features req-features)))
+            needs-multilayer? (or (= role :emissive)
+                                  (boolean (some #(contains? descriptor %)
+                                                 [:clearcoat :transmission :sheen :emissive])))]
+        (cond
+          (seq missing-features)
+          {:status :refused
+           :reason :unsupported-coverage
+           :detail {:role role :missing-features missing-features}}
+
+          (and needs-multilayer? (some? caps) (not (contains? caps :scene/multilayer-pbr)))
+          {:status :refused
+           :reason :unsupported-coverage
+           :detail {:role role :required :scene/multilayer-pbr :capabilities caps}}
+
+          :else nil)))))
+
+
+(defn- lower-semantic-scene-shader
+  [role shader-id descriptor param-values context]
+  (let [ctx (if (wgpu-uast/plain-map? context) context {})
+        shader-profile (get ctx :profile software/visual-profile)
+        allowed-profiles (or (:allowed-profiles ctx) #{software/visual-profile})
+        require-sw? (get ctx :require-software-parity? true)
+        output-transfer (get ctx :output-transfer :linear)
+        alpha-mode (get ctx :alpha-mode :premultiplied)]
+    (cond
+      (not (wgpu-uast/plain-map? descriptor))
+      {:status :refused
+       :reason (if (= role :emissive) :invalid-emissive :invalid-material)
+       :detail {:role role :descriptor descriptor}}
+
+      (some #(contains? descriptor %) forbidden-semantic-scene-keys)
+      {:status :refused
+       :reason :untrusted-shader
+       :detail {:role role
+                :forbidden (vec (sort-by str (filter #(contains? descriptor %)
+                                                     forbidden-semantic-scene-keys)))}}
+
+      (not (qualified-keyword? shader-id))
+      {:status :refused
+       :reason (if (= role :emissive) :invalid-emissive :invalid-material)
+       :detail {:role role :shader shader-id}}
+
+      (or (= software/exact-profile shader-profile)
+          (not (contains? allowed-profiles shader-profile)))
+      {:status :refused
+       :reason :unsupported-profile
+       :detail {:role role :profile shader-profile :allowed allowed-profiles}}
+
+      :else
+      (if-let [input-err (check-descriptor-inputs role descriptor)]
+        input-err
+        (if-let [cov-err (scene-sink-coverage-error role descriptor (:sink ctx))]
+          cov-err
+          (let [catalog (:semantic-shaders ctx)
+                raw-def (when (wgpu-uast/plain-map? catalog) (get catalog shader-id))]
+            (cond
+              (nil? raw-def)
+              {:status :refused
+               :reason :unknown-shader
+               :detail {:role role :shader shader-id}}
+
+              (untrusted-scene-shader-def? raw-def)
+              {:status :refused
+               :reason :untrusted-shader
+               :detail {:role role :shader shader-id :cause :untrusted-shader-definition}}
+
+              :else
+              (let [admit-opts (cond-> {:stage :fragment}
+                                 (:limits ctx) (assoc :limits (:limits ctx)))
+                    admitted (uast/admit raw-def admit-opts)]
+                (if (not= :admitted (:status admitted))
+                  {:status :refused
+                   :reason :admission-refused
+                   :detail {:role role :shader shader-id}
+                   :diagnostics (:diagnostics admitted)}
+                  (let [graph (:graph admitted)
+                        deriv-diag (software/derivative-diagnostic graph)]
+                    (if (and require-sw? (some? deriv-diag))
+                      {:status :refused
+                       :reason :unsupported-coverage
+                       :detail {:role role
+                                :shader shader-id
+                                :cause :derivative-unevaluable
+                                :diagnostic deriv-diag}
+                       :diagnostics [deriv-diag]}
+                      (let [{:keys [approved manifest]} (resolve-scene-shader-approval shader-id ctx)
+                            default-entry (if (= role :emissive)
+                                            :scene/semantic_emissive
+                                            :scene/semantic_material)
+                            entry (get ctx :entry default-entry)
+                            attr-sig (mapv (juxt :name :type :uniform) (:inputs graph))
+                            basis (cond-> {:manifest manifest
+                                           :approved approved
+                                           :binding-realization (get ctx :binding-realization :packed-uniform-v1)
+                                           :entry entry
+                                           :attribute-signature attr-sig
+                                           :precision :f32
+                                           :features (or (:features ctx) #{})
+                                           :output-transfer output-transfer
+                                           :alpha-mode alpha-mode}
+                                    (:input-realizations ctx)
+                                    (assoc :input-realizations (:input-realizations ctx))
+                                    (:limits ctx)
+                                    (assoc :limits (:limits ctx)))
+                            compiled (wgpu-uast/compile-wgsl admitted basis)]
+                        (if (not= :ok (:status compiled))
+                          {:status :refused
+                           :reason (:reason compiled)
+                           :detail {:role role :shader shader-id}
+                           :diagnostics (:diagnostics compiled)}
+                          (let [uniform-size (get-in compiled [:layout :uniforms :size] 0)
+                                packed (if (pos? uniform-size)
+                                         (wgpu-uast/pack-uniforms compiled (or param-values {}))
+                                         {:status :ok :size 0 :bytes []})]
+                            (if (not= :ok (:status packed))
+                              {:status :refused
+                               :reason (:reason packed)
+                               :detail {:role role :shader shader-id}
+                               :diagnostics (:diagnostics packed)}
+                              (let [sw-prep (when require-sw?
+                                              (software/prepare-visual-program
+                                                raw-def
+                                                (cond-> {:profile shader-profile
+                                                         :manifest manifest
+                                                         :approved approved
+                                                         :entry entry
+                                                         :output-transfer output-transfer
+                                                         :alpha-mode alpha-mode
+                                                         :features (or (:features ctx) #{})}
+                                                  (:input-realizations ctx)
+                                                  (assoc :input-realizations (:input-realizations ctx))
+                                                  (:limits ctx)
+                                                  (assoc :limits (:limits ctx)))))]
+                                (if (and require-sw? (not= :ok (:status sw-prep)))
+                                  {:status :refused
+                                   :reason (:reason sw-prep)
+                                   :detail {:role role :shader shader-id :stage :software-prepare}
+                                   :diagnostics (:diagnostics sw-prep)}
+                                  (let [wgsl (:wgsl compiled)
+                                        cmd-bindings (mapv scene-wgpu-binding->command-binding (:bindings compiled))
+                                        prog-id (or (:program-id ctx)
+                                                    (keyword (if (= role :emissive)
+                                                               "scene-emissive"
+                                                               "scene-material")
+                                                             (str (name shader-id)
+                                                                  "-"
+                                                                  (subs (:content-hash compiled) 0 12))))
+                                        prog-cmd (command/normalize
+                                                   {:dao.nao.wgpu/op :dao.nao.wgpu/program
+                                                    :dao.nao.wgpu/epoch (get ctx :epoch 1)
+                                                    :dao.nao.wgpu/request (get ctx :request word/one)
+                                                    :dao.nao.wgpu/id prog-id
+                                                    :dao.nao.wgpu/digest (jing/blake3-bytes (htext/utf8-encode wgsl))
+                                                    :dao.nao.wgpu/wgsl wgsl
+                                                    :dao.nao.wgpu/bindings cmd-bindings
+                                                    :dao.nao.wgpu/vertex []})]
+                                    (cond-> {:status :ok
+                                             :role role
+                                             :shader shader-id
+                                             :profile shader-profile
+                                             :param-values (or param-values {})
+                                             :program prog-cmd
+                                             :wgsl wgsl
+                                             :content-hash (:content-hash compiled)
+                                             :specialization-key (:specialization-key compiled)
+                                             :layout (:layout compiled)
+                                             :bindings (:bindings compiled)
+                                             :uniforms packed
+                                             :derivation (:derivation compiled)}
+                                      (:source-derivation compiled)
+                                      (assoc :source-derivation (:source-derivation compiled))
+                                      sw-prep
+                                      (assoc :software-program sw-prep))))))))))))))))))))
+
+
+(defn- extract-material-uniform-params
+  [material context]
+  (let [from-pbr (reduce-kv (fn [acc mat-k uast-k]
+                              (if (and (contains? material mat-k)
+                                       (finite-number? (get material mat-k)))
+                                (assoc acc uast-k (get material mat-k))
+                                acc))
+                            {}
+                            material-scalar-param-aliases)
+        from-inputs (if (wgpu-uast/plain-map? (:inputs material))
+                      (:inputs material)
+                      {})
+        from-ctx (if (wgpu-uast/plain-map? (:param-values context))
+                   (:param-values context)
+                   {})]
+    (merge from-pbr from-inputs from-ctx)))
+
+
+(defn lower-semantic-emissive
+  "Lower a 3D `:scene/instance` `:emissive` semantic shader hook (e.g.
+   `{:definition :hash/heat-ramp :inputs {:sim/heat 0.5}}`, or a full material
+   map containing `:emissive`) through local UAST re-admission,
+   `yang.postgraphics.wgpu.uast/compile-wgsl`, and `wgpu-uast/pack-uniforms`,
+   emitting a normalized `:dao.nao.wgpu/program` command (zero `dao.nao.wgpu`
+   host ABI changes) paired with `yang.postgraphics.software` parity support.
+
+   All `:inputs` entries must be finite numeric scalars or non-empty finite
+   numeric vectors; unresolved field bindings (such as `{:sim/heat :field/heat}`)
+   refuse cleanly with `:unsupported-coverage` (`:cause :unresolved-field-binding`)."
+  [emissive-or-material context]
+  (let [emissive (if (and (wgpu-uast/plain-map? emissive-or-material)
+                          (contains? emissive-or-material :emissive)
+                          (not (contains? emissive-or-material :definition)))
+                   (:emissive emissive-or-material)
+                   emissive-or-material)
+        shader-id (when (wgpu-uast/plain-map? emissive) (:definition emissive))
+        param-values (merge (if (wgpu-uast/plain-map? (:inputs emissive))
+                              (:inputs emissive)
+                              {})
+                            (if (wgpu-uast/plain-map? (:param-values context))
+                              (:param-values context)
+                              {}))]
+    (lower-semantic-scene-shader :emissive shader-id emissive param-values context)))
+
+
+(defn lower-semantic-material
+  "Lower a 3D `:scene/instance` custom `:material` hook (e.g. `:material/velvet`,
+   optionally carrying an `:emissive` hook such as `:hash/heat-ramp`) through
+   local UAST re-admission, `yang.postgraphics.wgpu.uast/compile-wgsl`, and
+   `wgpu-uast/pack-uniforms`, emitting normalized `:dao.nao.wgpu/program`
+   commands (zero `dao.nao.wgpu` host ABI changes) and `yang.postgraphics.software`
+   visual parity handles."
+  [material context]
+  (let [shader-id (when (wgpu-uast/plain-map? material) (:model material))
+        param-values (if (wgpu-uast/plain-map? material)
+                       (extract-material-uniform-params material context)
+                       {})
+        mat-res (lower-semantic-scene-shader :material shader-id material param-values context)]
+    (if (not= :ok (:status mat-res))
+      mat-res
+      (if (and (contains? material :emissive)
+               (not= false (:lower-emissive? context)))
+        (let [base-req (get context :request word/one)
+              em-ctx (-> context
+                         (assoc :request (word/add base-req word/one))
+                         (dissoc :program-id :entry :param-values)
+                         (merge (when (wgpu-uast/plain-map? (:emissive-context context))
+                                  (:emissive-context context))))
+              em-res (lower-semantic-emissive (:emissive material) em-ctx)]
+          (if (not= :ok (:status em-res))
+            em-res
+            (assoc mat-res
+                   :emissive em-res
+                   :commands [(:program mat-res) (:program em-res)])))
+        (assoc mat-res :commands [(:program mat-res)])))))
+
+
+(defn evaluate-semantic-material-pixel
+  "Evaluate a lowered 3D semantic material or emissive hook at one sample via
+   `yang.postgraphics.software/evaluate-visual-pixel` for CPU reference and
+   SDR parity verification."
+  [lowered {:keys [params fields textures samples] :as sample-inputs}]
+  (let [sw-prog (:software-program lowered)]
+    (if-not sw-prog
+      {:status :refused
+       :reason :unsupported-coverage
+       :detail {:cause :software-program-unavailable}}
+      (software/evaluate-visual-pixel
+        sw-prog
+        (cond-> {:params (merge (:param-values lowered) (or params {}))}
+          (some? fields) (assoc :fields fields)
+          (some? textures) (assoc :textures textures)
+          (some? samples) (assoc :samples samples))
+        (select-keys sample-inputs [:output-transfer :alpha-mode :apply-output-transfer?])))))
