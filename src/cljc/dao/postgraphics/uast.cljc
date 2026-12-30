@@ -808,11 +808,76 @@
         nil))))
 
 
+(defn- int-vector-type?
+  [t]
+  (and (vector-type? t) (contains? integer-types (nth t 1))))
+
+
+(defn- vector-value-lane-ranges
+  "Per-lane singleton intervals `[[v0 v0] [v1 v1] ...]` for an integer vector
+   literal or constant value (P1-06, R2-P0)."
+  [t value]
+  (when (and (int-vector-type? t)
+             (vector? value)
+             (= (nth t 2) (count value))
+             (every? integer/exact-integer? value))
+    (mapv (fn [v] [v v]) value)))
+
+
+(defn- vector-param-lane-ranges
+  "Per-lane closed interval `[[lo hi] [lo hi] ...]` replicated across all `n`
+   lanes for a ranged integer vector parameter (P1-06, R2-P0)."
+  [t range]
+  (when (and (int-vector-type? t) (range-declared? range))
+    (vec (repeat (nth t 2) range))))
+
+
+(defn- check-integer-div-mod!
+  "Component-aware soundness check for scalar and vector integer `:div` and
+   `:mod` (P1-06): every lane must prove a strictly nonzero divisor interval,
+   and every signed `:i32` lane whose divisor interval includes `-1` must
+   prove the dividend excludes `INT_MIN` (-2147483648)."
+  [refuse! path op result p0 p1]
+  (let [comp-t (component-type result)
+        vec? (vector-type? result)
+        n (if vec? (nth result 2) 1)
+        dv-lanes (if vec?
+                   (or (:lane-ranges p0) (vec (repeat n nil)))
+                   [(:range p0)])
+        dr-lanes (if vec?
+                   (or (:lane-ranges p1) (vec (repeat n nil)))
+                   [(:range p1)])]
+    (loop [i 0]
+      (when (< i n)
+        (let [dv (nth dv-lanes i)
+              dr (nth dr-lanes i)]
+          (cond
+            (or (nil? dr) (<= (first dr) 0 (second dr)))
+            (refuse! :semantic path :op :division-by-zero
+                     (cond-> {:op op :divisor-range dr}
+                       vec? (assoc :lane i)))
+
+            (and (= :i32 comp-t)
+                 (<= (first dr) -1 (second dr))
+                 (or (nil? dv) (<= (first dv) -2147483648 (second dv))))
+            (refuse! :semantic path :op :integer-overflow
+                     (cond-> {:op op :dividend-range dv :divisor-range dr}
+                       vec? (assoc :lane i)))
+
+            :else
+            (recur (inc i))))))))
+
+
 (defn- proof
   "A node's proof: `{:type t :uniform u :range r}`, r the proven closed
-   interval of an integer scalar (nil when none is proved)."
-  [type uniform range]
-  {:type type :uniform (boolean uniform) :range range})
+   interval of an integer scalar (nil when none is proved). Integer vector
+   expressions may also carry internal `:lane-ranges` for component-aware
+   proofs (stripped before exposing `:proofs` on the admitted record)."
+  ([type uniform range]
+   {:type type :uniform (boolean uniform) :range range})
+  ([type uniform range lane-ranges]
+   (cond-> {:type type :uniform (boolean uniform) :range range}
+     lane-ranges (assoc :lane-ranges lane-ranges))))
 
 
 (declare infer)
@@ -860,12 +925,15 @@
                   (if-some [constant (get-in env [:constants (:name node)])]
                     (proof (:type constant) true
                            (when (integer/exact-integer? (:value constant))
-                             [(:value constant) (:value constant)]))
+                             [(:value constant) (:value constant)])
+                           (vector-value-lane-ranges (:type constant) (:value constant)))
                     (missing :constant :unbound-constant {:name (:name node)}))
 
                   :param
                   (if-some [param (get-in env [:params (:name node)])]
-                    (proof (:type param) (:uniform param) (:range param))
+                    (proof (:type param) (:uniform param) (:range param)
+                           (or (:lane-ranges param)
+                               (vector-param-lane-ranges (:type param) (:range param))))
                     (missing :param :unbound-param {:name (:name node)}))
 
                   :literal
@@ -879,7 +947,8 @@
                                 (finite-scalar? (:value node)))
                            [(:value node) (:value node)]
 
-                           :else nil))
+                           :else nil)
+                         (vector-value-lane-ranges (:value-type node) (:value node)))
 
                   :read
                   (let [index (infer-at ctx node :index path env divergent?)
@@ -917,7 +986,8 @@
                       (missing :index :unproven-index {:index index :of (:type of)})
 
                       :else
-                      (proof (nth (:type of) 1) (:uniform of) nil)))
+                      (proof (nth (:type of) 1) (:uniform of)
+                             (when-let [lr (:lane-ranges of)] (nth lr index)))))
 
                   :combine
                   (if-not (vector? (:of node))
@@ -941,8 +1011,11 @@
                         (missing :of :type-mismatch {:types (mapv :type proofs)})
 
                         :else
-                        (proof [:vec (:type (first proofs)) (count parts)]
-                               (uniform-all proofs) nil))))
+                        (let [elem-t (:type (first proofs))]
+                          (proof [:vec elem-t (count parts)]
+                                 (uniform-all proofs) nil
+                                 (when (integer-types elem-t)
+                                   (mapv :range proofs)))))))
 
                   :call
                   (let [proofs (infer-args ctx node path env divergent?)
@@ -966,18 +1039,10 @@
                               (when (or (nil? base-range) (neg? (first base-range)))
                                 (refuse! :semantic path :op :pow-negative-base
                                          {:op op :base-range base-range}))))
-                          (when (and (contains? #{:div :mod} op) (integer-types result))
-                            (let [dividend (:range (first proofs))
-                                  divisor (:range (second proofs))]
-                              (when (and divisor (<= (first divisor) 0 (second divisor)))
-                                (refuse! :semantic path :op :division-by-zero
-                                         {:op op :divisor-range divisor}))
-                              (when (and (= :div op) (= :i32 result) dividend divisor
-                                         (<= (first dividend) -2147483648 (second dividend))
-                                         (<= (first divisor) -1 (second divisor)))
-                                (refuse! :semantic path :op :integer-overflow
-                                         {:op op :dividend-range dividend
-                                          :divisor-range divisor}))))
+                          (when (and (contains? #{:div :mod} op)
+                                     (contains? integer-types (component-type result)))
+                            (check-integer-div-mod! refuse! path op result
+                                                    (first proofs) (second proofs)))
                           (proof result (uniform-all proofs)
                                  (when (and (integer-types result) (not (contains? derivative-ops op)))
                                    (range-of-call op (mapv :range proofs) result types)))))))
@@ -1151,9 +1216,11 @@
                              (assoc env
                                     :params (into {}
                                                   (map (fn [name argument]
-                                                         [name {:type (:type argument)
-                                                                :uniform (:uniform argument)
-                                                                :range (:range argument)}])
+                                                         [name (cond-> {:type (:type argument)
+                                                                        :uniform (:uniform argument)
+                                                                        :range (:range argument)}
+                                                                 (:lane-ranges argument)
+                                                                 (assoc :lane-ranges (:lane-ranges argument)))])
                                                        (:params function) proofs))
                                     :inline-depth (inc (:inline-depth env))
                                     :folds [])
@@ -1751,22 +1818,51 @@
                {:status :refused :diagnostic (first @found) :diagnostics @found})))))))
 
 
+(def ^:private specialization-target-option-keys
+  [:output-transfer :alpha-mode :binding-realization :workgroup-size
+   :input-realizations :count-param :output-length :index-param])
+
+
+(defn- normalize-input-realizations
+  "Drop default `:linear` entries from `:input-realizations` so omitted,
+   empty `{}`, and explicit `{k :linear}` all canonicalize to the same
+   specialization key (P0-02)."
+  [ir]
+  (when (map? ir)
+    (let [non-linear (into {} (remove (fn [[_ v]] (= :linear v))) ir)]
+      (when (seq non-linear)
+        non-linear))))
+
+
 (defn specialization-key
-  "What one specialization depends on (v11:110, wgsl §6.1), hashed: the
+  "What one specialization depends on (v11:110, wgsl §6.1, P0-02), hashed: the
    graph and manifest digests, the stage and entry, the typed attribute
    signature, the precision, the uniformity variant, the feature set, the
-   typed constants, and every code-generating target option present in the
-   basis (`:output-transfer`, `:alpha-mode`, `:binding-realization`,
-   `:workgroup-size`). basis is `{:manifest digest :entry k
+   typed constants, and every effective code-generating target option present
+   in the basis (`:output-transfer`, `:alpha-mode`, `:binding-realization`,
+   `:workgroup-size`, `:input-realizations`, `:count-param`, `:output-length`,
+   `:index-param`). basis is `{:manifest digest :entry k
    :attribute-signature [[name type uniform?] ...] :precision p :features
    #{kw} ...}`. Answers `{:digest lowercase-hex :address a :basis b}`; two
    calls with equal answers name one specialization. Target options are
-   folded only when present, so a basis without them keeps the historical
-   key shape."
+   folded only when non-nil (and `:input-realizations` drops default `:linear`
+   entries), so a basis without them keeps the historical key shape."
   [admitted basis]
-  (let [target-options (select-keys basis [:output-transfer :alpha-mode
-                                           :binding-realization :workgroup-size])
-        full (-> (get admitted :key)
+  (let [raw-opts (select-keys basis specialization-target-option-keys)
+        target-options (reduce-kv
+                         (fn [m k v]
+                           (cond
+                             (nil? v) m
+                             (= k :input-realizations)
+                             (if-let [norm-ir (normalize-input-realizations v)]
+                               (assoc m k norm-ir)
+                               m)
+                             :else (assoc m k v)))
+                         {}
+                         raw-opts)
+        admitted-key (select-keys (get admitted :key)
+                                  [:graph :stage :uniformity :constants])
+        full (-> admitted-key
                  (assoc :manifest (:manifest basis)
                         :entry (:entry basis)
                         :attribute-signature (:attribute-signature basis)
@@ -1774,7 +1870,7 @@
                         :features (set (:features basis)))
                  (cond-> (seq target-options) (merge target-options))
                  (dissoc :constants)
-                 (assoc :typed-constants (get-in admitted [:key :constants]))
+                 (assoc :typed-constants (:constants admitted-key))
                  world/normalize)]
     {:digest (world/digest full)
      :address (world/address full)
