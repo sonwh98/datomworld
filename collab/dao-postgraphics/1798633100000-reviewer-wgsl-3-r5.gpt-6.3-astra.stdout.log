@@ -1,0 +1,696 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-3
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c6d8-2e85-77e3-bc30-2056473b7f4c
+--------
+user
+Perform a focused read-only R5 final sign-off check of branch feat/wgsl-3-uast-lowering in /Users/sto/workspace/datomworld-wgsl-3. Read /Users/sto/workspace/datomworld-wgsl-3/collab/dao-postgraphics/1798632700000-reviewer-wgsl-3-r4.gpt-6.3-astra.findings.md and verify that the single remaining P2-04 PersistentQueue / coll? bounded-value-walk fix in src/cljc/yang/postgraphics/wgpu/uast.cljc and its regression test in test/yang/postgraphics/wgpu/uast_test.cljc completely close P2-04 with 0 world/address calls across lower-wgsl, specialization-key, and specialize. All 4 runtimes (CLJ 95/2730, Jolt 82/1422, CLJS 113/2107, CLJD 81/81) and clj-kondo (0/0) are already verified green. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll read the R4 finding, trace the three entry points, and check that the regression would catch even one `world/address` call. I’ll keep the review read-only.
+exec
+/bin/zsh -lc "git status --short --branch; cat collab/dao-postgraphics/1798632700000-reviewer-wgsl-3-r4.gpt-6.3-astra.findings.md; rg -n '"'^#|reviewer'"' docs/design/datom.world.md | head -90; git log -3 --oneline" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 6265ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-WowjgXyA' (errno=Operation not permitted)
+2026-12-30 19:06:38.533 xcodebuild[63037:60730829]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:06:38.814 xcodebuild[63037:60730828] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-QxzPUQiA' (errno=Operation not permitted)
+2026-12-30 19:06:39.605 xcodebuild[63042:60730891]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:06:39.770 xcodebuild[63042:60730889] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-3-uast-lowering
+ M src/cljc/dao/postgraphics/uast.cljc
+ M src/cljc/yang/postgraphics/wgpu.cljc
+ M test/dao/postgraphics/uast_test.cljc
+ M test/yang/postgraphics/wgpu_test.cljc
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering-cljd-fix.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering.prompt.md
+?? collab/dao-postgraphics/1798628400000-reviewer-wgsl-3-uast-lowering.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798628400000-reviewer-wgsl-3-uast-lowering.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798628400000-reviewer-wgsl-3-uast-lowering.prompt.md
+?? collab/dao-postgraphics/1798629500000-graphics-engineer-wgsl-3-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798629500000-graphics-engineer-wgsl-3-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798629500000-graphics-engineer-wgsl-3-r2.prompt.md
+?? collab/dao-postgraphics/1798630500000-reviewer-wgsl-3-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798630500000-reviewer-wgsl-3-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798630600000-reviewer-wgsl-3-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798630600000-reviewer-wgsl-3-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798631200000-graphics-engineer-wgsl-3-r3.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798631200000-graphics-engineer-wgsl-3-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798631200000-graphics-engineer-wgsl-3-r3.prompt.md
+?? collab/dao-postgraphics/1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798632300000-graphics-engineer-wgsl-3-r4.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798632300000-graphics-engineer-wgsl-3-r4.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798632700000-reviewer-wgsl-3-r4.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798632700000-reviewer-wgsl-3-r4.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798632900000-graphics-engineer-wgsl-3-r5.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798633100000-reviewer-wgsl-3-r5.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798633100000-reviewer-wgsl-3-r5.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/wgpu/uast.cljc
+?? test/yang/postgraphics/wgpu/uast_test.cljc
+## R4 final sign-off review
+
+**One P2 blocker remains.** All original R3 counterexamples are resolved, but an additional adversarial probe exposed a bounded-validation bypass.
+
+| Item | Status |
+|---|---|
+| P2-04 — Full-graph bounded validation | ⚠️ Partial |
+| P2-04 — Sorted-map refusal | ✅ Resolved |
+| P2-03 — Legacy `:args nil` refusal mapping | ✅ Resolved |
+| P2-06 — Unguarded normalization mutation | ✅ Resolved |
+| Advect canonical `:count-param` | ✅ Resolved |
+
+### P2-04 — Persistent queues bypass bounded validation
+
+[wgpu/uast.cljc:754](src/cljc/yang/postgraphics/wgpu/uast.cljc#L754) · [world.cljc:228](src/cljc/dao/postgraphics/world.cljc#L228)
+
+The bounded walker checks vectors, sets and `seq?` values. However, `world/address` also recursively normalizes `list?` values.
+
+On CLJ, `PersistentQueue` satisfies `list?` while returning false for `seq?`.
+
+I reproduced the bypass by placing this value in an input descriptor's `:domain`:
+
+```clojure
+(conj clojure.lang.PersistentQueue/EMPTY
+      (nth (iterate vector :x) 150))
+```
+
+`bounded-value-check` returned `nil`, and `check-graph-envelope` returned `{:status :ok}`.
+
+Independent `world/address` instrumentation confirmed the following.
+
+| Entry point | Graph-address calls before refusal |
+|---|---:|
+| `lower-wgsl` | 1 |
+| `specialization-key` | 1 |
+| `specialize` | 1 |
+
+**Required correction:** Include `(list? x)` in `bounded-value-walk` and add a CLJ regression asserting zero graph-address calls across all three entry points.
+
+### Verification
+
+- Independent focused CLJ run passed 27 tests and 491 assertions.
+- Additional nested malformed primitive probes returned the expected historical refusal codes.
+- Four-runtime suites and clj-kondo were green as supplied.
+- No tracked files were modified.
+
+The remaining bypass prevents unconditional zero-regression sign-off.
+
+VERDICT: CHANGES REQUESTED5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-gaIQWc6L' (errno=Operation not permitted)
+2026-12-30 19:06:41.420 xcodebuild[63053:60730965]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:06:41.584 xcodebuild[63053:60730960] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-M0VGAYBO' (errno=Operation not permitted)
+2026-12-30 19:06:42.263 xcodebuild[63057:60731039]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:06:42.441 xcodebuild[63057:60731033] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+1994da9b1 Merge branch 'feat/wgsl-2-source-mesh-unlit' (wgsl-2)
+cfc07c9ad docs(collab): archive wgsl-2 implementation and GLM-5.3 sign-off artifacts
+401d5c0e7 feat(yang.postgraphics.wgpu): migrate source and mesh_unlit shaders to yang.wgsl (wgsl-2)
+
+exec
+/bin/zsh -lc "sed -n '112,160p' docs/design/datom.world.md; f=src/cljc/yang/postgraphics/wgpu/uast.cljc; sed -n '712,823p' "'$f; rg -n '"'world/address|defn (lower-wgsl|specializ)|check-graph-envelope' "'$f; rg -n -C 15 PersistentQueue test/yang/postgraphics/wgpu/uast_test.cljc; sed -n '"'207,245p' src/cljc/dao/postgraphics/world.cljc; which java; ls .cpcache | head" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+                (world/digest {:policy :dao.postgraphics.uast/local-admission-v1
+                               :limits limits}))))
+
+
+(defn- safe-world-normalize
+  [x]
+  (try
+    (world/normalize x)
+    (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+      ::invalid)))
+
+
+(defn- safe-world-address
+  [x]
+  (try
+    (world/address x)
+    (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+      nil)))
+
+
+(defn- bounded-value-walk
+  "Total, fail-fast structural walk over ANY arbitrary value (maps, vectors,
+   sets, lists/seqs) enforcing strict depth and node budgets and rejecting
+   sorted collections before any `world/address`, `world/normalize`, or
+   recursive traversal (P2-04)."
+  [x depth budget]
+  (vswap! budget dec)
+  (cond
+    (neg? @budget) :complexity-budget
+    (> depth max-data-depth) :depth-exceeded
+    (sorted? x) :sorted-collection
+    (map? x)
+    (if (> (count x) @budget)
+      :complexity-budget
+      (reduce-kv
+        (fn [_ k v]
+          (if-let [err (or (bounded-value-walk k (inc depth) budget)
+                           (bounded-value-walk v (inc depth) budget))]
+            (reduced err)
+            nil))
+        nil
+        x))
+    (or (vector? x) (list? x) (seq? x) (set? x) (coll? x))
+    (loop [s (seq x)]
+      (when s
+        (if-let [err (bounded-value-walk (first s) (inc depth) budget)]
+          err
+          (recur (next s)))))
+    :else nil))
+
+
+(defn bounded-value-check
+  "Return nil when `x` is structurally bounded and contains no sorted
+   collections, or a refusal keyword (`:depth-exceeded`, `:complexity-budget`,
+   `:sorted-collection`). Runs BEFORE any `world/address` or `world/normalize`
+   call (P2-04)."
+  [x]
+  (bounded-value-walk x 0 (volatile! max-data-nodes)))
+
+
+(defn- bounded-node-walk
+  "Bounded fail-fast structural walk over an untrusted expression tree before
+   any recursive qualification (P2-04). Collects all encountered keyword
+   namespaces into `ns-acc`."
+  [node depth budget ns-acc]
+  (vswap! budget dec)
+  (cond
+    (neg? @budget) :complexity-budget
+    (> depth max-envelope-depth) :depth-exceeded
+    (not (plain-map? node)) nil
+    (> (count node) 24) :complexity-budget
+    :else
+    (do
+      (doseq [k [:name :field :texture :over]]
+        (let [v (get node k)]
+          (when (and (keyword? v) (namespace v))
+            (vswap! ns-acc conj (namespace v)))))
+      (or (some (fn [slot]
+                  (when (contains? node slot)
+                    (bounded-node-walk (get node slot) (inc depth) budget ns-acc)))
+                [:index :of :test :then :else :at :lod :count :init :body])
+          (some (fn [slot]
+                  (let [v (get node slot)]
+                    (when (vector? v)
+                      (if (> (count v) @budget)
+                        :complexity-budget
+                        (some #(bounded-node-walk % (inc depth) budget ns-acc) v)))))
+                [:of :args])))))
+
+
+(defn check-graph-envelope
+  "Total, bounded structural, container, and closed-key envelope validation
+   over the ENTIRE graph value (including all descriptors such as `:domain`,
+   `:inputs`, `:outputs`, `:constants`, `:fields`, `:textures`, `:bodies`,
+   and `:functions`) run BEFORE any `uast/constants-of`, `world/normalize`,
+   `world/address`, or recursive traversal (P0-01, P2-04)."
+  [graph]
+  (if-not (plain-map? graph)
+    (refuse :unverified-admission [:graph] "Graph must be a plain map")
+    (if-let [val-err (bounded-value-check graph)]
+      (refuse :unverified-admission [:graph]
+              (case val-err
+                :depth-exceeded "Graph structural depth exceeds budget"
+                :sorted-collection "Graph contains unsupported sorted collection"
+                "Graph structural size exceeds budget"))
+      (cond
+        (> (count graph) (count allowed-graph-keys))
+        (refuse :unverified-admission [:graph] "Graph contains unknown top-level keys")
+
+        (not (every? allowed-graph-keys (keys graph)))
+        (refuse :unverified-admission [:graph] "Graph contains unknown top-level keys")
+
+727:    (world/address x)
+735:   sorted collections before any `world/address`, `world/normalize`, or
+766:   `:sorted-collection`). Runs BEFORE any `world/address` or `world/normalize`
+802:(defn check-graph-envelope
+807:   `world/address`, or recursive traversal (P0-01, P2-04)."
+862:        ;; P2-04: bound AST depth & node count BEFORE world/address or recursive normalization
+1163:          env-res (check-graph-envelope graph)
+1303:                       (and (nil? src-err) (not= (:parent basis) (world/address src-rec)))
+1339:                  has-src? [(world/address src-rec) src-rec]
+1348:                    [(world/address synth) synth]))]
+2644:(defn lower-wgsl
+1498-      (is (= :refused (:status (wgpu-uast/lower-wgsl deep-domain-adm deep-domain-opts))))
+1499-      (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-domain-adm deep-domain-opts))))
+1500-      (is (= :specialization-pins (catch-reason #(gpu/specialize deep-domain-adm deep-domain-opts))))
+1501-      ;; 150-deep legacy expr refused across lower-wgsl, wgpu/specialization-key, wgpu/specialize
+1502-      (is (= :refused (:status (wgpu-uast/lower-wgsl deep-legacy-adm deep-legacy-opts))))
+1503-      (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-legacy-adm deep-legacy-opts))))
+1504-      (is (= :specialization-pins (catch-reason #(gpu/specialize deep-legacy-adm deep-legacy-opts))))
+1505-      ;; sorted-map inputs never throw ClassCastException
+1506-      (is (= :refused (:status (wgpu-uast/lower-wgsl (sorted-map 1 1) {}))))
+1507-      (is (= :refused (:status (wgpu-uast/lower-wgsl hot (sorted-map 1 1)))))
+1508-      (is (= :refused (:status (wgpu-uast/lower-wgsl hot (basis-for hot {:source-derivation (sorted-map 1 1)})))))
+1509-      (is (= :specialization-pins (catch-reason #(gpu/specialization-key (sorted-map 1 1) {}))))
+1510-      (is (= :specialization-pins (catch-reason #(gpu/specialize (sorted-map 1 1) {}))))
+1511-      (is (= :specialization-pins (catch-reason #(gpu/specialization-key hot (sorted-map 1 1)))))
+1512-      ;; CLJ instrumentation: prove world/address is NEVER called before refusal on 150-deep inputs
+1513:      ;; including PersistentQueue (which satisfies coll?/list? but not seq?)
+1514-      #?(:cljd nil
+1515-         :clj
+1516-         (let [calls (atom 0)
+1517-               orig world/address
+1518:               queue-domain (conj clojure.lang.PersistentQueue/EMPTY (nth (iterate vector :x) 150))
+1519-               queue-domain-adm (assoc-in deep-domain-adm [:graph :inputs 0 :domain] queue-domain)]
+1520-           (with-redefs [world/address (fn [x] (swap! calls inc) (orig x))]
+1521-             (is (= :refused (:status (wgpu-uast/lower-wgsl deep-domain-adm deep-domain-opts))))
+1522-             (is (= :refused (:status (wgpu-uast/lower-wgsl deep-legacy-adm deep-legacy-opts))))
+1523-             (is (= :refused (:status (wgpu-uast/lower-wgsl queue-domain-adm deep-domain-opts))))
+1524-             (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-domain-adm deep-domain-opts))))
+1525-             (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-legacy-adm deep-legacy-opts))))
+1526-             (is (= :specialization-pins (catch-reason #(gpu/specialization-key queue-domain-adm deep-domain-opts))))
+1527-             (is (= :specialization-pins (catch-reason #(gpu/specialize deep-domain-adm deep-domain-opts))))
+1528-             (is (= :specialization-pins (catch-reason #(gpu/specialize deep-legacy-adm deep-legacy-opts))))
+1529-             (is (= :specialization-pins (catch-reason #(gpu/specialize queue-domain-adm deep-domain-opts))))
+1530-             (is (= 0 @calls) "world/address must not be called before bounded structural validation")))))))
+1531-
+1532-
+1533-(deftest pack-uniforms-binary32-overflow-and-boundaries-p2-05-test
+  (loop [items (seq s)
+         acc #{}]
+    (if-let [x (first items)]
+      (let [x' (norm x (when path (conj path x)))]
+        (if (contains? acc x')
+          (reject :duplicate-element x' path)
+          (recur (next items) (conj acc x'))))
+      acc)))
+
+
+(defn- norm
+  [x path]
+  (cond
+    (nil? x) nil
+    (boolean? x) x
+    (keyword? x) x
+    (string? x) x
+    (vector? x) (do (check-meta x path) (norm-seq x path))
+    (set? x) (norm-set x path)
+    (record? x) (reject :unsupported-value x path)
+    (map? x) (norm-map x path)
+    (or (list? x) (seq? x)) (norm-seq x path)
+    (symbol? x) (reject :unsupported-value x path)
+    (fn? x) (reject :unsupported-value x path)
+    (cbor/byte-payload? x) (reject :writable-value x path)
+    :else (number* x path)))
+
+
+(defn normalize
+  "v with every number, key, set member and collection in canonical form,
+   the one form `dao.jing/canonical-bytes` encodes alike on every host.
+
+   Collections are rebuilt (lists become vectors, metadata other than reader
+   position keys is refused `:metadata`), so the answer shares no mutable or
+   lazy structure with v. Refused, with an `ex-info` whose data carries
+   `:dao.postgraphics/refusal` and the `:path` of the offender:
+   `:unsafe-integer`, `:nonfinite`, `:unsupported-number`,
+   `:duplicate-key`, `:duplicate-element`, `:metadata`, `:writable-value`
+   (a host byte array), `:unsupported-value` (a symbol, function or record)."
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+1346013985.basis
+1346013985.cp
+1736137140.basis
+1736137140.cp
+1736137140.main
+2276128749.basis
+2276128749.cp
+2410757473.basis
+2410757473.cp
+2410757473.main
+
+exec
+/bin/zsh -lc "sed -n '1470,1499p' test/yang/postgraphics/wgpu/uast_test.cljc; sed -n '1153,1188p;2644,2664p' src/cljc/yang/postgraphics/wgpu/uast.cljc; rg -n 'defn specializ|check-graph-envelope|verify-admission' src/cljc/yang/postgraphics/wgpu.cljc; for f in .cpcache/*.cp; do echo \""'$f $(head -c 90 "$f")"; done | head -15' in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+          deep-domain-adm {:status :admitted
+                           :graph deep-domain-graph
+                           :key {:graph (world/address {:placeholder :domain})
+                                 :stage :fragment :uniformity {:p/out :varying} :constants {}}}
+          deep-domain-opts {:manifest manifest-v1
+                            :approved [(world/address {:placeholder :domain}) manifest-v1]
+                            :binding-realization :legacy-material-v1 :entry :material
+                            :attribute-signature [[:p/x :f32 false]] :precision :f32
+                            :features #{} :layout []}
+          deep-legacy-body (reduce (fn [acc _] {:type :call :op :neg :args [acc]})
+                                   {:type :literal :value 1.0 :value-type :f32}
+                                   (range 150))
+          deep-legacy-graph {:stage :fragment :inputs [] :outputs [{:name :out :type :f32}]
+                             :bodies {:out deep-legacy-body}
+                             :constants [] :fields [] :textures [] :functions {}}
+          deep-legacy-adm {:status :admitted
+                           :graph deep-legacy-graph
+                           :key {:graph (world/address {:placeholder :legacy})
+                                 :stage :fragment :uniformity {:out :uniform} :constants {}}}
+          deep-legacy-opts {:manifest manifest-v1
+                            :approved [(world/address {:placeholder :legacy}) manifest-v1]
+                            :binding-realization :legacy-material-v1 :entry :material
+                            :attribute-signature [] :precision :f32 :features #{} :layout []}
+          catch-reason (fn [f]
+                         (try (f) nil
+                              (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+                                (:reason (ex-data e)))))]
+      ;; 150-deep :domain refused across lower-wgsl, wgpu/specialization-key, wgpu/specialize
+      (is (= :refused (:status (wgpu-uast/lower-wgsl deep-domain-adm deep-domain-opts))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-domain-adm deep-domain-opts))))
+
+    (or (not= :admitted (:status admitted))
+        (not (plain-map? (:graph admitted)))
+        (not (plain-map? (:key admitted))))
+    (refuse :not-admitted []
+            "Input must carry :status :admitted with :graph and :key maps")
+
+    :else
+    (let [graph (:graph admitted)
+          akey (:key admitted)
+          env-res (check-graph-envelope graph)
+          key-err (when (= :ok (:status env-res)) (bounded-value-check akey))]
+      (cond
+        (not= :ok (:status env-res))
+        env-res
+
+        (some? key-err)
+        (refuse :unverified-admission [:key]
+                "Admitted :key failed bounded structural validation")
+
+        ;; P1-01: closed key set on (:key admitted) — reject any extra/unknown keys
+        (not= allowed-admitted-key-keys (set (keys akey)))
+        (refuse :unverified-admission [:key]
+                "Admitted :key must contain exactly :graph, :stage, :uniformity, and :constants")
+
+        :else
+        (let [graph-addr (safe-world-address graph)
+              norm-akey-consts (safe-world-normalize (:constants akey))
+              norm-graph-consts (safe-world-normalize (uast/constants-of (get graph :constants [])))]
+          (cond
+            (nil? graph-addr)
+            (refuse :unverified-admission [:graph]
+                    "Graph failed canonical normalization")
+
+            (not= (:graph akey) graph-addr)
+            (refuse :unverified-admission [:key :graph]
+(defn lower-wgsl
+  "Pure UAST -> `yang.wgsl` EDN lowering (§6.2).
+   Locally re-admits `admitted` through `dao.postgraphics.uast/admit`, verifies
+   approval pins, stage interfaces, and host-shareable buffer contracts,
+   computes canonical lowercase-hex `specialization-key` over all effective
+   code-generating options, and returns closed v1 `yang.wgsl` EDN plus layout,
+   bindings, and two-stage derivation provenance (or a structured refusal)."
+  [admitted basis]
+  (let [v (validate-basis-and-pins admitted basis)]
+    (if (not= :ok (:status v))
+      v
+      (let [{:keys [graph graph-addr effective-limits canonical-admitted stage
+                    realization output-transfer alpha-mode input-realizations
+                    entry-fn-name workgroup-size]} v
+            sk-basis (cond-> (assoc (select-keys basis [:manifest :entry :attribute-signature
+                                                        :precision :features])
+                                    :binding-realization realization
+                                    :output-transfer output-transfer
+                                    :alpha-mode alpha-mode)
+                       workgroup-size (assoc :workgroup-size workgroup-size)
+                       (seq input-realizations) (assoc :input-realizations input-realizations)
+51:(defn specialization-key
+72:                         (= :ok (:status (wgpu-uast/check-graph-envelope graph)))
+223:(defn specialize
+.cpcache/1346013985.cp src/cljc:test:/Users/sto/.m2/repository/com/cognitect/transit-clj/1.0.333/transit-clj-1.0.
+.cpcache/1736137140.cp src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/cla
+.cpcache/2276128749.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:bui
+.cpcache/2410757473.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:bui
+.cpcache/2453741936.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/2770481537.cp src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/cla
+.cpcache/3246607206.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/3555353264.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:
+.cpcache/3566873630.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:
+.cpcache/3644903311.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/3936417337.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:
+.cpcache/4183786633.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/868029096.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:bui
+
+exec
+/bin/zsh -lc "sed -n '51,82p;223,243p' src/cljc/yang/postgraphics/wgpu.cljc; sed -n '1460,1471p' test/yang/postgraphics/wgpu/uast_test.cljc; head -20 test/yang/postgraphics/wgpu/uast_test.cljc" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+(defn specialization-key
+  "Use normalized admission data via `dao.postgraphics.uast/specialization-key`.
+   Locked strictly to `:legacy-material-v1` (P1-03). Runtime field and
+   parameter values are absent. Preserves the 32-byte vector `:digest` view
+   converted explicitly from canonical lowercase hex."
+  [admitted options]
+  (let [plain-opts? (wgpu-uast/plain-map? options)
+        _ (when (and plain-opts?
+                     (contains? options :binding-realization)
+                     (not= :legacy-material-v1 (:binding-realization options)))
+            (throw (ex-info "interface" {:reason :interface
+                                         :binding-realization (:binding-realization options)})))
+        ok-maps? (and (wgpu-uast/plain-map? admitted)
+                      plain-opts?
+                      (wgpu-uast/plain-map? (:graph admitted))
+                      (wgpu-uast/plain-map? (:key admitted)))
+        {:keys [key graph status]} (when ok-maps? admitted)
+        {:keys [manifest entry attribute-signature precision features]} (when ok-maps? options)
+        ;; P2-04: bounded structural validation over the ENTIRE graph, key, and
+        ;; options BEFORE any world/address or world/normalize call!
+        bounded-ok? (and ok-maps?
+                         (= :ok (:status (wgpu-uast/check-graph-envelope graph)))
+                         (nil? (wgpu-uast/bounded-value-check key))
+                         (nil? (wgpu-uast/bounded-value-check options)))
+        consts-vec? (and bounded-ok?
+                         (vector? (get graph :constants []))
+                         (every? #(and (wgpu-uast/plain-map? %) (keyword? (:name %)))
+                                 (get graph :constants [])))
+        inputs-vec? (and bounded-ok?
+                         (vector? (:inputs graph))
+                         (every? wgpu-uast/plain-map? (:inputs graph)))
+        norm-key-consts (when bounded-ok?
+(defn specialize
+  "Compile an admitted single-output fragment closure through
+   `yang.postgraphics.wgpu.uast/compile-wgsl` locked strictly to
+   `:legacy-material-v1` (P1-03). An explicit group zero supplies uniform
+   parameters and read-only fields. Other inputs are location arguments. The
+   approval pins come from the local generator."
+  [admitted options]
+  (let [key (specialization-key admitted options)
+        compiled (wgpu-uast/compile-wgsl
+                   admitted
+                   (assoc options :binding-realization :legacy-material-v1))]
+    (when-not (= :ok (:status compiled))
+      (let [reason (map-refusal-reason compiled)]
+        (throw (ex-info (name reason)
+                        (cond-> {:reason reason
+                                 :diagnostics (:diagnostics compiled)}
+                          (:admission-reason compiled)
+                          (assoc :admission-reason (:admission-reason compiled)))))))
+    (let [wgsl (:wgsl compiled)
+          cmd-bindings (mapv (fn [{:keys [group binding kind stage]}]
+                               [[group binding] kind #{stage} {}])
+      (is (= :refused (:status r-inf)))))
+
+  (testing "P2-04 R3: 150-deep :domain, 150-deep legacy expr, and sorted-map inputs refuse cleanly with zero world/address calls"
+    (let [hot (uast/admit heat-ramp-def)
+          deep-domain (reduce (fn [acc _] {:nested acc}) :test (range 150))
+          deep-domain-graph {:stage :fragment
+                             :inputs [{:name :p/x :type :f32 :uniform false :units :s :domain deep-domain}]
+                             :outputs [{:name :p/out :type :f32 :units :s :domain :test}]
+                             :constants [] :fields [] :textures [] :functions {}
+                             :bodies {:p/out {:type :param :name :p/x}}}
+          deep-domain-adm {:status :admitted
+                           :graph deep-domain-graph
+(ns yang.postgraphics.wgpu.uast-test
+  "Portable 4-runtime test suite (CLJ, CLJS, CLJD, Jolt) for
+   `yang.postgraphics.wgpu.uast` and `yang.postgraphics.wgpu` consolidation
+   (docs/design/yang.postgraphics.wgsl.md §5.2, §6, §9, §10 wgsl-3)."
+  (:require
+    [clojure.string :as str]
+    [clojure.test :refer [deftest is testing]]
+    [dao.host.float :as hfloat]
+    [dao.host.integer :as integer]
+    [dao.host.text :as text]
+    [dao.postgraphics.uast :as uast]
+    [dao.postgraphics.world :as world]
+    [yang.postgraphics.wgpu :as gpu]
+    [yang.postgraphics.wgpu.shaders.source :as source]
+    [yang.postgraphics.wgpu.uast :as wgpu-uast]
+    [yang.wgsl :as wgsl]))
+
+
+;; =============================================================================
+;; Portable Helpers & Canonical UAST Fixtures (Self-Contained for 4 Runtimes)
+
+exec
+/bin/zsh -lc "nl -ba test/yang/postgraphics/wgpu/uast_test.cljc | sed -n '1464,1479p'" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+  1464	          deep-domain (reduce (fn [acc _] {:nested acc}) :test (range 150))
+  1465	          deep-domain-graph {:stage :fragment
+  1466	                             :inputs [{:name :p/x :type :f32 :uniform false :units :s :domain deep-domain}]
+  1467	                             :outputs [{:name :p/out :type :f32 :units :s :domain :test}]
+  1468	                             :constants [] :fields [] :textures [] :functions {}
+  1469	                             :bodies {:p/out {:type :param :name :p/x}}}
+  1470	          deep-domain-adm {:status :admitted
+  1471	                           :graph deep-domain-graph
+  1472	                           :key {:graph (world/address {:placeholder :domain})
+  1473	                                 :stage :fragment :uniformity {:p/out :varying} :constants {}}}
+  1474	          deep-domain-opts {:manifest manifest-v1
+  1475	                            :approved [(world/address {:placeholder :domain}) manifest-v1]
+  1476	                            :binding-realization :legacy-material-v1 :entry :material
+  1477	                            :attribute-signature [[:p/x :f32 false]] :precision :f32
+  1478	                            :features #{} :layout []}
+  1479	          deep-legacy-body (reduce (fn [acc _] {:type :call :op :neg :args [acc]})
+
+exec
+/bin/zsh -lc "sed -n '1465,1478p' test/yang/postgraphics/wgpu/uast_test.cljc" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+          deep-domain-graph {:stage :fragment
+                             :inputs [{:name :p/x :type :f32 :uniform false :units :s :domain deep-domain}]
+                             :outputs [{:name :p/out :type :f32 :units :s :domain :test}]
+                             :constants [] :fields [] :textures [] :functions {}
+                             :bodies {:p/out {:type :param :name :p/x}}}
+          deep-domain-adm {:status :admitted
+                           :graph deep-domain-graph
+                           :key {:graph (world/address {:placeholder :domain})
+                                 :stage :fragment :uniformity {:p/out :varying} :constants {}}}
+          deep-domain-opts {:manifest manifest-v1
+                            :approved [(world/address {:placeholder :domain}) manifest-v1]
+                            :binding-realization :legacy-material-v1 :entry :material
+                            :attribute-signature [[:p/x :f32 false]] :precision :f32
+                            :features #{} :layout []}
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/2453741936.cp)" clojure.main -e "(require '"'yang.postgraphics.wgpu.uast-test) (in-ns 'yang.postgraphics.wgpu.uast-test)
+(let [deep-domain (conj clojure.lang.PersistentQueue/EMPTY (nth (iterate vector :x) 150))
+          deep-domain-graph {:stage :fragment
+                             :inputs [{:name :p/x :type :f32 :uniform false :units :s :domain deep-domain}]
+                             :outputs [{:name :p/out :type :f32 :units :s :domain :test}]
+                             :constants [] :fields [] :textures [] :functions {}
+                             :bodies {:p/out {:type :param :name :p/x}}}
+          deep-domain-adm {:status :admitted
+                           :graph deep-domain-graph
+                           :key {:graph (world/address {:placeholder :domain})
+                                 :stage :fragment :uniformity {:p/out :varying} :constants {}}}
+          deep-domain-opts {:manifest manifest-v1
+                            :approved [(world/address {:placeholder :domain}) manifest-v1]
+                            :binding-realization :legacy-material-v1 :entry :material
+                            :attribute-signature [[:p/x :f32 false]] :precision :f32
+                            :features #{} :layout []}
+]
+(println (wgpu-uast/bounded-value-check deep-domain-graph) (wgpu-uast/check-graph-envelope deep-domain-graph))
+(doseq [f [wgpu-uast/lower-wgsl gpu/specialization-key gpu/specialize]]
+(let [calls (atom 0) orig world/address]
+(with-redefs [world/address (fn [x] (swap"'! calls inc) (orig x))]
+(println f (try (:status (f deep-domain-adm deep-domain-opts)) (catch Exception e (:reason (ex-data e)))) @calls)))))
+(clojure.test/run-tests '"'yang.postgraphics.wgpu.uast-test)\"" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 4584ms:
+Loading initial Timbre config from: :default
+#object[clojure.lang.Namespace 0x39f326d6 "yang.postgraphics.wgpu.uast-test"]
+:depth-exceeded {:status :refused, :reason :unverified-admission, :diagnostics [{:code :unverified-admission, :path [:graph], :message Graph structural depth exceeds budget}]}
+#object[yang.postgraphics.wgpu.uast$lower_wgsl 0x507147ce yang.postgraphics.wgpu.uast$lower_wgsl@507147ce] :refused 0
+#object[yang.postgraphics.wgpu$specialization_key 0x2befecc yang.postgraphics.wgpu$specialization_key@2befecc] :specialization-pins 0
+#object[yang.postgraphics.wgpu$specialize 0x181ae1b4 yang.postgraphics.wgpu$specialize@181ae1b4] :specialization-pins 0
+
+Testing yang.postgraphics.wgpu.uast-test
+
+Ran 22 tests containing 448 assertions.
+0 failures, 0 errors.
+{:test 22, :pass 448, :fail 0, :error 0, :type :summary}
+
+codex
+## R5 final sign-off
+
+**P2-04 is fully resolved.** No remaining blockers.
+
+- [uast.cljc:754](src/cljc/yang/postgraphics/wgpu/uast.cljc#L754) now covers `list?` and `coll?`, closing the `PersistentQueue` bypass.
+- [uast_test.cljc:1512–1530](test/yang/postgraphics/wgpu/uast_test.cljc#L1512-L1530) reproduces the R4 counterexample and asserts zero `world/address` calls.
+
+Independent CLJ instrumentation confirmed the 150-deep queue returns `:depth-exceeded` before addressing.
+
+| Entry point | Refusal | `world/address` calls |
+|---|---|---:|
+| `lower-wgsl` | `:refused` | 0 |
+| `specialization-key` | `:specialization-pins` | 0 |
+| `specialize` | `:specialization-pins` | 0 |
+
+Focused CLJ run passed **22 tests, 448 assertions, 0 failures, 0 errors**. The supplied four-runtime and clj-kondo results were accepted as verified.
+
+No tracked files were modified.
+
+VERDICT: APPROVED
+tokens used
+15,195
+## R5 final sign-off
+
+**P2-04 is fully resolved.** No remaining blockers.
+
+- [uast.cljc:754](src/cljc/yang/postgraphics/wgpu/uast.cljc#L754) now covers `list?` and `coll?`, closing the `PersistentQueue` bypass.
+- [uast_test.cljc:1512–1530](test/yang/postgraphics/wgpu/uast_test.cljc#L1512-L1530) reproduces the R4 counterexample and asserts zero `world/address` calls.
+
+Independent CLJ instrumentation confirmed the 150-deep queue returns `:depth-exceeded` before addressing.
+
+| Entry point | Refusal | `world/address` calls |
+|---|---|---:|
+| `lower-wgsl` | `:refused` | 0 |
+| `specialization-key` | `:specialization-pins` | 0 |
+| `specialize` | `:specialization-pins` | 0 |
+
+Focused CLJ run passed **22 tests, 448 assertions, 0 failures, 0 errors**. The supplied four-runtime and clj-kondo results were accepted as verified.
+
+No tracked files were modified.
+
+VERDICT: APPROVED

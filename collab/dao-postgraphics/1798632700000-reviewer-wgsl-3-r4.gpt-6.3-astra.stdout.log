@@ -1,0 +1,1924 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-3
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c6d3-74f9-7953-9fc7-75ebdfa02825
+--------
+user
+Perform a focused read-only R4 final sign-off code review of branch feat/wgsl-3-uast-lowering in /Users/sto/workspace/datomworld-wgsl-3. Read: (1) the R3 review report at /Users/sto/workspace/datomworld-wgsl-3/collab/dao-postgraphics/1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.findings.md, (2) the R4 closure report at /Users/sto/workspace/datomworld-wgsl-3/collab/dao-postgraphics/1798632300000-graphics-engineer-wgsl-3-r4.gemini-4-neon-high.findings.md, and (3) the updated code and tests in src/cljc/yang/postgraphics/wgpu/uast.cljc, src/cljc/yang/postgraphics/wgpu.cljc, test/yang/postgraphics/wgpu/uast_test.cljc, and test/yang/postgraphics/wgpu_test.cljc. Verify that the final 3 P2 items (P2-04 bounded full-graph walk before world/address + sorted-map refusal, P2-03 :args nil legacy refusal mapping, P2-06 unguarded normalize NaN mutation check) and the advect canonical count-param check are completely resolved with zero regressions. All 4 runtimes (CLJ 95/2727, Jolt 82/1419, CLJS 113/2107, CLJD 81/81) and clj-kondo (0/0) are already verified green. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll check the R3 findings against the R4 diff, then trace each fix through the code and regression tests. I’ll keep the review read-only and use the green runtime and lint results you supplied.
+exec
+/bin/zsh -lc "git status --short --branch; git log -4 --oneline; wc -l docs/design/datom.world.md src/cljc/yang/postgraphics/{wgpu/uast,wgpu}.cljc test/yang/postgraphics/{wgpu/uast,wgpu}_test.cljc; rg -n 'review|Review|"'^## '"' docs/design/datom.world.md | head -60; cat collab/dao-postgraphics/179863{1900000-reviewer-wgsl-3-r3.gpt-6.3-astra,2300000-graphics-engineer-wgsl-3-r4.gemini-4-neon-high}.findings.md" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 6456ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-C0ROF9bx' (errno=Operation not permitted)
+2026-12-30 19:01:29.259 xcodebuild[61248:60718933]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:01:29.561 xcodebuild[61248:60718931] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-lDDWPz2a' (errno=Operation not permitted)
+2026-12-30 19:01:30.396 xcodebuild[61253:60718993]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:01:30.576 xcodebuild[61253:60718984] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-3-uast-lowering
+ M src/cljc/dao/postgraphics/uast.cljc
+ M src/cljc/yang/postgraphics/wgpu.cljc
+ M test/dao/postgraphics/uast_test.cljc
+ M test/yang/postgraphics/wgpu_test.cljc
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering-cljd-fix.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798626300000-graphics-engineer-wgsl-3-uast-lowering.prompt.md
+?? collab/dao-postgraphics/1798628400000-reviewer-wgsl-3-uast-lowering.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798628400000-reviewer-wgsl-3-uast-lowering.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798628400000-reviewer-wgsl-3-uast-lowering.prompt.md
+?? collab/dao-postgraphics/1798629500000-graphics-engineer-wgsl-3-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798629500000-graphics-engineer-wgsl-3-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798629500000-graphics-engineer-wgsl-3-r2.prompt.md
+?? collab/dao-postgraphics/1798630500000-reviewer-wgsl-3-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798630500000-reviewer-wgsl-3-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798630600000-reviewer-wgsl-3-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798630600000-reviewer-wgsl-3-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798631200000-graphics-engineer-wgsl-3-r3.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798631200000-graphics-engineer-wgsl-3-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798631200000-graphics-engineer-wgsl-3-r3.prompt.md
+?? collab/dao-postgraphics/1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798632300000-graphics-engineer-wgsl-3-r4.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798632300000-graphics-engineer-wgsl-3-r4.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798632700000-reviewer-wgsl-3-r4.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798632700000-reviewer-wgsl-3-r4.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/wgpu/uast.cljc
+?? test/yang/postgraphics/wgpu/uast_test.cljc
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-R5gkVMBs' (errno=Operation not permitted)
+2026-12-30 19:01:32.219 xcodebuild[61258:60719059]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:01:32.506 xcodebuild[61258:60719057] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-qldP8isp' (errno=Operation not permitted)
+2026-12-30 19:01:33.243 xcodebuild[61321:60719242]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:01:33.445 xcodebuild[61321:60719239] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+1994da9b1 Merge branch 'feat/wgsl-2-source-mesh-unlit' (wgsl-2)
+cfc07c9ad docs(collab): archive wgsl-2 implementation and GLM-5.3 sign-off artifacts
+401d5c0e7 feat(yang.postgraphics.wgpu): migrate source and mesh_unlit shaders to yang.wgsl (wgsl-2)
+3bf3622c3 merge: feat/wgpu-web-ui-host — live browser WebGPU UI host (OD-5A, qwen4-max CONFIRM: CLEAN)
+     147 docs/design/datom.world.md
+    2813 src/cljc/yang/postgraphics/wgpu/uast.cljc
+     338 src/cljc/yang/postgraphics/wgpu.cljc
+    2085 test/yang/postgraphics/wgpu/uast_test.cljc
+     260 test/yang/postgraphics/wgpu_test.cljc
+    5643 total
+7:## Core Philosophy
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+130:  leaves to review.
+141:## Operational & Specialized Guides
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+# R3 final sign-off review
+
+**Five of the eight R2 items are fully resolved. Three remain partially resolved.** All original R2 counterexamples are addressed, but additional adversarial probes exposed remaining gaps.
+
+Reviewed both requested reports and all six authorized files on `feat/wgsl-3-uast-lowering`. No tracked files were modified.
+
+## Independent verification
+
+| Check | Result |
+|---|---|
+| CLJ — three reviewed namespaces | 82 tests, 1,387 assertions, zero failures |
+| Naga 31.0.1 | 50/50 PASS |
+| Chrome WebGPU | 50/50 PASS, zero shader diagnostics |
+| Four-runtime suites and clj-kondo | Previously verified green, as supplied |
+
+The validation corpus contained 48 distinct shader modules and two entry-name probes, freshly captured from the R3 working tree.
+
+## R2 closure matrix
+
+| Item | Status | Assessment |
+|---|---|---|
+| R2-P0 + P1-06 | ✅ Resolved | Literal and parameter lane intervals correctly separated |
+| R2-P1 | ✅ Resolved | Workgroup X restricted to 1–256 |
+| P1-07 | ✅ Resolved | Nonlinear parameter realizations restricted to color domains |
+| P2-01 | ✅ Resolved | Parent-only provenance refused |
+| P2-02 | ✅ Resolved | Exact eight-field, 32-byte uniform schema enforced |
+| P2-03 | ⚠️ Partial | Additional historical refusal mismatches |
+| P2-04 | ⚠️ Partial | Unbounded addressing paths and malformed basis exceptions remain |
+| P2-06 | ⚠️ Partial | Evaluator masks a missing normalization guard |
+
+## Remaining findings
+
+### P2-04 — Addressing still precedes bounded validation on some paths
+
+[wgpu.cljc:76–82](src/cljc/yang/postgraphics/wgpu.cljc#L76) · [wgpu.cljc:202](src/cljc/yang/postgraphics/wgpu.cljc#L202) · [wgpu/uast.cljc:723–751](src/cljc/yang/postgraphics/wgpu/uast.cljc#L723)
+
+The new expression walk correctly protects ordinary AST traversal through `lower-wgsl`. However, the legacy `specialize` entry point calls `specialization-key` first, which independently invokes `world/address`.
+
+I instrumented `world/address` and reproduced both remaining paths.
+
+| Adversarial input | Graph-address calls before refusal |
+|---|---:|
+| Legacy expression nested 150 levels | 1 |
+| Input descriptor `:domain` nested 150 levels | 1 |
+
+The bounded walker only traverses selected expression slots. Malformed descriptor values remain outside its protection.
+
+Additionally, both of these inputs produced an uncaught JVM `ClassCastException` through `lower-wgsl`:
+
+```clojure
+(sorted-map 1 1)
+```
+
+```clojure
+{:source-derivation (sorted-map 1 1)}
+```
+
+The three R2 nonfinite and duplicate-element cases now refuse correctly.
+
+**Required correction:** Apply bounded structural validation before every initial graph-address calculation, including legacy entry points. Ensure malformed basis containers consistently produce structured refusals.
+
+### P2-03 — Legacy refusal mapping remains incomplete
+
+[wgpu.cljc:123–167](src/cljc/yang/postgraphics/wgpu.cljc#L123)
+
+The three requested R2 fixtures now return their historical codes. Additional malformed calls still expose differences against the original implementation.
+
+| Primitive with `:args nil` | Historical | R3 reproduced |
+|---|---|---|
+| `:mix` | `:unsupported-primitive` | `:call` |
+| `:min` | `:unsupported-primitive` | `:call` |
+| `:add` | `:operand-types` | `:call` |
+
+The `:args` requirement is mapped unconditionally to `:call`, losing the distinction between primitive calls and named invocations.
+
+**Required correction:** Preserve node and operation context when translating structural argument diagnostics.
+
+### P2-06 — SSA evaluator masks normalization regressions
+
+[wgpu/uast_test.cljc:1654–1655](test/yang/postgraphics/wgpu/uast_test.cljc#L1654)
+
+The portable evaluator genuinely parses and executes emitted expressions across all 16 parity fixtures. This substantially improves coverage.
+
+However, its implementation of `normalize` independently returns the original vector when its length is zero. That duplicates the behavior the generated shader's explicit guard is supposed to establish.
+
+I performed an in-memory mutation test removing the emitted guard:
+
+```wgsl
+select(v0, normalize(v0), dot(v0, v0) > 0.0f)
+```
+
+and replacing it with:
+
+```wgsl
+normalize(v0)
+```
+
+Both normalization parity fixtures still passed.
+
+| Fixture | Mutated evaluator result |
+|---|---|
+| Zero vector | `[0.0 0.0 0.0]` |
+| `[3.0 4.0 0.0]` | `[0.6 0.8 0.0]` |
+
+**Required correction:** Model zero-length normalization independently so the zero-vector parity test detects removal of the emitted guard.
+
+## Additional observation
+
+The eight-field advect layout is correct, including wrong-type rejection, which I independently verified. However, `:count-param :sim/boundary-mode` also compiles successfully and generates this dispatch guard:
+
+```wgsl
+if (i >= params.u_4_sim_boundary_mode) {
+```
+
+The existing compute implementation uses `params.count`. Restricting the advect profile to its canonical count member would strengthen behavioral compatibility.
+
+## Recommendation
+
+The original P0 storage-read regression and P1 arithmetic and workgroup issues are resolved. External shader validation is completely green. The remaining refusal, bounded-validation, and parity-test gaps prevent unconditional sign-off against the requested zero-regression standard.
+
+VERDICT: CHANGES REQUESTED# `wgsl-3` R4 Closure Report — Final 3 P2 Items + Bonus Advect Check Resolved
+
+**Source Review:** [1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.findings.md](file:///Users/sto/workspace/datomworld-wgsl-3/collab/dao-postgraphics/1798631900000-reviewer-wgsl-3-r3.gpt-6.3-astra.findings.md)
+**Worktree:** `/Users/sto/workspace/datomworld-wgsl-3` (branch `feat/wgsl-3-uast-lowering`, uncommitted)
+
+## 1. Changes Made
+
+| Item | Fix Summary | Regression Test(s) |
+|---|---|---|
+| **P2-04 (a) Bounded full-graph structural walk before `world/address`** | Added total fail-fast `bounded-value-check` (`max-data-depth = 104`, `max-data-nodes = 32768`, rejecting `(sorted? x)`) inside `check-graph-envelope` covering the ENTIRE graph (all descriptors including `:domain`, `:inputs`, `:outputs`, `:constants`, `:fields`, `:textures`, `:bodies`, `:functions`), `(:key admitted)`, and `basis`/`options` BEFORE any `world/address` or `world/normalize` call in BOTH [yang/postgraphics/wgpu/uast.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/src/cljc/yang/postgraphics/wgpu/uast.cljc) (`lower-wgsl` / `verify-local-admission` / `validate-basis-and-pins`) AND [yang/postgraphics/wgpu.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/src/cljc/yang/postgraphics/wgpu.cljc) (`specialization-key` / `specialize`). | [test/yang/postgraphics/wgpu/uast_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/test/yang/postgraphics/wgpu/uast_test.cljc) (`malformed-peer-data-total-refusal-p2-04-test`): tests 150-deep `:domain` and 150-deep legacy expr across `lower-wgsl`, `gpu/specialization-key`, and `gpu/specialize`, plus CLJ `with-redefs` instrumentation proving `world/address` call count is `0`. |
+| **P2-04 (b) Sorted-map safety** | Added `plain-map?` (`(and (map? x) (not (sorted? x)))`) and `(sorted? x)` rejection in `bounded-value-walk`, `verify-local-admission`, `validate-basis-and-pins`, `resolve-derivation-meta`, and `wgpu/specialization-key` so sorted maps never throw `ClassCastException` on keyword lookups. | [test/yang/postgraphics/wgpu/uast_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/test/yang/postgraphics/wgpu/uast_test.cljc) (`malformed-peer-data-total-refusal-p2-04-test`): tests `(sorted-map 1 1)` as `admitted`, `(sorted-map 1 1)` as `basis`, and `{:source-derivation (sorted-map 1 1)}` across `lower-wgsl`, `gpu/specialization-key`, and `gpu/specialize`. |
+| **P2-03 (`:args` diagnostic context in `wgpu.cljc`)** | Added `node-at-diagnostic-path` in [yang/postgraphics/wgpu/uast.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/src/cljc/yang/postgraphics/wgpu/uast.cljc) (reading `:node-path`/`:path`) to attach `:admission-node-type` and `:admission-node-op` on local re-admission failure, and updated `map-admission-reason` in [yang/postgraphics/wgpu.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/src/cljc/yang/postgraphics/wgpu.cljc) via `map-args-reason` so `:requirement :args` maps `:type :call` binary ops (`:add`, etc.) → `:operand-types`, non-binary `:call` ops (`:mix`, `:min`, etc.) → `:unsupported-primitive`, and `:type :invoke` → `:call`. | [test/yang/postgraphics/wgpu_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/test/yang/postgraphics/wgpu_test.cljc) (`refused-material`): exact assertions for `{:type :call :op :mix :args nil}` (`:unsupported-primitive`), `{:type :call :op :min :args nil}` (`:unsupported-primitive`), `{:type :call :op :add :args nil}` (`:operand-types`), and `{:type :invoke :name :missing :args nil}` (`:call`). |
+| **P2-06 (WGSL SSA evaluator `normalize` guard fidelity)** | Updated `normalize` in `wgsl-apply-call` in [test/yang/postgraphics/wgpu/uast_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/test/yang/postgraphics/wgpu/uast_test.cljc) to return `##NaN` components when `length == 0` (matching WGSL `0/0`), so zero-vector parity genuinely depends on the emitted `select(v0, normalize(v0), (dot(v0, v0) > 0.0f))` guard. | [test/yang/postgraphics/wgpu/uast_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/test/yang/postgraphics/wgpu/uast_test.cljc) (`ssa-dominance-and-cpu-semantic-parity-p2-06-test`): mutation test stripping the `select` guard and asserting all 3 output components are `NaN`. |
+| **Bonus advect `:count-param` check** | Updated `plan-advect-compute-v1` in [yang/postgraphics/wgpu/uast.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/src/cljc/yang/postgraphics/wgpu/uast.cljc) so when `:count-param` is supplied, after bound type verification it must name the canonical `"count"` field of the 8-field `Params` ABI, refusing e.g. `:sim/boundary-mode` and `:sim/wind-mode` with `:interface`. | [test/yang/postgraphics/wgpu/uast_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-3/test/yang/postgraphics/wgpu/uast_test.cljc) (`advect-abi-and-resource-completeness-p2-02-test`): tests `:count-param :sim/boundary-mode` and `:count-param :sim/wind-mode` → `:interface`. |
+
+## 2. Verification Results
+
+1. **`clj-kondo` (all 6 authorized files):** `linting took 2280ms, errors: 0, warnings: 0`.
+2. **CLJ Test Suite (9 namespaces):** `Ran 119 tests containing 3226 assertions. 0 failures, 0 errors.`
+3. **ClojureDart (`cljd compile` + `dart test` on 3 namespaces):** `Compilation succeeded` and `+81: All tests passed!`.
+4. **Git Status:** Restored `.flutter-plugins-dependencies`; only the 6 authorized code/test files plus collab reports/logs are modified/untracked. Zero commits, merges, or pushes.
+
+exec
+/bin/zsh -lc "sed -n '112,140p' docs/design/datom.world.md; cat src/cljc/yang/postgraphics/wgpu.cljc; rg -n 'bounded|plain-map|sorted\\?|world/|check-graph-envelope|verify-local|count-param|diagnostic-path|validate-basis|lower-wgsl' src/cljc/yang/postgraphics/wgpu/uast.cljc; rg -n 'NaN|normalize|malformed-peer|count-param|sorted-map|world/address|args nil' test/yang/postgraphics/{wgpu/uast,wgpu}_test.cljc" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+(ns yang.postgraphics.wgpu
+  "Portable material specialization and finite compilation stages."
+  (:require [dao.host.bytes :as bytes]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [dao.postgraphics.uast :as uast]
+            [dao.postgraphics.world :as world]
+            [yang.postgraphics.wgpu.uast :as wgpu-uast]
+            [yang.postgraphics.wgpu.draw2d :as ui]
+            [yang.postgraphics.wgpu.text :as text]
+            [yang.postgraphics.wgpu.packing :as packing]
+            [dao.stream.flow :as flow]
+            [dao.stream.pipe :as pipe]))
+
+
+(defn- check
+  [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+
+(defn address
+  [value]
+  (try
+    (world/address value)
+    (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+      (let [r (world/refusal-reason e)
+            mapped (case r
+                     (:nonfinite :unsafe-integer :unsupported-number) :number
+                     (:duplicate-key :duplicate-element) :duplicate-key
+                     r)]
+        (if mapped
+          (throw (ex-info (name mapped) (assoc (ex-data e) :reason mapped)))
+          (throw e))))))
+
+
+(defn- program
+  [id wgsl bindings]
+  (check (<= 1 (count (command/utf8 wgsl)) command/wgsl-max) :module-size)
+  {:dao.nao.wgpu/op :dao.nao.wgpu/program
+   :dao.nao.wgpu/id id
+   :dao.nao.wgpu/wgsl wgsl
+   :dao.nao.wgpu/digest (jing/blake3 wgsl)
+   :dao.nao.wgpu/bindings bindings
+   :dao.nao.wgpu/vertex []})
+
+
+(def ^:private allowed-admitted-key-keys
+  #{:graph :stage :uniformity :constants})
+
+
+(defn specialization-key
+  "Use normalized admission data via `dao.postgraphics.uast/specialization-key`.
+   Locked strictly to `:legacy-material-v1` (P1-03). Runtime field and
+   parameter values are absent. Preserves the 32-byte vector `:digest` view
+   converted explicitly from canonical lowercase hex."
+  [admitted options]
+  (let [plain-opts? (wgpu-uast/plain-map? options)
+        _ (when (and plain-opts?
+                     (contains? options :binding-realization)
+                     (not= :legacy-material-v1 (:binding-realization options)))
+            (throw (ex-info "interface" {:reason :interface
+                                         :binding-realization (:binding-realization options)})))
+        ok-maps? (and (wgpu-uast/plain-map? admitted)
+                      plain-opts?
+                      (wgpu-uast/plain-map? (:graph admitted))
+                      (wgpu-uast/plain-map? (:key admitted)))
+        {:keys [key graph status]} (when ok-maps? admitted)
+        {:keys [manifest entry attribute-signature precision features]} (when ok-maps? options)
+        ;; P2-04: bounded structural validation over the ENTIRE graph, key, and
+        ;; options BEFORE any world/address or world/normalize call!
+        bounded-ok? (and ok-maps?
+                         (= :ok (:status (wgpu-uast/check-graph-envelope graph)))
+                         (nil? (wgpu-uast/bounded-value-check key))
+                         (nil? (wgpu-uast/bounded-value-check options)))
+        consts-vec? (and bounded-ok?
+                         (vector? (get graph :constants []))
+                         (every? #(and (wgpu-uast/plain-map? %) (keyword? (:name %)))
+                                 (get graph :constants [])))
+        inputs-vec? (and bounded-ok?
+                         (vector? (:inputs graph))
+                         (every? wgpu-uast/plain-map? (:inputs graph)))
+        norm-key-consts (when bounded-ok?
+                          (try (world/normalize (:constants key))
+                               (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+                                 ::invalid)))
+        norm-graph-consts (when consts-vec?
+                            (try (world/normalize (uast/constants-of (get graph :constants [])))
+                                 (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+                                   ::invalid)))
+        graph-addr (when bounded-ok?
+                     (try (world/address graph)
+                          (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+                            nil)))]
+    (check (and bounded-ok?
+                consts-vec?
+                inputs-vec?
+                (= status :admitted)
+                (= allowed-admitted-key-keys (set (keys key)))
+                (some? graph-addr)
+                (= (:graph key) graph-addr)
+                (= (:stage graph) (:stage key))
+                (wgpu-uast/plain-map? (:uniformity key))
+                (not= ::invalid norm-key-consts)
+                (= norm-key-consts norm-graph-consts)
+                (or (keyword? manifest) (and (string? manifest) (pos? (count manifest))))
+                entry (= :f32 precision) (set? features) (every? keyword? features)
+                (= attribute-signature (mapv (juxt :name :type :uniform) (:inputs graph))))
+           :specialization-pins)
+    (let [raw-ir (get options :input-realizations {})
+          norm-ir (when (map? raw-ir)
+                    (into {} (remove (fn [[_ v]] (= :linear v))) raw-ir))
+          sk-opts (cond-> (assoc (select-keys options [:manifest :entry :attribute-signature
+                                                       :precision :features])
+                                 :binding-realization :legacy-material-v1
+                                 :output-transfer (get options :output-transfer :linear)
+                                 :alpha-mode (get options :alpha-mode :premultiplied))
+                    (seq norm-ir) (assoc :input-realizations norm-ir))
+          canonical-admitted (assoc admitted
+                                    :key {:graph graph-addr
+                                          :stage (:stage key)
+                                          :uniformity (:uniformity key)
+                                          :constants norm-key-consts})
+          sk (uast/specialization-key canonical-admitted sk-opts)]
+      {:address (:address sk)
+       :basis (:basis sk)
+       :digest (wgpu-uast/hex->bytes (:digest sk))})))
+
+
+(def ^:private legacy-binary-ops
+  #{:add :sub :mul :div :less :greater :equal :less-equal :greater-equal})
+
+
+(defn- map-args-reason
+  [node-type op]
+  (cond
+    (= :call node-type)
+    (if (contains? legacy-binary-ops op)
+      :operand-types
+      :unsupported-primitive)
+
+    (= :invoke node-type)
+    :call
+
+    :else :call))
+
+
+(defn- map-admission-reason
+  "Translate `dao.postgraphics.uast/admit` diagnostics back to the historical
+   `yang.postgraphics.wgpu` refusal vocabulary while retaining full UAST
+   diagnostics in `ex-data` (P2-03)."
+  [admission-reason diagnostics node-type node-op]
+  (let [d (first diagnostics)
+        req (:requirement d)
+        path (or (:node-path d) (:path d))
+        op (or (get-in d [:evidence :op]) node-op)]
+    (case admission-reason
+      (:effect :captured-function :dynamic-allocation :indirect-call :unknown-node)
+      :unsupported-node
+
+      :unbound-field
+      (if (= :over req) :loop-bound :field-bounds)
+
+      (:index-integer-required :field-required)
+      (cond
+        (= :over req) :loop-bound
+        (= :args req) (map-args-reason node-type op)
+        :else :field-bounds)
+
+      :unproven-index
+      (if (contains? (:evidence d) :of) :component :field-bounds)
+
+      (:recursion :function-unresolved :inline-depth-exceeded)
+      :call
+
+      (:fold-field-bound :loop-bound :unproven-bound :count-integer-required)
+      :loop-bound
+
+      (:work-exceeded :depth-exceeded :complexity-budget)
+      :work-limit
+
+      (:unbound-param :unbound-constant :unbound-binding)
+      :unbound
+
+      (:unknown-op :derivative-stage :derivative-in-divergent)
+      :unsupported-primitive
+
+      :boolean-test
+      :branch-type
+
+      (:type :arity :type-mismatch :scalar-required :vector-required)
+      (cond
+        (= :op req) (if (contains? legacy-binary-ops op)
+                      :operand-types
+                      :unsupported-primitive)
+        (= :test req) :branch-type
+        (= :body req) :fold-type
+        (= :of req) :component
+        (= :args req) (map-args-reason node-type op)
+        (and (vector? path) (= 2 (count path)) (= :bodies (first path))) :output
+        :else :operand-types)
+
+      :literal-invalid
+      :literal
+
+      (or admission-reason :specialization-pins))))
+
+
+(defn- map-refusal-reason
+  [{:keys [reason admission-reason admission-node-type admission-node-op diagnostics]}]
+  (case reason
+    (:unapproved-specialization :invalid-uniform-array-stride
+     :invalid-stage-interface :unsupported-integer-interpolation
+     :non-host-shareable-type :invalid-input-realizations
+     :invalid-compute-option :invalid-workgroup-size)
+    :interface
+
+    :unverified-admission
+    (map-admission-reason admission-reason diagnostics admission-node-type admission-node-op)
+
+    reason))
+
+
+(defn specialize
+  "Compile an admitted single-output fragment closure through
+   `yang.postgraphics.wgpu.uast/compile-wgsl` locked strictly to
+   `:legacy-material-v1` (P1-03). An explicit group zero supplies uniform
+   parameters and read-only fields. Other inputs are location arguments. The
+   approval pins come from the local generator."
+  [admitted options]
+  (let [key (specialization-key admitted options)
+        compiled (wgpu-uast/compile-wgsl
+                   admitted
+                   (assoc options :binding-realization :legacy-material-v1))]
+    (when-not (= :ok (:status compiled))
+      (let [reason (map-refusal-reason compiled)]
+        (throw (ex-info (name reason)
+                        (cond-> {:reason reason
+                                 :diagnostics (:diagnostics compiled)}
+                          (:admission-reason compiled)
+                          (assoc :admission-reason (:admission-reason compiled)))))))
+    (let [wgsl (:wgsl compiled)
+          cmd-bindings (mapv (fn [{:keys [group binding kind stage]}]
+                               [[group binding] kind #{stage} {}])
+                             (:bindings compiled))]
+      {:key key
+       :freeze (:content-hash compiled)
+       :program (program (jing/segment-key key) wgsl cmd-bindings)})))
+
+
+(defn- compile-member
+  [pins {:keys [id dependencies kind value options]}]
+  (check (and id (vector? dependencies)) :membership)
+  [id (case kind
+        :material (specialize value (assoc options :approved (get-in pins [:approvals id])))
+        :template (do (check (and (vector? (:steps value)) (vector? (:setup value))) :template) value)
+        :path (ui/draw-vertices (assoc value :op/kind :draw/path))
+        :indices (packing/index-upload value)
+        :glyphs (text/layout-text-runs value)
+        :draw2d-programs (do (check (and (nil? value) (nil? options)) :draw2d-programs)
+                             (ui/slice-programs))
+        :asset value
+        (check false :member-kind))])
+
+
+(defn- compile-set
+  [pins members]
+  (let [ids (set (map :id members))]
+    (check (and (= (count ids) (count members)) (every? pins [:source :profile :interpreter :capabilities])) :membership)
+    (loop [todo members artifacts {}]
+      (if (seq todo)
+        (let [ready? #(every? (partial contains? artifacts) (:dependencies %))
+              ready (filterv ready? todo)]
+          (check (seq ready) :closure)
+          (recur (filterv (complement ready?) todo) (into artifacts (map (partial compile-member pins)) ready)))
+        (let [record (assoc pins :artifacts artifacts)]
+          (check (<= (bytes/length (jing/canonical-bytes record)) 67108864) :artifact-size)
+          [[:artifact (assoc record :output (address record))]
+           [:diagnostic {:status :ok :source (:source pins)}]])))))
+
+
+(defn transform
+  "Emit both provisional records at seal or complete. Keep reading so any
+   trailing item faults the generation. Consumers commit only a complete
+   artifact/diagnostic pair; a complete stream without an artifact means
+   premature end."
+  [{:keys [pins generation members sealed bytes-used] :as state} item]
+  (check (not sealed) :after-seal)
+  (check (= generation (:generation item)) :generation)
+  (let [total (+ bytes-used (bytes/length (jing/canonical-bytes item)))
+        state (assoc state :bytes-used total)]
+    (check (<= total 67108864) :generation-size)
+    (case (:kind item)
+      :complete (do (check (and (empty? members) (vector? (:members item))
+                                (<= (count (:members item)) 4096)) :membership)
+                    {::flow/state (assoc state :sealed true)
+                     ::flow/emit (compile-set pins (:members item))})
+      :seal (do (check (= (count members) (:count item)) :seal-count)
+                {::flow/state (assoc state :sealed true :members [])
+                 ::flow/emit (compile-set pins members)})
+      (do (check (< (count members) 4096) :generation-size)
+          {::flow/state (update state :members conj item)}))))
+
+
+(defn stage
+  [generation pins]
+  (pipe/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
+
+
+(defn lower-ui-fragment
+  "Lower a Layer 1 UI World (or `{:world w :physical-placements pp}` compile
+   result) into a `dao.nao.wgpu` composer fragment, optionally consuming
+   `:physical-placements` for axis-aligned pixel-grid snapping while keeping
+   Layer 1 World strictly logical."
+  [world-or-compiled opts]
+  (ui/lower-ui-fragment world-or-compiled opts))
+
+
+(defn project
+  "Contributor bindings are selected locally. Pass only semantic inputs and
+   the pinned view to a contributor. The composer owns the device cursor.
+   Optional `:physical-placements` (when valid) is forwarded to contributors
+   without mutating the Layer 1 World; malformed placements degrade safely."
+  [world {:keys [selection occurrences lowerers resolved-profile physical-placements]}]
+  (let [raw-pp (or physical-placements (:physical-placements selection))
+        valid-pp (when (ui/valid-physical-placements? raw-pp) raw-pp)
+        view (cond-> (select-keys selection [:effective-view :profile :artifacts])
+               valid-pp (assoc :physical-placements valid-pp))]
+    (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
+             (= (:profile selection) (:dao.postgraphics/profile world))
+             (every? #(contains? lowerers (get-in % [:node :op/kind])) occurrences))
+      (let [parts (mapv (fn [o]
+                          ((get lowerers (get-in o [:node :op/kind]))
+                           o resolved-profile view))
+                        occurrences)]
+        (if (every? #(and (vector? (:segments %)) (vector? (:dependencies %)) (vector? (:fragments %))) parts)
+          {:status :ok :selection selection :contributions parts}
+          {:status :refused :reason :incomplete-contributor}))
+      {:status :refused :reason :missing-lowerer})))
+13:   - `lower-wgsl`     (admitted basis -> {:status :ok :wgsl-edn ... :specialization-key ... :layout ... :bindings ... :derivation ... :source-derivation ...})
+615:   the WGSL uniform layout returned by `uniform-layout`, `lower-wgsl`, or
+686:(defn plain-map?
+690:  (and (map? x) (not (sorted? x))))
+696:  (or (world/content-address? x)
+712:                (world/digest {:policy :dao.postgraphics.uast/local-admission-v1
+719:    (world/normalize x)
+727:    (world/address x)
+732:(defn- bounded-value-walk
+735:   sorted collections before any `world/address`, `world/normalize`, or
+742:    (sorted? x) :sorted-collection
+748:          (if-let [err (or (bounded-value-walk k (inc depth) budget)
+749:                           (bounded-value-walk v (inc depth) budget))]
+757:        (if-let [err (bounded-value-walk (first s) (inc depth) budget)]
+763:(defn bounded-value-check
+764:  "Return nil when `x` is structurally bounded and contains no sorted
+766:   `:sorted-collection`). Runs BEFORE any `world/address` or `world/normalize`
+769:  (bounded-value-walk x 0 (volatile! max-data-nodes)))
+772:(defn- bounded-node-walk
+781:    (not (plain-map? node)) nil
+791:                    (bounded-node-walk (get node slot) (inc depth) budget ns-acc)))
+798:                        (some #(bounded-node-walk % (inc depth) budget ns-acc) v)))))
+802:(defn check-graph-envelope
+803:  "Total, bounded structural, container, and closed-key envelope validation
+806:   and `:functions`) run BEFORE any `uast/constants-of`, `world/normalize`,
+807:   `world/address`, or recursive traversal (P0-01, P2-04)."
+809:  (if-not (plain-map? graph)
+811:    (if-let [val-err (bounded-value-check graph)]
+829:                  (every? plain-map? (:inputs graph))))
+830:        (refuse :unverified-admission [:graph :inputs] "Graph :inputs must be a bounded vector of maps")
+835:                  (every? plain-map? (:outputs graph))))
+836:        (refuse :unverified-admission [:graph :outputs] "Graph :outputs must be a bounded non-empty vector of maps")
+838:        (not (and (plain-map? (:bodies graph))
+840:        (refuse :unverified-admission [:graph :bodies] "Graph :bodies must be a bounded map")
+844:                  (every? plain-map? (get graph :fields []))))
+845:        (refuse :unverified-admission [:graph :fields] "Graph :fields must be a bounded vector of maps")
+849:                  (every? plain-map? (get graph :textures []))))
+850:        (refuse :unverified-admission [:graph :textures] "Graph :textures must be a bounded vector of maps")
+854:                  (every? #(and (plain-map? %) (keyword? (:name %))) (get graph :constants []))))
+855:        (refuse :unverified-admission [:graph :constants] "Graph :constants must be a bounded vector of named maps")
+857:        (not (and (plain-map? (get graph :functions {}))
+859:        (refuse :unverified-admission [:graph :functions] "Graph :functions must be a bounded map")
+862:        ;; P2-04: bound AST depth & node count BEFORE world/address or recursive normalization
+865:              overflow (or (some #(bounded-node-walk % 1 budget ns-acc) (vals (:bodies graph)))
+867:                                   (when (and (plain-map? f) (contains? f :body))
+868:                                     (bounded-node-walk (:body f) 1 budget ns-acc)))
+910:  "Apply bijective keyword mapper `f` to every identifier reference in a bounded
+962:   bounded AST size, then construct a provably injective, reversible legacy
+1001:            (or (some #(bounded-node-walk % 1 budget ns-acc) (vals bodies))
+1004:                          (bounded-node-walk (:body f) 1 budget ns-acc)))
+1105:(defn- node-at-diagnostic-path
+1110:  (when (and (plain-map? defn-map) (vector? path) (seq path))
+1117:        (let [last-node' (if (and (plain-map? cur) (contains? cur :type)) cur last-node)]
+1122:                        (and (vector? seg) (= 2 (count seg)) (plain-map? cur))
+1129:                        (plain-map? cur)
+1138:(defn- verify-local-admission
+1149:        (not (plain-map? admitted))
+1155:        (not (plain-map? (:graph admitted)))
+1156:        (not (plain-map? (:key admitted))))
+1163:          env-res (check-graph-envelope graph)
+1164:          key-err (when (= :ok (:status env-res)) (bounded-value-check akey))]
+1171:                "Admitted :key failed bounded structural validation")
+1223:                          node (node-at-diagnostic-path defn-map (or (:node-path d0) (:path d0)))]
+1227:                                      (plain-map? node)
+1286:                  (when-not (and (plain-map? src-rec)
+1294:                       (not (world/content-address? (:parent basis)))
+1303:                       (and (nil? src-err) (not= (:parent basis) (world/address src-rec)))
+1321:                            (world/digest {:manifest (:manifest basis)
+1339:                  has-src? [(world/address src-rec) src-rec]
+1348:                    [(world/address synth) synth]))]
+1954:            (refuse :unproven-index-range [:basis :count-param]
+1955:                    "Compute :count-param requires a declared :range to prove :index-param bounds")
+1962:                        "Compute :count-param upper bound exceeds signed i32 :index-param range")
+1966:                        "Compute :count-param upper bound exceeds declared :index-param :range")
+1974:  "Resolve the compute bounds guard expression from `:count-param` (a declared
+1978:  (let [has-count? (contains? basis :count-param)
+1983:              "Compute basis cannot specify both :count-param and :output-length")
+1986:      (let [cname (:count-param basis)
+1991:          (refuse :missing-compute-bound [:basis :count-param]
+1992:                  "Compute :count-param does not name a declared uniform input")
+1995:          (refuse :missing-compute-bound [:basis :count-param]
+1996:                  "Compute :count-param must name a uniform input parameter")
+1999:          (refuse :missing-compute-bound [:basis :count-param]
+2000:                  "Compute :count-param must have :u32 or :i32 type")
+2026:              "Compute stage requires :count-param or :output-length for bounds guard"))))
+2463:              ;; Bonus advect check: when :count-param is supplied, it must name
+2465:              (and (some? (:count-param basis))
+2466:                   (not (and (keyword? (:count-param basis))
+2467:                             (= "count" (str/replace (name (:count-param basis)) "-" "_")))))
+2468:              (refuse :interface [:basis :count-param]
+2469:                      "advect-compute-v1 :count-param must name the canonical Params count field")
+2552:(defn- validate-basis-and-pins
+2554:  (let [basis-ok? (plain-map? basis)
+2555:        basis-err (when basis-ok? (bounded-value-check basis))
+2575:      (let [adm-res (verify-local-admission admitted realization)]
+2615:                   (or (some? (:count-param basis))
+2619:                      ":count-param, :output-length, and :index-param are only valid for :compute stage")
+2644:(defn lower-wgsl
+2652:  (let [v (validate-basis-and-pins admitted basis)]
+2665:                       (some? (:count-param basis)) (assoc :count-param (:count-param basis))
+2785:  "Compose `lower-wgsl` with `(yang.wgsl/emit wgsl-edn {:library source/srgb-library})`,
+2789:  (let [lowered (lower-wgsl admitted basis)]
+test/yang/postgraphics/wgpu/uast_test.cljc:121:;; 2. :material/velvet (vector normalize zero-guard + dot + pow + uniform params + bounded fold)
+test/yang/postgraphics/wgpu/uast_test.cljc:180:                             :args [{:type :call :op :normalize
+test/yang/postgraphics/wgpu/uast_test.cljc:182:                                    {:type :call :op :normalize
+test/yang/postgraphics/wgpu/uast_test.cljc:436:    (testing ":normalize emits zero-length guard select(v, normalize(v), dot(v, v) > 0.0f)"
+test/yang/postgraphics/wgpu/uast_test.cljc:437:      (is (str/includes? wgsl "normalize("))
+test/yang/postgraphics/wgpu/uast_test.cljc:476:                                       :count-param :sim/count}))
+test/yang/postgraphics/wgpu/uast_test.cljc:518:                                                 :count-param :sim/count})))))
+test/yang/postgraphics/wgpu/uast_test.cljc:526:                                       :count-param :sim/count}))]
+test/yang/postgraphics/wgpu/uast_test.cljc:538:      (let [bad-count-param (wgpu-uast/lower-wgsl
+test/yang/postgraphics/wgpu/uast_test.cljc:543:                                                   :count-param :sim/dt}))]
+test/yang/postgraphics/wgpu/uast_test.cljc:544:        (is (= :refused (:status bad-count-param)))
+test/yang/postgraphics/wgpu/uast_test.cljc:545:        (is (= :missing-compute-bound (:reason bad-count-param)))))))
+test/yang/postgraphics/wgpu/uast_test.cljc:904:                                                         :count-param :b/count}))]
+test/yang/postgraphics/wgpu/uast_test.cljc:944:                                 :approved [(world/address {:stale true}) manifest-v1]))]
+test/yang/postgraphics/wgpu/uast_test.cljc:952:      (let [forged-addr (assoc-in admitted [:key :graph] (world/address {:forged true}))
+test/yang/postgraphics/wgpu/uast_test.cljc:965:            bad-addr (world/address bad-graph)
+test/yang/postgraphics/wgpu/uast_test.cljc:987:      (let [source-ast (world/address {:yin/uast :heat-ramp-source})
+test/yang/postgraphics/wgpu/uast_test.cljc:1002:        (is (= (world/address src-rec) (:dao.postgraphics.derivation/parent deriv)))
+test/yang/postgraphics/wgpu/uast_test.cljc:1012:                        {:source-ast (world/address {:other 1})
+test/yang/postgraphics/wgpu/uast_test.cljc:1014:                         :restricted (world/address {:other 2})
+test/yang/postgraphics/wgpu/uast_test.cljc:1026:  (testing ":input-realizations changes specialization key; default :linear and {} normalize identically"
+test/yang/postgraphics/wgpu/uast_test.cljc:1039:  (testing "compute :output-length, :count-param, and :index-param each isolate specialization keys"
+test/yang/postgraphics/wgpu/uast_test.cljc:1043:          r-cnt (wgpu-uast/compile-wgsl admitted (basis-for admitted {:entry :main :workgroup-size [64 1 1] :count-param :sim/count}))
+test/yang/postgraphics/wgpu/uast_test.cljc:1044:          both-err (wgpu-uast/lower-wgsl admitted (basis-for admitted {:entry :main :workgroup-size [64 1 1] :count-param :sim/count :output-length 4}))]
+test/yang/postgraphics/wgpu/uast_test.cljc:1120:           (:reason (wgpu-uast/lower-wgsl admitted (basis-for admitted {:entry :main :workgroup-size [64 1 1] :index-param :p/x :count-param :p/n-unbounded})))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1123:           (:reason (wgpu-uast/lower-wgsl admitted (basis-for admitted {:entry :main :workgroup-size [64 1 1] :index-param :p/x :count-param :p/n-too-big})))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1126:           (:status (wgpu-uast/compile-wgsl admitted (basis-for admitted {:entry :main :workgroup-size [64 1 1] :index-param :p/x :count-param :p/n-ok})))))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1264:                                             :count-param :sim/count
+test/yang/postgraphics/wgpu/uast_test.cljc:1272:                    {:source-ast (world/address {:yin/uast :src})
+test/yang/postgraphics/wgpu/uast_test.cljc:1278:           (:reason (wgpu-uast/lower-wgsl admitted (basis-for admitted {:parent (world/address {})})))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1281:           (:reason (wgpu-uast/lower-wgsl admitted (basis-for admitted {:parent (world/address {})
+test/yang/postgraphics/wgpu/uast_test.cljc:1285:           (:reason (wgpu-uast/lower-wgsl admitted (basis-for admitted {:parent (world/address {:other 1})
+test/yang/postgraphics/wgpu/uast_test.cljc:1298:      (is (= (world/address s1) (:dao.postgraphics.derivation/parent s2))))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1324:                                     :count-param :sim/count}))
+test/yang/postgraphics/wgpu/uast_test.cljc:1359:                                             :count-param :sim/count})))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1365:                                             :count-param :sim/count})))))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1367:  (testing "bonus advect check: :count-param must name canonical `count` member (refuses :sim/boundary-mode)"
+test/yang/postgraphics/wgpu/uast_test.cljc:1373:                                             :count-param :sim/boundary-mode}))
+test/yang/postgraphics/wgpu/uast_test.cljc:1378:                                            :count-param :sim/wind-mode}))]
+test/yang/postgraphics/wgpu/uast_test.cljc:1408:                                             :count-param :sim/count}))))))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1411:(deftest malformed-peer-data-total-refusal-p2-04-test
+test/yang/postgraphics/wgpu/uast_test.cljc:1430:          a (world/address deep-graph)
+test/yang/postgraphics/wgpu/uast_test.cljc:1450:  (testing "P2-04 R2: malformed basis values (##NaN features, duplicate #{1 1.0}, ##Inf manifest) return :refused cleanly"
+test/yang/postgraphics/wgpu/uast_test.cljc:1453:          r-nan (wgpu-uast/lower-wgsl hot (basis-for hot {:features #{##NaN}}))
+test/yang/postgraphics/wgpu/uast_test.cljc:1462:  (testing "P2-04 R3: 150-deep :domain, 150-deep legacy expr, and sorted-map inputs refuse cleanly with zero world/address calls"
+test/yang/postgraphics/wgpu/uast_test.cljc:1472:                           :key {:graph (world/address {:placeholder :domain})
+test/yang/postgraphics/wgpu/uast_test.cljc:1475:                            :approved [(world/address {:placeholder :domain}) manifest-v1]
+test/yang/postgraphics/wgpu/uast_test.cljc:1487:                           :key {:graph (world/address {:placeholder :legacy})
+test/yang/postgraphics/wgpu/uast_test.cljc:1490:                            :approved [(world/address {:placeholder :legacy}) manifest-v1]
+test/yang/postgraphics/wgpu/uast_test.cljc:1505:      ;; sorted-map inputs never throw ClassCastException
+test/yang/postgraphics/wgpu/uast_test.cljc:1506:      (is (= :refused (:status (wgpu-uast/lower-wgsl (sorted-map 1 1) {}))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1507:      (is (= :refused (:status (wgpu-uast/lower-wgsl hot (sorted-map 1 1)))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1508:      (is (= :refused (:status (wgpu-uast/lower-wgsl hot (basis-for hot {:source-derivation (sorted-map 1 1)})))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1509:      (is (= :specialization-pins (catch-reason #(gpu/specialization-key (sorted-map 1 1) {}))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1510:      (is (= :specialization-pins (catch-reason #(gpu/specialize (sorted-map 1 1) {}))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1511:      (is (= :specialization-pins (catch-reason #(gpu/specialization-key hot (sorted-map 1 1)))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1512:      ;; CLJ instrumentation: prove world/address is NEVER called before refusal on either 150-deep input
+test/yang/postgraphics/wgpu/uast_test.cljc:1516:               orig world/address]
+test/yang/postgraphics/wgpu/uast_test.cljc:1517:           (with-redefs [world/address (fn [x] (swap! calls inc) (orig x))]
+test/yang/postgraphics/wgpu/uast_test.cljc:1524:             (is (= 0 @calls) "world/address must not be called before bounded structural validation")))))))
+test/yang/postgraphics/wgpu/uast_test.cljc:1735:      (= fname "normalize") [:f32 (let [len (wgsl-sqrt (reduce + (map * v0 v0)))]
+test/yang/postgraphics/wgpu/uast_test.cljc:1736:                                    ;; Match WGSL `v / length(v)` where 0/0 produces NaN, so zero-vector
+test/yang/postgraphics/wgpu/uast_test.cljc:1739:                                      (mapv (constantly ##NaN) v0)
+test/yang/postgraphics/wgpu/uast_test.cljc:1931:             [:f32-norm-zero [:vec :f32 3] {:type :call :op :normalize
+test/yang/postgraphics/wgpu/uast_test.cljc:1933:             [:f32-norm-unit [:vec :f32 3] {:type :call :op :normalize
+test/yang/postgraphics/wgpu/uast_test.cljc:1954:  (testing "P2-06 mutation check: removing the emitted select guard makes zero-vector normalize evaluate to NaN"
+test/yang/postgraphics/wgpu/uast_test.cljc:1959:                         :bodies {:t/out {:type :call :op :normalize
+test/yang/postgraphics/wgpu/uast_test.cljc:1963:          guard "select(v0, normalize(v0), (dot(v0, v0) > 0.0f))"
+test/yang/postgraphics/wgpu/uast_test.cljc:1964:          mutated-wgsl (str/replace (:wgsl res) guard "normalize(v0)")
+test/yang/postgraphics/wgpu/uast_test.cljc:1970:          (str "Unguarded normalize([0 0 0]) must yield NaN components, got: " mutated-val))
+test/yang/postgraphics/wgpu_test.cljc:134:           [{:type :invoke :name :missing :args nil} :call]
+test/yang/postgraphics/wgpu_test.cljc:138:           [{:type :call :op :mix :args nil} :unsupported-primitive]
+test/yang/postgraphics/wgpu_test.cljc:139:           [{:type :call :op :min :args nil} :unsupported-primitive]
+test/yang/postgraphics/wgpu_test.cljc:140:           [{:type :call :op :add :args nil} :operand-types]
+test/yang/postgraphics/wgpu_test.cljc:258:(deftest normalized-addresses
+
+exec
+/bin/zsh -lc "sed -n '732,800p;1105,1236p;2390,2475p;2552,2585p' src/cljc/yang/postgraphics/wgpu/uast.cljc; sed -n '1935,1976p' test/yang/postgraphics/wgpu/uast_test.cljc; rg -n 'sequential|coll\\?|map\\?|seq\\?|normalize' src/cljc/dao/postgraphics/world.cljc; sed -n '80,158p' test/yang/postgraphics/wgpu_test.cljc; which java; ls .cpcache | head" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+(defn- bounded-value-walk
+  "Total, fail-fast structural walk over ANY arbitrary value (maps, vectors,
+   sets, lists/seqs) enforcing strict depth and node budgets and rejecting
+   sorted collections before any `world/address`, `world/normalize`, or
+   recursive traversal (P2-04)."
+  [x depth budget]
+  (vswap! budget dec)
+  (cond
+    (neg? @budget) :complexity-budget
+    (> depth max-data-depth) :depth-exceeded
+    (sorted? x) :sorted-collection
+    (map? x)
+    (if (> (count x) @budget)
+      :complexity-budget
+      (reduce-kv
+        (fn [_ k v]
+          (if-let [err (or (bounded-value-walk k (inc depth) budget)
+                           (bounded-value-walk v (inc depth) budget))]
+            (reduced err)
+            nil))
+        nil
+        x))
+    (or (vector? x) (set? x) (seq? x))
+    (loop [s (seq x)]
+      (when s
+        (if-let [err (bounded-value-walk (first s) (inc depth) budget)]
+          err
+          (recur (next s)))))
+    :else nil))
+
+
+(defn bounded-value-check
+  "Return nil when `x` is structurally bounded and contains no sorted
+   collections, or a refusal keyword (`:depth-exceeded`, `:complexity-budget`,
+   `:sorted-collection`). Runs BEFORE any `world/address` or `world/normalize`
+   call (P2-04)."
+  [x]
+  (bounded-value-walk x 0 (volatile! max-data-nodes)))
+
+
+(defn- bounded-node-walk
+  "Bounded fail-fast structural walk over an untrusted expression tree before
+   any recursive qualification (P2-04). Collects all encountered keyword
+   namespaces into `ns-acc`."
+  [node depth budget ns-acc]
+  (vswap! budget dec)
+  (cond
+    (neg? @budget) :complexity-budget
+    (> depth max-envelope-depth) :depth-exceeded
+    (not (plain-map? node)) nil
+    (> (count node) 24) :complexity-budget
+    :else
+    (do
+      (doseq [k [:name :field :texture :over]]
+        (let [v (get node k)]
+          (when (and (keyword? v) (namespace v))
+            (vswap! ns-acc conj (namespace v)))))
+      (or (some (fn [slot]
+                  (when (contains? node slot)
+                    (bounded-node-walk (get node slot) (inc depth) budget ns-acc)))
+                [:index :of :test :then :else :at :lod :count :init :body])
+          (some (fn [slot]
+                  (let [v (get node slot)]
+                    (when (vector? v)
+                      (if (> (count v) @budget)
+                        :complexity-budget
+                        (some #(bounded-node-walk % (inc depth) budget ns-acc) v)))))
+                [:of :args])))))
+
+(defn- node-at-diagnostic-path
+  "Locate the deepest expression node map along a `dao.postgraphics.uast`
+   diagnostic `:path` inside `defn-map` (handles both `:bodies` and
+   `:functions` paths as well as `[slot-key index]` segments; P2-03)."
+  [defn-map path]
+  (when (and (plain-map? defn-map) (vector? path) (seq path))
+    (let [root-path (if (= :bodies (first path))
+                      path
+                      (into [:functions] path))]
+      (loop [cur defn-map
+             rem root-path
+             last-node nil]
+        (let [last-node' (if (and (plain-map? cur) (contains? cur :type)) cur last-node)]
+          (if (empty? rem)
+            last-node'
+            (let [seg (first rem)
+                  nxt (cond
+                        (and (vector? seg) (= 2 (count seg)) (plain-map? cur))
+                        (let [v (get cur (nth seg 0))
+                              i (nth seg 1)]
+                          (when (and (vector? v) (integer/exact-integer? i)
+                                     (<= 0 i) (< i (count v)))
+                            (nth v i)))
+
+                        (plain-map? cur)
+                        (get cur seg)
+
+                        :else nil)]
+              (if (some? nxt)
+                (recur nxt (rest rem) last-node')
+                last-node'))))))))
+
+
+(defn- verify-local-admission
+  "Strictly re-verify an admitted map locally through `dao.postgraphics.uast/admit`
+   and content-address binding so peer-supplied or tampered `{:status :admitted}`
+   records, unknown `:key` fields, noncanonical literals, sorted collections,
+   and raw `yang.wgsl` EDN are rejected before emission (P0-01, P1-01, P2-04).
+   Always returns the locally re-admitted canonical graph and locally
+   reconstructed canonical key."
+  [admitted realization]
+  (cond
+    (or (vector? admitted)
+        (string? admitted)
+        (not (plain-map? admitted))
+        (contains? admitted :wgsl-edn))
+    (refuse :untrusted-input []
+            "Untrusted input; only locally re-admitted UAST graphs may be lowered")
+
+    (or (not= :admitted (:status admitted))
+        (not (plain-map? (:graph admitted)))
+        (not (plain-map? (:key admitted))))
+    (refuse :not-admitted []
+            "Input must carry :status :admitted with :graph and :key maps")
+
+    :else
+    (let [graph (:graph admitted)
+          akey (:key admitted)
+          env-res (check-graph-envelope graph)
+          key-err (when (= :ok (:status env-res)) (bounded-value-check akey))]
+      (cond
+        (not= :ok (:status env-res))
+        env-res
+
+        (some? key-err)
+        (refuse :unverified-admission [:key]
+                "Admitted :key failed bounded structural validation")
+
+        ;; P1-01: closed key set on (:key admitted) — reject any extra/unknown keys
+        (not= allowed-admitted-key-keys (set (keys akey)))
+        (refuse :unverified-admission [:key]
+                "Admitted :key must contain exactly :graph, :stage, :uniformity, and :constants")
+
+        :else
+        (let [graph-addr (safe-world-address graph)
+              norm-akey-consts (safe-world-normalize (:constants akey))
+              norm-graph-consts (safe-world-normalize (uast/constants-of (get graph :constants [])))]
+          (cond
+            (nil? graph-addr)
+            (refuse :unverified-admission [:graph]
+                    "Graph failed canonical normalization")
+
+            (not= (:graph akey) graph-addr)
+            (refuse :unverified-admission [:key :graph]
+                    "Admitted graph address does not match canonical digest of :graph")
+
+            (not= (:stage graph) (:stage akey))
+            (refuse :unverified-admission [:key :stage]
+                    "Admitted :key :stage disagrees with :graph :stage")
+
+            (not (map? (:uniformity akey)))
+            (refuse :unverified-admission [:key :uniformity]
+                    "Admitted :key missing :uniformity map")
+
+            (or (= ::invalid norm-akey-consts)
+                (= ::invalid norm-graph-consts)
+                (not= norm-akey-consts norm-graph-consts))
+            (refuse :unverified-admission [:key :constants]
+                    "Admitted :key :constants disagrees with :graph :constants")
+
+            :else
+            (let [legacy-adapt? (and (= realization :legacy-material-v1)
+                                     (legacy-unqualified-graph? graph))
+                  adapt-res (when legacy-adapt?
+                              (adapt-legacy-graph-injective graph))]
+              (if (and legacy-adapt? (not= :ok (:status adapt-res)))
+                adapt-res
+                (let [defn-map (if legacy-adapt?
+                                 (:defn-map adapt-res)
+                                 (assoc graph
+                                        :dao.postgraphics.model/definition :dao.postgraphics.uast/local-readmit
+                                        :version uast/version))
+                      readmit-opts (cond-> {:stage (:stage graph)}
+                                     (map? (:limits admitted))
+                                     (assoc :limits (:limits admitted)))
+                      re (uast/admit defn-map readmit-opts)]
+                  (if (not= :admitted (:status re))
+                    (let [d0 (first (:diagnostics re))
+                          node (node-at-diagnostic-path defn-map (or (:node-path d0) (:path d0)))]
+                      (refuse-diags :unverified-admission
+                                    (:diagnostics re)
+                                    (cond-> {:admission-reason (get-in re [:diagnostic :reason])}
+                                      (plain-map? node)
+                                      (assoc :admission-node-type (:type node)
+                                             :admission-node-op (:op node)))))
+                    (let [re-key (:key re)
+                          back (:back adapt-res)
+                          re-uniformity (if legacy-adapt?
+                                          (into {} (map (fn [[k v]] [(back k) v]))
+                                                (:uniformity re-key))
+                                          (:uniformity re-key))
+                          re-constants (safe-world-normalize
+      (refuse :interface [:fields]
+              "advect-compute-v1 supports at most two read-only input fields (src_field and wind_field)")
+
+      :else
+      (let [ul (uniform-layout uniform-inputs)]
+        (if (not= :ok (:status ul))
+          ul
+          (let [src-source (nth sources 0)
+                wind-source (when (= 2 (count sources)) (nth sources 1))
+                out0 (first outputs)
+                src-type [:array (wgsl-type (:type (:entry src-source)))]
+                dst-type [:array (wgsl-type (:type out0))]
+                decls (cond-> [[:struct :Params (:struct-fields ul)]
+                               [:var {:group 0 :binding 0 :space :storage :access :read}
+                                :src_field src-type]
+                               [:var {:group 0 :binding 1 :space :storage :access :read-write}
+                                :dst_field dst-type]
+                               [:var {:group 0 :binding 2 :space :uniform}
+                                :params :Params]]
+                        wind-source
+                        (conj [:var {:group 0 :binding 3 :space :storage :access :read}
+                               :wind_field [:array (wgsl-type (:type (:entry wind-source)))]]))
+                binding-metas
+                (cond-> [{:group 0 :binding 0 :name :src_field
+                          :space :storage :access :read :kind :read-only-storage
+                          :stage :compute :type src-type :source (:name (:entry src-source))}
+                         {:group 0 :binding 1 :name :dst_field
+                          :space :storage :access :read-write :kind :storage
+                          :stage :compute :type dst-type :source (:name out0)}
+                         {:group 0 :binding 2 :name :params
+                          :space :uniform :kind :uniform
+                          :stage :compute :type :Params :source :uniform-params}]
+                  wind-source
+                  (conj {:group 0 :binding 3 :name :wind_field
+                         :space :storage :access :read :kind :read-only-storage
+                         :stage :compute
+                         :type [:array (wgsl-type (:type (:entry wind-source)))]
+                         :source (:name (:entry wind-source))}))
+                field-map (cond-> {}
+                            (= :field (:kind src-source))
+                            (assoc (:name (:entry src-source))
+                                   {:var :src_field :type (:type (:entry src-source))
+                                    :length (:length (:entry src-source))})
+                            (and wind-source (= :field (:kind wind-source)))
+                            (assoc (:name (:entry wind-source))
+                                   {:var :wind_field :type (:type (:entry wind-source))
+                                    :length (:length (:entry wind-source))}))
+                u-bindings (into {}
+                                 (map (fn [{:keys [name field type]}]
+                                        [name {:expr [:. :params field]
+                                               :type type :uniform true :decode-srgb? false}]))
+                                 (:members ul))
+                non-u-bindings (cond-> {}
+                                 index-param
+                                 (assoc index-param
+                                        {:expr (if (= :i32 (:type idx-inp)) [:call :i32 :i] :i)
+                                         :type (:type idx-inp) :uniform false :decode-srgb? false})
+                                 (= :input (:kind src-source))
+                                 (assoc (:name (:entry src-source))
+                                        {:expr [:nth :src_field :i]
+                                         :type (:type (:entry src-source))
+                                         :uniform false :decode-srgb? false})
+                                 (and wind-source (= :input (:kind wind-source)))
+                                 (assoc (:name (:entry wind-source))
+                                        {:expr [:nth :wind_field :i]
+                                         :type (:type (:entry wind-source))
+                                         :uniform false :decode-srgb? false}))
+                param-bindings (merge u-bindings non-u-bindings)
+                bres (resolve-compute-bound basis inputs param-bindings idx-inp)]
+            (cond
+              (not= :ok (:status bres))
+              bres
+
+              ;; Bonus advect check: when :count-param is supplied, it must name
+              ;; the canonical `count` member of the 8-field compute.cljc Params ABI.
+              (and (some? (:count-param basis))
+                   (not (and (keyword? (:count-param basis))
+                             (= "count" (str/replace (name (:count-param basis)) "-" "_")))))
+              (refuse :interface [:basis :count-param]
+                      "advect-compute-v1 :count-param must name the canonical Params count field")
+
+              :else
+              {:status :ok
+               :decls decls
+               :bindings binding-metas
+               :fields field-map
+(defn- validate-basis-and-pins
+  [admitted basis]
+  (let [basis-ok? (plain-map? basis)
+        basis-err (when basis-ok? (bounded-value-check basis))
+        realization (if (and basis-ok? (nil? basis-err))
+                      (get basis :binding-realization :packed-uniform-v1)
+                      :packed-uniform-v1)]
+    (cond
+      (not basis-ok?)
+      (refuse :invalid-basis [:basis] "Lowering basis must be a plain map")
+
+      (some? basis-err)
+      (refuse :invalid-basis [:basis]
+              (case basis-err
+                :sorted-collection "Lowering basis contains unsupported sorted collection"
+                :depth-exceeded "Lowering basis structural depth exceeds budget"
+                "Lowering basis structural size exceeds budget"))
+
+      (not (contains? valid-realizations realization))
+      (refuse :invalid-binding-realization [:basis :binding-realization]
+              "Unknown :binding-realization profile")
+
+      :else
+      (let [adm-res (verify-local-admission admitted realization)]
+        (if (not= :ok (:status adm-res))
+          adm-res
+          (let [{:keys [graph graph-addr effective-limits canonical-admitted]} adm-res
+                stage (:stage graph)
+                output-transfer (get basis :output-transfer :linear)
+                alpha-mode (get basis :alpha-mode :premultiplied)
+                entry-fn-name (entry->wgsl-fn-name (:entry basis))
+                expected-sig (mapv (juxt :name :type :uniform) (:inputs graph))]
+            (cond
+              (and (contains? basis :stage) (not= stage (:stage basis)))
+             [:i32-cast-clamp :i32 {:type :call :op :i32 :args [{:type :literal :value 3.0e9 :value-type :f32}]} 2147483647]
+             [:i32-cast-neg-clamp :i32 {:type :call :op :i32 :args [{:type :literal :value -3.0e9 :value-type :f32}]} -2147483648]
+             [:u32-cast-clamp :u32 {:type :call :op :u32 :args [{:type :literal :value -5.0 :value-type :f32}]} 0]
+             [:u32-cast-hi-clamp :u32 {:type :call :op :u32 :args [{:type :literal :value 5.0e9 :value-type :f32}]} 4294967295]]]
+      (let [d {:dao.postgraphics.model/definition (keyword "test" (name label))
+               :version 1 :stage :fragment :inputs []
+               :outputs [{:name :t/out :type out-t :units :scalar :domain :test}]
+               :constants [] :fields [] :textures [] :functions {}
+               :bodies {:t/out body}}
+            a (uast/admit d)
+            ev (get-in (uast/evaluate a {:params {} :fields {}}) [:outputs :t/out])
+            res (wgpu-uast/compile-wgsl a (basis-for a))
+            wgsl-val (eval-wgsl-ssa-module (:wgsl res))]
+        (is (= :admitted (:status a)) (name label))
+        (is (approx= expected ev 1e-6) (str (name label) " CPU oracle"))
+        (is (= :ok (:status res)) (name label))
+        (is (approx= ev wgsl-val 1e-6)
+            (str (name label) " WGSL SSA evaluation " wgsl-val " must match CPU " ev)))))
+
+  (testing "P2-06 mutation check: removing the emitted select guard makes zero-vector normalize evaluate to NaN"
+    (let [norm-zero-def {:dao.postgraphics.model/definition :test/norm-zero-mut
+                         :version 1 :stage :fragment :inputs []
+                         :outputs [{:name :t/out :type [:vec :f32 3] :units :vec :domain :test}]
+                         :constants [] :fields [] :textures [] :functions {}
+                         :bodies {:t/out {:type :call :op :normalize
+                                          :args [{:type :literal :value [0.0 0.0 0.0] :value-type [:vec :f32 3]}]}}}
+          a (uast/admit norm-zero-def)
+          res (wgpu-uast/compile-wgsl a (basis-for a))
+          guard "select(v0, normalize(v0), (dot(v0, v0) > 0.0f))"
+          mutated-wgsl (str/replace (:wgsl res) guard "normalize(v0)")
+          mutated-val (eval-wgsl-ssa-module mutated-wgsl)]
+      (is (str/includes? (:wgsl res) guard))
+      (is (not= (:wgsl res) mutated-wgsl))
+      (is (= 3 (count mutated-val)))
+      (is (every? #(not (<= % %)) mutated-val)
+          (str "Unguarded normalize([0 0 0]) must yield NaN components, got: " mutated-val))
+      (is (not (approx= [0.0 0.0 0.0] mutated-val 1e-6)))))
+
+  (testing "R2-P0 & P1-06: invalid vector range read and invalid integer vector div/mod refused before lowering"
+    (let [bad-vec-read {:dao.postgraphics.model/definition :test/bad-vec-read
+                        :version 1 :stage :fragment
+                        :inputs [{:name :p/d :type [:vec :i32 2] :range [0 1]
+12:   * Canonical values. `normalize` maps a value into the one form every host
+14:     magnitudes, nonfinite numbers, duplicate normalized keys, writable
+118:(defn- normalize-double
+138:    (normalize-double (number/float-value x) x path)
+154:(defn normalize-number
+176:    (when (and (map? m) (seq (reduce dissoc m position-keys)))
+227:    (map? x) (norm-map x path)
+228:    (or (list? x) (seq? x)) (norm-seq x path)
+235:(defn normalize
+443:  (if-not (map? clocks)
+455:                    (if-not (map? reading)
+661:  (when-not (map? node)
+672:                  (if (map? child)
+708:                  (if (map? r)
+1212:    (map? x) (vec (mapcat (fn [e]
+1218:    (or (list? x) (seq? x)) (vec (map-indexed (fn [i c] [(conj path i) c]) x))
+1261:  (when-not (and (map? base) (some? (get base world-key)))
+1496:    (map? x) (reduce (fn [a e] (collect-refs (val e) (collect-refs (key e) a))) found x)
+1655:  (and (map? p) ((vecn 3 num?) (:position p))
+1687:      (and (map? p)
+1701:  (and (map? s) (color? (:color s))
+1714:  (and (map? s) (contains? #{:drop :inner} (:kind s))
+1722:      (and (map? m) (shape? (:shape m))
+1730:                 (and (map? run) (string? (:text run)) (qualified-keyword? (:font run))
+1740:  (and (map? s) (qualified-keyword? (:skeleton s))
+1750:                 (and (map? morph) (field-ref? (:delta morph)) (unitv? (:weight morph))))
+1762:  (and (map? m) (qualified-keyword? (:model m))
+1773:           (and (map? (:emissive m)) (qualified-keyword? (:definition (:emissive m)))
+1774:                (map? (:inputs (:emissive m)))
+1780:  (and (map? s) (vector? (:casters s)) (every? keyword? (:casters s))
+1793:   :extension [map? :map-required]
+1794:   :inputs [(fn [m] (and (map? m) (every? input-ref? (vals m)))) :input-ref-required]
+1799:   :backdrop [(fn [b] (and (map? b) (every? nonneg? (vals b)))) :backdrop-invalid]
+1804:   :outline [(fn [o] (and (map? o) (posv? (:width o)) (color? (:color o)))) :outline-invalid]
+1805:   :path [(fn [p] (and (map? p) (path? (:segments p)) (nonneg? (:offset p)))) :path-invalid]
+1809:   :op/meta [map? :map-required]
+1820:   :attributes [(fn [m] (and (map? m) (every? field-ref? (vals m)))) :attributes-invalid]
+1844:   :fog [(fn [f] (and (map? f) (nonneg? (:density f)))) :fog-invalid]
+1854:   :local-size [(fn [m] (and (map? m) (posv? (:width m)) (posv? (:height m)))) :local-size-invalid]
+1961:                      (or (:shadow node) (:backdrop node) (map? fill)
+1962:                          (and (map? (:stroke node)) (contains? (:stroke node) :dash))))
+2084:        nodes (if (map? world) (:nodes world) nil)
+2085:        node-path (if (map? nodes)
+2112:          (or (not (contains? w derivation-key)) (map? (get w derivation-key))))
+2115:    (if (map? (:clocks w))
+2123:        (rule [:space] :space :map-required space (map? space))
+2124:        (when (map? space)
+2158:    (rule [:nodes] :nodes :map-required nodes (map? nodes))
+2159:    (when (map? nodes)
+2163:                    (rule (at) id :node-required node (map? node))
+2164:                    (when (map? node)
+2224:      (rule [:fields] :fields :map-required fields (map? fields))
+2225:      (when (map? fields)
+2230:                    (rule [:fields revision] :fields :field-required field (map? field))
+2231:                    (when (map? field)
+2247:      (when (map? nodes)
+2274:  "Stage 1 (v11:85) over the normalized world w: finite typed values, the
+2279:  (if-not (map? w)
+2287:          nodes (if (map? (:nodes w)) (:nodes w) {})
+2289:          fields (if (map? (:fields w)) (:fields w) {})
+2307:   cannot be normalized is one structural diagnostic carrying the refusal
+2310:  (let [scoped-world (if (and (map? world) (some map? (:roots world [])))
+2370:    (map? x) (reduce (fn [a e] (collect-addresses (val e) a)) found x)
+2514:  "Stage 2 (v11:86) over the normalized world w under the resolved profile
+2716:  (let [source (if (map? world) (get world world-key) ::world)
+2717:        scoped-world (if (and (map? world) (some map? (:roots world []))) (scoped world) world)]
+            (env id))
+
+          :else
+          (recur (inc i) env))))))
+
+
+(defn- run-scalar
+  "Independent CPU oracle for the exact f32 subset in these fixtures.
+   Interpret the emitted canonical `yang.wgsl` assignments and bounded loops,
+   with exactly representable samples."
+  [code values]
+  (run-scalar-lines (vec (str/split-lines code)) values))
+
+
+(deftest specialized-material
+  (let [[graph options] (fixture heat)
+        {:keys [freeze key program]} (gpu/specialize graph options)
+        {digest :dao.nao.wgpu/digest wgsl :dao.nao.wgpu/wgsl} program
+        canonical-sk (uast/specialization-key
+                       graph
+                       (assoc options
+                              :binding-realization :legacy-material-v1
+                              :output-transfer :linear
+                              :alpha-mode :premultiplied))]
+    (is (= (source/content-hash wgsl) freeze))
+    (is (= (jing/blake3 wgsl) digest))
+    (is (empty? (:dao.nao.wgpu/bindings program)))
+    (is (command/valid? (assoc program :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [1 0])))
+    (is (= 32 (count (:digest key))))
+    (is (= (:digest canonical-sk) (wgpu-uast/bytes->hex (:digest key))))
+    (is (= (:digest key) (wgpu-uast/hex->bytes (:digest canonical-sk))))
+    (is (= (:address canonical-sk) (:address key)))
+    (is (not= key (gpu/specialization-key graph (assoc options :features #{:f16}))))
+    (is (= (str "@fragment fn material(@location(0) arg0: f32) -> @location(0) f32 {\n"
+                "    let v0: f32 = arg0;\n"
+                "    let v1: f32 = 0.5f;\n"
+                "    let v2: f32 = mix(v0, v1, v1);\n"
+                "    return v2;\n"
+                "}\n") wgsl))
+    (doseq [[input expected] [[0.0 0.25] [0.5 0.5] [1.0 0.75]]]
+      (is (= expected (run-scalar wgsl {"arg0" input}))))
+    (is (not (str/includes? wgsl "auto")))))
+
+
+(defn refused
+  [args]
+  (try (apply gpu/specialize args) nil
+       (catch #?(:jolt Exception :cljd Object :cljs :default :default Exception) e (:reason (ex-data e)))))
+
+
+(deftest refused-material
+  (doseq [[node expected-reason]
+          [[{:type :effect} :unsupported-node]
+           [{:type :invoke :name :missing} :call]
+           [{:type :invoke :name :missing :args nil} :call]
+           [{:type :call :op :dpdx :args [x]} :unsupported-primitive]
+           [{:type :call :op :mix :args [x]} :unsupported-primitive]
+           [{:type :call :op :min :args [x]} :unsupported-primitive]
+           [{:type :call :op :mix :args nil} :unsupported-primitive]
+           [{:type :call :op :min :args nil} :unsupported-primitive]
+           [{:type :call :op :add :args nil} :operand-types]
+           [{:type :read :field :bad :index x} :field-bounds]
+           [{:type :fold :over :missing :count {:type :literal :value 1 :value-type :i32}
+             :init x :body {:type :fold/acc}} :loop-bound]
+           [{:type :call :op :add :args [x {:type :literal :value true :value-type :bool}]} :operand-types]]]
+    (is (= expected-reason (refused (fixture node))) (pr-str node)))
+  (is (= :interface (refused (assoc-in (fixture heat) [1 :layout] "auto"))))
+  (is (= :specialization-pins (refused (assoc-in (fixture heat) [0 :graph :stage] :compute))))
+  ;; P1-03: wgpu/specialize and wgpu/specialization-key are locked to :legacy-material-v1
+  (let [[admitted options] (fixture heat)
+        bypass-opts (assoc options :binding-realization :packed-uniform-v1
+                           :entry :shader/main :layout [:bad])]
+    (is (= :interface (refused [admitted bypass-opts])))
+    (is (= :interface
+           (try (gpu/specialization-key admitted bypass-opts) nil
+                (catch #?(:jolt Exception :cljd Object :cljs :default :default Exception) e
+                  (:reason (ex-data e))))))))
+
+
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+1346013985.basis
+1346013985.cp
+1736137140.basis
+1736137140.cp
+1736137140.main
+2276128749.basis
+2276128749.cp
+2410757473.basis
+2410757473.cp
+2410757473.main
+
+exec
+/bin/zsh -lc "rg -n 'limits|:args|:node-path' src/cljc/dao/postgraphics/uast.cljc | head -70; sed -n '1235,1275p;674,718p' src/cljc/yang/postgraphics/wgpu/uast.cljc; head -45 test/yang/postgraphics/wgpu_test.cljc; for f in .cpcache/*.cp; do echo \""'$f"; head -c 140 "$f"; echo; done | head -30' in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+502:   :call #{:op :args}
+505:   :invoke #{:name :args}
+539:   :call [:args]
+540:   :invoke [:args]})
+579:    :call (ordered-slot node :args)
+580:    :invoke (ordered-slot node :args)
+602:(def default-limits
+603:  "The canonical limits admission proves a graph within. `admit`'s opts
+604:   `:limits` may tighten them; local policy owns the hard ceilings, so a
+613:(def policy-limits
+614:  "The local policy's hard ceilings on admission limits (§5.1 item 8).
+615:   Untrusted caller limits are capped at these bounds, never above them."
+616:  default-limits)
+619:(defn- effective-limits
+620:  "The limits admission runs under: the canonical defaults tightened by
+621:   any caller limits, with every numeric bound capped at the local policy
+623:  [caller-limits]
+624:  (merge default-limits
+627:                      [k (let [ceiling (get policy-limits k)]
+631:               caller-limits)))
+634:(defn- limits-valid?
+635:  "Caller limits are a map of recognized keys to exact, finite,
+638:   them; a value above the policy ceiling is capped by effective-limits,
+640:  [limits]
+641:  (and (map? limits)
+643:                 (and (contains? policy-limits k)
+646:               limits)))
+893:  (mapv (fn [i] (infer ctx (nth (:args node) i) (conj path :args i) env divergent?))
+894:        (range (count (:args node)))))
+907:  (let [{:keys [refuse! limits memo budget]} ctx
+917:          (budget-overflow! :nodes (:max-nodes limits)))
+1144:                      (not (<= 0 count-value (:loop-bound limits)))
+1146:                               {:count count-value :limit (:loop-bound limits)})
+1152:                      (> (* count-value (:work env)) (:max-work limits))
+1154:                               {:work (* count-value (:work env)) :limit (:max-work limits)})
+1206:                      (missing :args :arity {:expected (count (:params function))
+1211:                      (>= (:inline-depth env) (:max-inline-depth limits))
+1303:                (not (vector? (:args node))) [:args :vector-required])
+1307:                  (not (vector? (:args node))) [:args :vector-required])
+1329:  [node at depth limits refuse! budget invoked]
+1332:    (budget-overflow! :nodes (:max-nodes limits)))
+1333:  (when (> depth (:max-depth limits))
+1334:    (budget-overflow! :depth (:max-depth limits)))
+1344:            (budget-overflow! :nodes (:max-nodes limits)))
+1360:                           (inc depth) limits refuse! budget invoked)))
+1366:                    (budget-overflow! :nodes (:max-nodes limits)))
+1369:                                 (inc depth) limits refuse! budget invoked)))))))))))
+1377:  ([root path limits refuse! budget]
+1378:   (check-shape root path limits refuse! budget nil))
+1379:  ([root path limits refuse! budget invoked]
+1381:     (shape-visit root path 1 limits refuse! budget invoked)
+1386:                    {:depth (inc (:max-depth limits)) :limit (:max-depth limits)})
+1388:                    {:nodes (inc (:max-nodes limits)) :limit (:max-nodes limits)}))
+1398:  [functions limits refuse! budget found]
+1422:                  (check-shape (:body function) [name :body] limits refuse! budget invoked)
+1569:  [stage limits refuse!]
+1571:   :limits limits
+1576:   :budget (volatile! (:max-nodes limits))})
+1587:  [definition stage limits ctx]
+1604:       :limits limits
+1630:     {:status :admitted :stage s :limits l :graph g
+1640:   default the definition's own) and tighten the limits (`:limits`).
+1669:         raw-limits (when opts-map? (:limits opts))
+1670:         limits-ok? (and opts-map?
+1671:                         (or (not (contains? opts :limits))
+1672:                             (limits-valid? raw-limits)))
+1684:     ;; Validate container shapes and policy limits structurally before
+1685:     ;; merging limits or touching definition fields (wgsl-0 review items 3, 15).
+1686:     (when-not limits-ok?
+1687:       (refuse! :structural [] :limits :limits-invalid
+
+(def ^:private allowed-graph-keys
+  #{:stage :inputs :outputs :bodies :fields :textures :constants :functions})
+
+
+(def ^:private max-envelope-descriptors 256)
+(def ^:private max-envelope-depth 48)
+(def ^:private max-envelope-nodes 4096)
+(def ^:private max-data-depth 104)
+(def ^:private max-data-nodes 32768)
+
+
+(defn plain-map?
+  "True when `x` is a non-sorted map (sorted maps throw ClassCastException on
+   incomparable keyword lookups like `(get (sorted-map 1 1) :status)`)."
+  [x]
+  (and (map? x) (not (sorted? x))))
+
+
+(defn- hash-digest-keyword?
+  "Matches `dao.postgraphics.uast`'s canonical policy/lowering digest keyword."
+  [x]
+  (or (world/content-address? x)
+      (and (qualified-keyword? x)
+           (= "hash" (namespace x))
+           (let [n (name x)]
+             (and (= 71 (count n))
+                  (let [prefix (subs n 0 7)]
+                    (or (= "blake3-" prefix) (= "sha256-" prefix)))
+                  (some? (hex->bytes (subs n 7))))))))
+
+
+(defn- policy-digest-for-limits
+  "Derive canonical local admission policy digest from the actual effective
+   admission limits (P2-01)."
+  [limits]
+  (keyword "hash"
+           (str "blake3-"
+                (world/digest {:policy :dao.postgraphics.uast/local-admission-v1
+                               :limits limits}))))
+
+
+(defn- safe-world-normalize
+  [x]
+  (try
+                                          (:uniformity re-key))
+                          re-constants (safe-world-normalize
+                                         (if legacy-adapt?
+                                           (into {} (map (fn [[k v]] [(back k) v]))
+                                                 (:constants re-key))
+                                           (:constants re-key)))
+                          ;; P0-01 & P1-01: ALWAYS derive lowering graph from (:graph re)
+                          ;; and verify its canonical address matches graph-addr even for legacy!
+                          canonical-graph (if legacy-adapt?
+                                            (unadapt-canonical-graph (:graph re) adapt-res)
+                                            (:graph re))
+                          canonical-addr (safe-world-address canonical-graph)]
+                      (cond
+                        (not= canonical-addr graph-addr)
+                        (refuse :unverified-admission [:key :graph]
+                                "Local re-admission canonical graph address mismatch")
+
+                        (not= (:uniformity akey) re-uniformity)
+                        (refuse :unverified-admission [:key :uniformity]
+                                "Admitted :uniformity does not match local re-admission proof")
+
+                        (not= norm-akey-consts re-constants)
+                        (refuse :unverified-admission [:key :constants]
+                                "Admitted :constants does not match local re-admission proof")
+
+                        :else
+                        (let [canonical-key {:graph canonical-addr
+                                             :stage (:stage re-key)
+                                             :uniformity re-uniformity
+                                             :constants re-constants}]
+                          {:status :ok
+                           :graph-addr canonical-addr
+                           :graph canonical-graph
+                           :effective-limits (:limits re)
+                           :canonical-admitted {:status :admitted
+                                                :graph canonical-graph
+                                                :key canonical-key}
+                           :re-admitted re})))))))))))))
+
+
+(defn- resolve-derivation-meta
+(ns yang.postgraphics.wgpu-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [dao.postgraphics.uast :as uast]
+            [yang.postgraphics.wgpu :as gpu]
+            [yang.postgraphics.wgpu.shaders.source :as source]
+            [yang.postgraphics.wgpu.uast :as wgpu-uast]))
+
+
+(def x {:type :param :name :heat})
+(def half-value {:type :constant :name :half})
+(def heat {:type :call :op :mix :args [x half-value half-value]})
+
+
+(defn fixture
+  [body]
+  (let [graph {:stage :fragment :inputs [{:name :heat :type :f32 :uniform false}]
+               :constants [{:name :half :type :f32 :value 0.5}]
+               :outputs [{:name :out :type :f32}] :bodies {:out body}
+               :fields [] :textures [] :functions {}}
+        addr (jing/segment-key graph)]
+    [{:status :admitted :graph graph
+      :key {:graph addr :stage :fragment :uniformity {:out :varying}
+            :constants {:half {:type :f32 :value 0.5}}}}
+     {:entry :material :manifest :hash/generator :approved [addr :hash/generator]
+      :attribute-signature [[:heat :f32 false]] :precision :f32 :features #{} :layout []}]))
+
+
+(defn- eval-scalar-expr
+  [env expression]
+  (let [expr (str/trim expression)
+        [_ mx my mz] (re-matches #"mix\(([a-zA-Z0-9_]+), ([a-zA-Z0-9_]+), ([a-zA-Z0-9_]+)\)" expr)
+        [_ a op b] (re-matches #"\(?([a-zA-Z0-9_]+) ([+*]) ([a-zA-Z0-9_]+)\)?" expr)
+        [_ fname idx-var] (re-matches #"([a-zA-Z0-9_]+)\[u32\(([a-zA-Z0-9_]+)\)\]" expr)]
+    (cond
+      mx (+ (* (env mx) (- 1.0 (env mz))) (* (env my) (env mz)))
+      a ((if (= op "+") + *) (env a) (env b))
+      fname (env (str fname "[" (env idx-var) "]"))
+      (= expr "0.5f") 0.5
+      :else (env expr))))
+
+
+(defn- run-scalar-lines
+.cpcache/1346013985.cp
+src/cljc:test:/Users/sto/.m2/repository/com/cognitect/transit-clj/1.0.333/transit-clj-1.0.333.jar:/Users/sto/.m2/repository/com/datomic/peer
+.cpcache/1736137140.cp
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2
+.cpcache/2276128749.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+.cpcache/2410757473.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+.cpcache/2453741936.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/2770481537.cp
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2
+.cpcache/3246607206.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/3555353264.cp
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/3566873630.cp
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/3644903311.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/3936417337.cp
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/4183786633.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/re
+.cpcache/868029096.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/reposit
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/2453741936.cp)" clojure.main -e '"'(require (quote [yang.postgraphics.wgpu-test :as t]) (quote [yang.postgraphics.wgpu.uast :as w]) (quote [yang.postgraphics.wgpu :as g]) (quote [dao.postgraphics.world :as world]) (quote yang.postgraphics.wgpu.uast-test))
+(let [[a o] (t/fixture t/heat) q (conj clojure.lang.PersistentQueue/EMPTY (nth (iterate vector :x) 150)) b (assoc-in a [:graph :inputs 0 :domain] q) calls (atom 0)]
+(println :queue (list? q) (seq? q) (w/bounded-value-check q))
+(with-redefs [world/address (fn [x] (swap"'! calls inc) nil)] (println (t/refused [b o]) @calls))
+(doseq [op [:add :min :mix]] (println op (t/refused (t/fixture (assoc-in t/heat [:args 0] {:type :call :op op :args nil}))))))
+(clojure.test/run-tests (quote yang.postgraphics.wgpu-test) (quote yang.postgraphics.wgpu.uast-test))'"'" in /Users/sto/workspace/datomworld-wgsl-3
+exec
+/bin/zsh -lc "sed -n '172,233p' src/cljc/dao/postgraphics/world.cljc; sed -n '1340,1370p' src/cljc/dao/postgraphics/uast.cljc; sed -n '1462,1526p' test/yang/postgraphics/wgpu/uast_test.cljc; sed -n '2330,2392p' src/cljc/yang/postgraphics/wgpu/uast.cljc" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 0ms:
+
+(defn- check-meta
+  [x path]
+  (let [m (meta x)]
+    (when (and (map? m) (seq (reduce dissoc m position-keys)))
+      (reject :metadata x path))
+    x))
+
+
+(declare norm)
+
+
+(defn- norm-seq
+  [xs path]
+  (into [] (map-indexed (fn [i x] (norm x (when path (conj path i)))) xs)))
+
+
+(defn- norm-map
+  [m path]
+  (check-meta m path)
+  (loop [entries (seq m)
+         acc {}]
+    (if-let [e (first entries)]
+      (let [k (key e)
+            k' (norm k (when path (conj path k)))
+            v' (norm (val e) (when path (conj path k)))]
+        (if (contains? acc k')
+          (reject :duplicate-key k' path)
+          (recur (next entries) (assoc acc k' v'))))
+      acc)))
+
+
+(defn- norm-set
+  [s path]
+  (check-meta s path)
+  (loop [items (seq s)
+         acc #{}]
+    (if-let [x (first items)]
+      (let [x' (norm x (when path (conj path x)))]
+        (if (contains? acc x')
+          (reject :duplicate-element x' path)
+          (recur (next items) (conj acc x'))))
+      acc)))
+
+
+(defn- norm
+  [x path]
+  (cond
+    (nil? x) nil
+    (boolean? x) x
+    (keyword? x) x
+    (string? x) x
+    (vector? x) (do (check-meta x path) (norm-seq x path))
+    (set? x) (norm-set x path)
+    (record? x) (reject :unsupported-value x path)
+    (map? x) (norm-map x path)
+    (or (list? x) (seq? x)) (norm-seq x path)
+    (symbol? x) (reject :unsupported-value x path)
+    (fn? x) (reject :unsupported-value x path)
+    (cbor/byte-payload? x) (reject :writable-value x path)
+    :else (number* x path)))
+
+        (refuse! :structural at :type
+                 (get forbidden-types type :unknown-node) {:type type})
+        (do
+          (when (> (count node) (+ (count allowed) 16))
+            (budget-overflow! :nodes (:max-nodes limits)))
+          (doseq [key (keys node)]
+            (when (and (not= key :type) (not (contains? allowed key)))
+              (refuse! :structural at key :node-key-unknown key)))
+          (doseq [key allowed]
+            (when (and (not (contains? node key))
+                       (not (contains? optional-node-keys key)))
+              (refuse! :structural at key :field-required key)))
+          (when-let [[key reason] (value-failures node)]
+            (refuse! :structural (conj at key) key reason
+                     {:value (malformed-evidence (get node key))}))
+          (when (and invoked (= :invoke type) (qualified-keyword? (:name node)))
+            (vswap! invoked conj (:name node)))
+          (doseq [slot-key (get single-expr-slots type)]
+            (when (contains? node slot-key)
+              (shape-visit (get node slot-key) (conj at slot-key)
+                           (inc depth) limits refuse! budget invoked)))
+          (doseq [slot-key (get ordered-expr-slots type)]
+            (when (contains? node slot-key)
+              (let [v (get node slot-key)]
+                (when (vector? v)
+                  (when (> (count v) @budget)
+                    (budget-overflow! :nodes (:max-nodes limits)))
+                  (doseq [[i child] (map-indexed vector v)]
+                    (shape-visit child (conj at [slot-key i])
+                                 (inc depth) limits refuse! budget invoked)))))))))))
+
+  (testing "P2-04 R3: 150-deep :domain, 150-deep legacy expr, and sorted-map inputs refuse cleanly with zero world/address calls"
+    (let [hot (uast/admit heat-ramp-def)
+          deep-domain (reduce (fn [acc _] {:nested acc}) :test (range 150))
+          deep-domain-graph {:stage :fragment
+                             :inputs [{:name :p/x :type :f32 :uniform false :units :s :domain deep-domain}]
+                             :outputs [{:name :p/out :type :f32 :units :s :domain :test}]
+                             :constants [] :fields [] :textures [] :functions {}
+                             :bodies {:p/out {:type :param :name :p/x}}}
+          deep-domain-adm {:status :admitted
+                           :graph deep-domain-graph
+                           :key {:graph (world/address {:placeholder :domain})
+                                 :stage :fragment :uniformity {:p/out :varying} :constants {}}}
+          deep-domain-opts {:manifest manifest-v1
+                            :approved [(world/address {:placeholder :domain}) manifest-v1]
+                            :binding-realization :legacy-material-v1 :entry :material
+                            :attribute-signature [[:p/x :f32 false]] :precision :f32
+                            :features #{} :layout []}
+          deep-legacy-body (reduce (fn [acc _] {:type :call :op :neg :args [acc]})
+                                   {:type :literal :value 1.0 :value-type :f32}
+                                   (range 150))
+          deep-legacy-graph {:stage :fragment :inputs [] :outputs [{:name :out :type :f32}]
+                             :bodies {:out deep-legacy-body}
+                             :constants [] :fields [] :textures [] :functions {}}
+          deep-legacy-adm {:status :admitted
+                           :graph deep-legacy-graph
+                           :key {:graph (world/address {:placeholder :legacy})
+                                 :stage :fragment :uniformity {:out :uniform} :constants {}}}
+          deep-legacy-opts {:manifest manifest-v1
+                            :approved [(world/address {:placeholder :legacy}) manifest-v1]
+                            :binding-realization :legacy-material-v1 :entry :material
+                            :attribute-signature [] :precision :f32 :features #{} :layout []}
+          catch-reason (fn [f]
+                         (try (f) nil
+                              (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+                                (:reason (ex-data e)))))]
+      ;; 150-deep :domain refused across lower-wgsl, wgpu/specialization-key, wgpu/specialize
+      (is (= :refused (:status (wgpu-uast/lower-wgsl deep-domain-adm deep-domain-opts))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-domain-adm deep-domain-opts))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialize deep-domain-adm deep-domain-opts))))
+      ;; 150-deep legacy expr refused across lower-wgsl, wgpu/specialization-key, wgpu/specialize
+      (is (= :refused (:status (wgpu-uast/lower-wgsl deep-legacy-adm deep-legacy-opts))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-legacy-adm deep-legacy-opts))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialize deep-legacy-adm deep-legacy-opts))))
+      ;; sorted-map inputs never throw ClassCastException
+      (is (= :refused (:status (wgpu-uast/lower-wgsl (sorted-map 1 1) {}))))
+      (is (= :refused (:status (wgpu-uast/lower-wgsl hot (sorted-map 1 1)))))
+      (is (= :refused (:status (wgpu-uast/lower-wgsl hot (basis-for hot {:source-derivation (sorted-map 1 1)})))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialization-key (sorted-map 1 1) {}))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialize (sorted-map 1 1) {}))))
+      (is (= :specialization-pins (catch-reason #(gpu/specialization-key hot (sorted-map 1 1)))))
+      ;; CLJ instrumentation: prove world/address is NEVER called before refusal on either 150-deep input
+      #?(:cljd nil
+         :clj
+         (let [calls (atom 0)
+               orig world/address]
+           (with-redefs [world/address (fn [x] (swap! calls inc) (orig x))]
+             (is (= :refused (:status (wgpu-uast/lower-wgsl deep-domain-adm deep-domain-opts))))
+             (is (= :refused (:status (wgpu-uast/lower-wgsl deep-legacy-adm deep-legacy-opts))))
+             (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-domain-adm deep-domain-opts))))
+             (is (= :specialization-pins (catch-reason #(gpu/specialization-key deep-legacy-adm deep-legacy-opts))))
+             (is (= :specialization-pins (catch-reason #(gpu/specialize deep-domain-adm deep-domain-opts))))
+             (is (= :specialization-pins (catch-reason #(gpu/specialize deep-legacy-adm deep-legacy-opts))))
+             (is (= 0 @calls) "world/address must not be called before bounded structural validation")))))))
+
+
+  [inp]
+  (str/replace (name (:name inp)) "-" "_"))
+
+
+(defn- advect-param-sort-key
+  [inp]
+  [(get advect-canonical-param-rank (advect-param-canonical-name inp) 100)
+   (pr-str (:name inp))])
+
+
+(defn- plan-advect-compute-v1
+  "Consolidation profile for `yang.postgraphics.wgpu.compute`: preserves
+   runtime-sized [0 0] src_field (storage, read), [0 1] dst_field (storage,
+   read_write), [0 2] params (uniform, enforcing the complete 8-field 32-byte
+   `compute.cljc` `Params` ABI), and optional [0 3] wind_field (storage, read).
+   Enforces complete resource accounting with zero silent dropping of excess
+   fields or inputs (P2-02)."
+  [graph basis stage entry-fn-name]
+  (let [inputs (:inputs graph)
+        outputs (:outputs graph)
+        fields (get graph :fields [])
+        textures (get graph :textures [])
+        uniform-inputs (vec (sort-by advect-param-sort-key (filter :uniform inputs)))
+        uniform-schema (mapv (fn [inp] [(advect-param-canonical-name inp) (:type inp)]) uniform-inputs)
+        non-uniform-inputs (vec (remove :uniform inputs))
+        index-param (:index-param basis)
+        idx-inp (when (some? index-param)
+                  (first (filter #(= index-param (:name %)) non-uniform-inputs)))
+        elem-inputs (vec (remove #(= index-param (:name %)) non-uniform-inputs))
+        sources (into (mapv (fn [f] {:kind :field :entry f}) fields)
+                      (mapv (fn [inp] {:kind :input :entry inp}) elem-inputs))]
+    (cond
+      (not= :compute stage)
+      (refuse :stage-mismatch [:stage]
+              "advect-compute-v1 binding realization requires :compute stage")
+
+      (not= 1 (count outputs))
+      (refuse :interface [:outputs]
+              "advect-compute-v1 requires exactly one output field")
+
+      (seq textures)
+      (refuse :interface [:textures]
+              "advect-compute-v1 does not support texture bindings")
+
+      ;; P2-02: strictly enforce the complete 8-field 32-byte compute.cljc Params ABI
+      (not= advect-required-params uniform-schema)
+      (refuse :interface [:inputs]
+              "advect-compute-v1 requires the complete 8-field 32-byte compute.cljc Params schema")
+
+      (and (some? index-param)
+           (not (and idx-inp (contains? #{:u32 :i32} (:type idx-inp)))))
+      (refuse :invalid-index-param [:basis :index-param]
+              "Compute :index-param must name a non-uniform :u32 or :i32 input")
+
+      ;; P2-02: exact resource accounting (1 or 2 sources; never drop excess)
+      (empty? sources)
+      (refuse :interface [:fields]
+              "advect-compute-v1 requires a source field or per-element input")
+
+      (> (count sources) 2)
+      (refuse :interface [:fields]
+              "advect-compute-v1 supports at most two read-only input fields (src_field and wind_field)")
+
+
+ succeeded in 4597ms:
+Loading initial Timbre config from: :default
+:queue true false nil
+:specialization-pins 1
+:add :operand-types
+:min :unsupported-primitive
+:mix :unsupported-primitive
+
+Testing yang.postgraphics.wgpu-test
+
+Testing yang.postgraphics.wgpu.uast-test
+
+Ran 27 tests containing 491 assertions.
+0 failures, 0 errors.
+{:test 27, :pass 491, :fail 0, :error 0, :type :summary}
+
+codex
+The two focused CLJ suites passed all 491 assertions. I found one gap in P2-04 involving Clojure’s persistent queue. I’ll verify which entry points reach `world/address` with an over-depth value inside that container.
+exec
+/bin/zsh -lc "rg -n -A14 '"'^'"\\(defn (address|digest)' src/cljc/dao/postgraphics/world.cljc; nl -ba src/cljc/yang/postgraphics/wgpu/uast.cljc | sed -n '751,761p'; java -XX:-UsePerfData -cp \""'$(cat .cpcache/2453741936.cp)" clojure.main -e '"'(require (quote [yang.postgraphics.wgpu-test :as t]) (quote [yang.postgraphics.wgpu.uast :as w]) (quote [yang.postgraphics.wgpu :as g]) (quote [dao.postgraphics.world :as world]))
+(let [[a o] (t/fixture t/heat) q (conj clojure.lang.PersistentQueue/EMPTY (nth (iterate vector :x) 150)) b (assoc-in a [:graph :inputs 0 :domain] q) orig world/address]
+(println :normalizes (= (vec q) (world/normalize q)) :envelope (w/check-graph-envelope (:graph b)))
+(doseq [f [w/lower-wgsl g/specialization-key g/specialize]] (let [calls (atom 0)] (with-redefs [world/address (fn [x] (when (identical? (:graph b) x) (swap"'! calls inc)) (orig x))] (println f (try (:reason (f b o)) (catch Exception e (:reason (ex-data e)))) @calls)))))'"'" in /Users/sto/workspace/datomworld-wgsl-3
+ succeeded in 3444ms:
+262:(defn digest
+263-  "The BLAKE3-256 lowercase hex digest of v's canonical bytes."
+264-  [v]
+265-  (jing/blake3-bytes (canonical-bytes v)))
+266-
+267-
+268:(defn address
+269-  "The content address of v: `:segment/blake3-<hex>`, minted from
+270-   `dao.jing/canonical-bytes` with the registry's default algorithm."
+271-  [v]
+272-  (jing/segment-key (norm v nil)))
+273-
+274-
+275-(defn content-address?
+276-  "True for a BLAKE3 segment address: the only persistent identity Layer 1
+277-   mints."
+278-  [x]
+279-  (and (jing/segment-address? x) (= :blake3 (jing/segment-algorithm x))))
+280-
+281-
+282-;; =============================================================================
+   751	            nil))
+   752	        nil
+   753	        x))
+   754	    (or (vector? x) (set? x) (seq? x))
+   755	    (loop [s (seq x)]
+   756	      (when s
+   757	        (if-let [err (bounded-value-walk (first s) (inc depth) budget)]
+   758	          err
+   759	          (recur (next s)))))
+   760	    :else nil))
+   761	
+Loading initial Timbre config from: :default
+:normalizes true :envelope {:status :ok}
+#object[yang.postgraphics.wgpu.uast$lower_wgsl 0x258350de yang.postgraphics.wgpu.uast$lower_wgsl@258350de] :unverified-admission 1
+#object[yang.postgraphics.wgpu$specialization_key 0x5bebff4b yang.postgraphics.wgpu$specialization_key@5bebff4b] :specialization-pins 1
+#object[yang.postgraphics.wgpu$specialize 0x5811502e yang.postgraphics.wgpu$specialize@5811502e] :specialization-pins 1
+
+codex
+## R4 final sign-off review
+
+**One P2 blocker remains.** All original R3 counterexamples are resolved, but an additional adversarial probe exposed a bounded-validation bypass.
+
+| Item | Status |
+|---|---|
+| P2-04 — Full-graph bounded validation | ⚠️ Partial |
+| P2-04 — Sorted-map refusal | ✅ Resolved |
+| P2-03 — Legacy `:args nil` refusal mapping | ✅ Resolved |
+| P2-06 — Unguarded normalization mutation | ✅ Resolved |
+| Advect canonical `:count-param` | ✅ Resolved |
+
+### P2-04 — Persistent queues bypass bounded validation
+
+[wgpu/uast.cljc:754](src/cljc/yang/postgraphics/wgpu/uast.cljc#L754) · [world.cljc:228](src/cljc/dao/postgraphics/world.cljc#L228)
+
+The bounded walker checks vectors, sets and `seq?` values. However, `world/address` also recursively normalizes `list?` values.
+
+On CLJ, `PersistentQueue` satisfies `list?` while returning false for `seq?`.
+
+I reproduced the bypass by placing this value in an input descriptor's `:domain`:
+
+```clojure
+(conj clojure.lang.PersistentQueue/EMPTY
+      (nth (iterate vector :x) 150))
+```
+
+`bounded-value-check` returned `nil`, and `check-graph-envelope` returned `{:status :ok}`.
+
+Independent `world/address` instrumentation confirmed the following.
+
+| Entry point | Graph-address calls before refusal |
+|---|---:|
+| `lower-wgsl` | 1 |
+| `specialization-key` | 1 |
+| `specialize` | 1 |
+
+**Required correction:** Include `(list? x)` in `bounded-value-walk` and add a CLJ regression asserting zero graph-address calls across all three entry points.
+
+### Verification
+
+- Independent focused CLJ run passed 27 tests and 491 assertions.
+- Additional nested malformed primitive probes returned the expected historical refusal codes.
+- Four-runtime suites and clj-kondo were green as supplied.
+- No tracked files were modified.
+
+The remaining bypass prevents unconditional zero-regression sign-off.
+
+VERDICT: CHANGES REQUESTED
+tokens used
+34,620
+## R4 final sign-off review
+
+**One P2 blocker remains.** All original R3 counterexamples are resolved, but an additional adversarial probe exposed a bounded-validation bypass.
+
+| Item | Status |
+|---|---|
+| P2-04 — Full-graph bounded validation | ⚠️ Partial |
+| P2-04 — Sorted-map refusal | ✅ Resolved |
+| P2-03 — Legacy `:args nil` refusal mapping | ✅ Resolved |
+| P2-06 — Unguarded normalization mutation | ✅ Resolved |
+| Advect canonical `:count-param` | ✅ Resolved |
+
+### P2-04 — Persistent queues bypass bounded validation
+
+[wgpu/uast.cljc:754](src/cljc/yang/postgraphics/wgpu/uast.cljc#L754) · [world.cljc:228](src/cljc/dao/postgraphics/world.cljc#L228)
+
+The bounded walker checks vectors, sets and `seq?` values. However, `world/address` also recursively normalizes `list?` values.
+
+On CLJ, `PersistentQueue` satisfies `list?` while returning false for `seq?`.
+
+I reproduced the bypass by placing this value in an input descriptor's `:domain`:
+
+```clojure
+(conj clojure.lang.PersistentQueue/EMPTY
+      (nth (iterate vector :x) 150))
+```
+
+`bounded-value-check` returned `nil`, and `check-graph-envelope` returned `{:status :ok}`.
+
+Independent `world/address` instrumentation confirmed the following.
+
+| Entry point | Graph-address calls before refusal |
+|---|---:|
+| `lower-wgsl` | 1 |
+| `specialization-key` | 1 |
+| `specialize` | 1 |
+
+**Required correction:** Include `(list? x)` in `bounded-value-walk` and add a CLJ regression asserting zero graph-address calls across all three entry points.
+
+### Verification
+
+- Independent focused CLJ run passed 27 tests and 491 assertions.
+- Additional nested malformed primitive probes returned the expected historical refusal codes.
+- Four-runtime suites and clj-kondo were green as supplied.
+- No tracked files were modified.
+
+The remaining bypass prevents unconditional zero-regression sign-off.
+
+VERDICT: CHANGES REQUESTED
