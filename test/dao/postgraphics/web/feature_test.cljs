@@ -1,11 +1,8 @@
 (ns dao.postgraphics.web.feature-test
   (:require
-    [cljs.test :refer-macros [async deftest is testing]]
-    [dao.host.bytes :as bytes]
+    [cljs.test :refer-macros [deftest is]]
     [dao.postgraphics.canvas :as plan]
-    [dao.postgraphics.math :as math]
-    [dao.postgraphics.terminal :as terminal]
-    [dao.postgraphics.web.xr :as xr]))
+    [dao.postgraphics.terminal :as terminal]))
 
 
 (defn- approx=
@@ -145,9 +142,9 @@
 
 
 
-(deftest unsupported-textures-are-refused-before-paint
+(deftest unknown-keyword-targets-are-refused-before-paint
   (doseq [source [:compressed :external]]
     (let [error (rejection-data
                   #(plan/project [{:op/kind :draw/image :image/source source :rect [0 0 2 2]}]
                                  (lower-opts)))]
-      (is (= :unloadable-image (:dao.postgraphics/reason error))))))
+      (is (= :validation-failure (:dao.postgraphics/reason error))))))
