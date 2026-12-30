@@ -1,0 +1,41 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+Round complete. Final report:
+
+## Fix: `test/dao/gui/layout_paragraph_test.cljc` — portable `-0.0` canonicalization check
+
+### Exact diff (8 insertions, 2 deletions — only file touched)
+
+```diff
+@@ -358,5 +358,11 @@
+            (diagnostic-types (paragraph/break-lines shape 10))))))
+-  (let [line (first (:lines (paragraph/break-lines [(box 0 -0.0)] 5)))]
+-    (is (= "0.0" (pr-str (:width line))))))
++  ;; -0.0 must canonicalize to +0.0, not merely to some zero: `==` accepts
++  ;; either sign of zero, and only +0.0 divides 1.0 to +Inf (IEEE-754 on
++  ;; JVM, CLJS, CLJD and Jolt alike). pr-str is not portable here — CLJS
++  ;; prints 0.0 as "0".
++  (let [line (first (:lines (paragraph/break-lines [(box 0 -0.0)] 5)))
++        width (:width line)]
++    (is (== 0.0 width))
++    (is (= ##Inf (/ 1.0 width)))))
+```
+
+### Test results — all four runtimes, identical counts (14 tests / 830 assertions / 0 failures / 0 errors)
+
+| Lane | Exact command | Result |
+|---|---|---|
+| JVM | `clojure -M:test -e :slow -n dao.gui.layout-paragraph-test` | 14 tests, 830 assertions, 0 failures, 0 errors |
+| Jolt (Chez) | `bb bootstrap:jolt` (fresh in-worktree bootstrap, pin `45fe5194b7` verified) then `sh -c '. build/tools/jolt-env.sh && "$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test src/dev/jolt_test_runner.clj dao.gui.layout-paragraph-test'` (the `bb test:jolt-host` command shape; there is no `bb test:jolt` task) | 14 tests, 830 assertions, 0 failures, 0 errors |
+| CLJS/Node (targeted, **not** the 90-min full build) | `clj -M:cljs -m shadow.cljs.devtools.cli compile test --config-merge '{:ns-regexp "dao\\.gui\\.layout-paragraph-test"}'` — compiled in **8.85 s** (56 files) with autorun | 14 tests, 830 assertions, 0 failures, 0 errors |
+| CLJS/Node (direct shard) | `node target/node-tests.js --test=dao.gui.layout-paragraph-test` | 14 tests, 830 assertions, 0 failures, 0 errors |
+| CLJD/Dart (bonus, portability evidence) | `bb src/dev/cljd_agg.clj --only dao.gui.layout-paragraph-test` | all 14 tests passed on Dart |
+
+### `=`/`==` portability confirmation (requirement 1)
+
+Probed directly on JVM (`clojure -M -e`) and Jolt (`bb jolt -e`), and proven by the passing lanes on CLJS/CLJD: `(== 0.0 -0.0)` → `true` and `(= 0.0 -0.0)` → `true` on **all four** runtimes (JVM Clojure 1.12 included — the old lore that `=` is bit-strict on ±0.0 does not hold here). So neither `=` nor `==` can distinguish the sign of zero anywhere; `(/ 1.0 +0.0)` → `##Inf` vs `(/ 1.0 -0.0)` → `##-Inf` is the only portable discriminator, which is exactly what the new check uses.
+
+### Notes for the orchestrator
+
+- **Latent bug found (out of my authorized scope, not fixed):** `src/dev/jolt_target_run.clj` `--script` mode passes `child-args` to `jlt/run-child` without `apply` (line ~51), so any `--script … -- <args>` invocation delivers one mangled `[\"…\"]` argument to the child — the passthrough branch below it uses `apply` correctly. This breaks `bb jolt --script … -- <args>` for any non-empty child args (masking: lanes that pass no args still work). Also, the `bb jolt` task hardcodes a leading `--`, so `--script` mode is unreachable through it entirely.
+- The prior r2 round had only ever run the JVM lane for this file (829 assertions; my change adds one `is` → 830).
+- Lane runs dirtied two **tracked** files (flutter's `.flutter-plugins-dependencies`, and `.jolt/cpcache/k270626430.edn` which I had deleted while diagnosing) — both restored via `git checkout`; `git status` now shows only the test file modified (`git diff --check` clean). Scratch probe files under gitignored `target/` were removed. Kondo was not run (sandbox approval denied); no other gates were in the prompt's scope.
