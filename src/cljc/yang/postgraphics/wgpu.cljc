@@ -282,18 +282,33 @@
   (pipe/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
 
 
+(defn lower-ui-fragment
+  "Lower a Layer 1 UI World (or `{:world w :physical-placements pp}` compile
+   result) into a `dao.nao.wgpu` composer fragment, optionally consuming
+   `:physical-placements` for axis-aligned pixel-grid snapping while keeping
+   Layer 1 World strictly logical."
+  [world-or-compiled opts]
+  (ui/lower-ui-fragment world-or-compiled opts))
+
+
 (defn project
   "Contributor bindings are selected locally. Pass only semantic inputs and
-   the pinned view to a contributor. The composer owns the device cursor."
-  [world {:keys [selection occurrences lowerers resolved-profile]}]
-  (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
-           (= (:profile selection) (:dao.postgraphics/profile world))
-           (every? #(contains? lowerers (get-in % [:node :op/kind])) occurrences))
-    (let [parts (mapv (fn [o]
-                        ((get lowerers (get-in o [:node :op/kind]))
-                         o resolved-profile (select-keys selection [:effective-view :profile :artifacts])))
-                      occurrences)]
-      (if (every? #(and (vector? (:segments %)) (vector? (:dependencies %)) (vector? (:fragments %))) parts)
-        {:status :ok :selection selection :contributions parts}
-        {:status :refused :reason :incomplete-contributor}))
-    {:status :refused :reason :missing-lowerer}))
+   the pinned view to a contributor. The composer owns the device cursor.
+   Optional `:physical-placements` (when valid) is forwarded to contributors
+   without mutating the Layer 1 World; malformed placements degrade safely."
+  [world {:keys [selection occurrences lowerers resolved-profile physical-placements]}]
+  (let [raw-pp (or physical-placements (:physical-placements selection))
+        valid-pp (when (ui/valid-physical-placements? raw-pp) raw-pp)
+        view (cond-> (select-keys selection [:effective-view :profile :artifacts])
+               valid-pp (assoc :physical-placements valid-pp))]
+    (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
+             (= (:profile selection) (:dao.postgraphics/profile world))
+             (every? #(contains? lowerers (get-in % [:node :op/kind])) occurrences))
+      (let [parts (mapv (fn [o]
+                          ((get lowerers (get-in o [:node :op/kind]))
+                           o resolved-profile view))
+                        occurrences)]
+        (if (every? #(and (vector? (:segments %)) (vector? (:dependencies %)) (vector? (:fragments %))) parts)
+          {:status :ok :selection selection :contributions parts}
+          {:status :refused :reason :incomplete-contributor}))
+      {:status :refused :reason :missing-lowerer})))
