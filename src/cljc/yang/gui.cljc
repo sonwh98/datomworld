@@ -1003,8 +1003,8 @@
 
           :else
           (case tag
-            (:rect :image :gui/viewport-3d :gui/diegetic-3d :gui/foreign-surface
-             :clip :gui/scroll :gui/list :gui/table)
+            (:rect :image :gui/viewport-3d :gui/diegetic-3d :gui/foreign-surface :gui/surface
+                   :clip :gui/scroll :gui/list :gui/table)
             [(double (or (:width attrs) 0.0)) false]
 
             :text
@@ -2245,6 +2245,31 @@
       [content])))
 
 
+(def ^:private surface-realization-keys
+  #{:pixels :rgba :pixel-buffer :encoding :filter :dirty-rects
+    :wgsl :wgsl-source :shader :shader-source :resource/id :gpu/resource
+    :html :css :css-selector :dom/node :foreign/id :foreign/surface :attachment/generation})
+
+
+(defn- surface-metadata
+  [attrs children]
+  (let [authored (tree-seq coll? seq [attrs children])
+        forbidden (into #{} (comp (filter map?) (mapcat keys) (filter surface-realization-keys))
+                        authored)
+        reason (cond
+                 (seq forbidden) :realization-keys
+                 (some #(and (ifn? %) (not (or (coll? %) (keyword? %) (symbol? %)))) authored)
+                 :host-function
+                 (not (and (keyword? (:surface/kind attrs)) (some? (:node-id attrs)))) :slot-identity)]
+    (when reason
+      (throw (ex-info "Invalid semantic surface slot"
+                      {:diagnostic/kind :dao.gui/invalid-surface-slot
+                       :reason reason :keys (vec (sort-by str forbidden))
+                       :path *evaluation-path*})))
+    (merge (interaction :gui/surface attrs)
+           (select-keys attrs [:node-id :surface/kind :surface/data]))))
+
+
 (defn- handle-primitive
   [tag attrs children constraints ctx metadata]
   (let [abs-x (:abs-x ctx)
@@ -2254,6 +2279,7 @@
       :gui/world-anchor (world-anchor attrs children constraints ctx)
       :gui/diegetic-3d (diegetic-3d attrs children constraints ctx metadata)
       :gui/foreign-surface (foreign-surface attrs children constraints ctx)
+      :gui/surface (surface-box tag attrs constraints)
       (:gui/row :gui/column :gui/wrap)
       (flex-layout tag attrs children (layout/box constraints attrs) ctx)
       :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
@@ -2513,7 +2539,7 @@
             (if (#{:column :row :stack :text :image :rect :clip :transform :gui/scroll
                    :gui/button :gui/text-input :gui/text-area :gui/rich-text :gui/row :gui/column :gui/wrap
                    :gui/grid :gui/stack :gui/list :gui/table
-                   :gui/viewport-3d :gui/world-anchor :gui/diegetic-3d :gui/foreign-surface} tag)
+                   :gui/viewport-3d :gui/world-anchor :gui/diegetic-3d :gui/foreign-surface :gui/surface} tag)
               (binding [*evaluation-path* (conj *evaluation-path* tag)]
                 (let [editor-attrs (if (editor? tag)
                                      (merge {:node-id (:gui/id attrs)
@@ -2525,16 +2551,19 @@
                                                              :config {:axis :free :contacts 1}}]}
                                             attrs)
                                      attrs)
-                      metadata (if (= tag :gui/foreign-surface)
-                                 (let [id (:foreign/id attrs)]
-                                   (merge (interaction tag (assoc editor-attrs :node-id (:node-id attrs id)))
-                                          {:node-id (:node-id attrs id), :foreign/id id,
-                                           :foreign/surface {:mode (if (and (::emit-world? ctx) (= :platform-view (:mode attrs)))
-                                                                     :host-view (or (:mode attrs) :external-texture)),
-                                                             :target/kind (or (:target/kind attrs) :remote),
-                                                             :config (or (:config attrs) {}),
-                                                             :scale (or (:scale attrs) 1)}}))
-                                 (interaction tag editor-attrs))
+                      metadata
+                      (case tag
+                        :gui/surface (surface-metadata attrs children)
+                        :gui/foreign-surface
+                        (let [id (:foreign/id attrs)]
+                          (merge (interaction tag (assoc editor-attrs :node-id (:node-id attrs id)))
+                                 {:node-id (:node-id attrs id), :foreign/id id,
+                                  :foreign/surface {:mode (if (and (::emit-world? ctx) (= :platform-view (:mode attrs)))
+                                                            :host-view (or (:mode attrs) :external-texture)),
+                                                    :target/kind (or (:target/kind attrs) :remote),
+                                                    :config (or (:config attrs) {}),
+                                                    :scale (or (:scale attrs) 1)}}))
+                        (interaction tag editor-attrs))
                       _ (when metadata
                           (require-compatible-transform!
                             (if (and (= :transform tag)
@@ -2898,11 +2927,15 @@
        (cond-> {:world world :cache-out cache-out :diagnostics diagnostics}
          dpi-scale
          (assoc :physical-placements (physical-placements measured dpi-scale))))
-     (catch #?(:cljd Object :clj Exception :cljs :default :jolt Exception) e
-       {:world (compile-world nil nil nil {}) :cache-out (or cache-in {})
-        :diagnostics [(merge {:diagnostic/kind :dao.gui/component-exception
-                              :severity :error :exception e}
-                             (ex-data e))]}))))
+     (catch #?(:cljd Object :jolt Exception :cljs :default :clj Exception) e
+       (let [data (ex-data e)
+             diagnostic (merge {:diagnostic/kind :dao.gui/component-exception
+                                :severity :error}
+                               data)]
+         {:world (compile-world nil nil nil {}) :cache-out (or cache-in {})
+          :diagnostics [(cond-> diagnostic
+                          (not= :dao.gui/invalid-surface-slot (:diagnostic/kind data))
+                          (assoc :exception e))]})))))
 
 
 ;; =============================================================================
