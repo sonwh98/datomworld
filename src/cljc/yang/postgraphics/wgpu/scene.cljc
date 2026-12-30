@@ -3,6 +3,7 @@
    lowering onto the canonical dao.nao.wgpu command vocabulary."
   (:require [dao.host.bytes :as bytes]
             [dao.jing :as jing]
+            [yang.postgraphics.shade :as shade]
             #?(:cljd ["dart:math" :as math])))
 
 
@@ -611,31 +612,27 @@
 
 
 ;; ---------------------------------------------------------------------------
-;; Vec3
+;; Vec3 (delegated to yang.postgraphics.shade)
 ;; ---------------------------------------------------------------------------
 
 (defn vec3-sub
   [a b]
-  [(- (nth a 0) (nth b 0)) (- (nth a 1) (nth b 1)) (- (nth a 2) (nth b 2))])
+  (shade/vec3-sub a b))
 
 
 (defn vec3-add
   [a b]
-  [(+ (nth a 0) (nth b 0)) (+ (nth a 1) (nth b 1)) (+ (nth a 2) (nth b 2))])
+  (shade/vec3-add a b))
 
 
 (defn dot3
   [a b]
-  (+ (* (nth a 0) (nth b 0)) (* (nth a 1) (nth b 1)) (* (nth a 2) (nth b 2))))
+  (shade/dot3 a b))
 
 
 (defn vec3-normalize
   [v]
-  (let [x (double (nth v 0))
-        y (double (nth v 1))
-        z (double (nth v 2))
-        len (msqrt (+ (* x x) (* y y) (* z z)))]
-    (if (< len EPSILON) [0.0 0.0 0.0] [(/ x len) (/ y len) (/ z len)])))
+  (shade/vec3-normalize v))
 
 
 ;; ---------------------------------------------------------------------------
@@ -915,32 +912,21 @@
 
 
 ;; ---------------------------------------------------------------------------
-;; sRGB ↔ linear
+;; sRGB ↔ linear, texture sampling, Blinn-Phong & mesh fragment shading
+;; (delegated to neutral pure-math yang.postgraphics.shade)
 ;; ---------------------------------------------------------------------------
 
 (defn srgb->linear
   "Convert an sRGB [r g b a] colour to linear space.  Alpha passes through."
-  [[r g b a]]
-  (let [f (fn [c]
-            (if (<= c 0.04045)
-              (/ c 12.92)
-              (mpow (/ (+ c 0.055) 1.055) 2.4)))]
-    [(f (double r)) (f (double g)) (f (double b)) (double a)]))
+  [rgba]
+  (shade/srgb->linear rgba))
 
 
 (defn linear->srgb
   "Convert a linear [r g b a] colour to sRGB space.  Alpha passes through."
-  [[r g b a]]
-  (let [f (fn [c]
-            (if (<= c 0.0031308)
-              (* c 12.92)
-              (- (* 1.055 (mpow c (/ 1.0 2.4))) 0.055)))]
-    [(f (double r)) (f (double g)) (f (double b)) (double a)]))
+  [rgba]
+  (shade/linear->srgb rgba))
 
-
-;; ---------------------------------------------------------------------------
-;; Per-vertex attribute resolution
-;; ---------------------------------------------------------------------------
 
 (defn vertex-attrs
   "Returns the resolved per-vertex attributes for vertex index i of op.
@@ -948,78 +934,7 @@
    over op :fill.  Defaults: uv [0 0], normal = vertex position, color = fill
    or [1 1 1 1]."
   [op i]
-  (let [verts (:vertices op)
-        v (nth verts i)
-        default-color (get op :fill [1.0 1.0 1.0 1.0])
-        per-vertex-colors (:colors op)]
-    [(nth (:uvs op) i [0.0 0.0]) (nth (:normals op) i v) v
-     (if per-vertex-colors (nth per-vertex-colors i) default-color)]))
-
-
-;; ---------------------------------------------------------------------------
-;; Texture sampling
-;; ---------------------------------------------------------------------------
-
-(defn- wrap-coord
-  [c mode]
-  (case mode
-    :repeat (let [t (mod c 1.0)] (if (neg? t) (+ t 1.0) t))
-    :mirror (let [t (mod c 2.0)] (if (< t 1.0) t (- 2.0 t)))
-    :clamp (max 0.0 (min 1.0 c))
-    (max 0.0 (min 1.0 c))))
-
-
-(defn- texel-byte
-  "Reads the byte at flat index idx from an RGBA buffer.  Uses aget for JS
-   typed arrays / arrays (the web ImageData buffer, which `nth` would scan
-   linearly), and nth for clj vectors and Dart Uint8List."
-  [rgba idx]
-  #?(:cljs (if (number? (.-length rgba)) (aget rgba idx) (nth rgba idx))
-     :clj (nth rgba idx)
-     :cljd (nth rgba idx)))
-
-
-(defn- sample-rgba-at
-  "Sample a single pixel from an RGBA flat array at integer texel coords.
-   The array holds 0–255 byte values (the natural image/Uint8List storage);
-   the result is normalized to [0,1]."
-  [rgba w x y]
-  (let [idx (* 4 (+ (* (int y) (int w)) (int x)))]
-    [(/ (double (texel-byte rgba idx)) 255.0)
-     (/ (double (texel-byte rgba (+ idx 1))) 255.0)
-     (/ (double (texel-byte rgba (+ idx 2))) 255.0)
-     (/ (double (texel-byte rgba (+ idx 3))) 255.0)]))
-
-
-(defn- sample-level
-  "Sample a single mip level {:rgba [r g b a …] :width w :height h} at UV
-   (u, v) with :wrap/:filter.  :rgba holds 0–255 byte values; returns
-   [r g b a] in [0,1]."
-  [{:keys [rgba width height]} u v wrap filter]
-  (let [w (int width)
-        h (int height)
-        u' (wrap-coord u wrap)
-        v' (wrap-coord v wrap)
-        tx (* u' (dec w))
-        ty (* v' (dec h))]
-    (if (= filter :nearest)
-      (sample-rgba-at rgba w (+ tx 0.5) (+ ty 0.5))
-      (let [x0 (int tx)
-            y0 (int ty)
-            x1 (min (inc x0) (dec w))
-            y1 (min (inc y0) (dec h))
-            fx (- tx x0)
-            fy (- ty y0)
-            c00 (sample-rgba-at rgba w x0 y0)
-            c01 (sample-rgba-at rgba w x0 y1)
-            c10 (sample-rgba-at rgba w x1 y0)
-            c11 (sample-rgba-at rgba w x1 y1)]
-        (mapv (fn [i]
-                (+ (* (nth c00 i) (- 1 fx) (- 1 fy))
-                   (* (nth c01 i) (- 1 fx) fy)
-                   (* (nth c10 i) fx (- 1 fy))
-                   (* (nth c11 i) fx fy)))
-              (range 4))))))
+  (shade/vertex-attrs op i))
 
 
 (defn sample-texture
@@ -1028,18 +943,8 @@
    is present and :mip-level > 0, trilinear-interpolate across the two nearest
    levels; otherwise sample the base {:rgba :width :height} at level 0.  :rgba
    holds 0–255 byte values; returns [r g b a] in [0,1]."
-  [texture u v
-   {:keys [wrap filter mip-level levels], :or {wrap :clamp, filter :linear}}]
-  (if (and (seq levels) (number? mip-level) (pos? mip-level))
-    (let [max-lvl (dec (count levels))
-          lod (min (double mip-level) (double max-lvl))
-          l0 (int (mfloor lod))
-          l1 (min max-lvl (inc l0))
-          f (- lod l0)
-          c0 (sample-level (nth levels l0) u v wrap filter)
-          c1 (sample-level (nth levels l1) u v wrap filter)]
-      (mapv (fn [i] (+ (* (nth c0 i) (- 1.0 f)) (* (nth c1 i) f))) (range 4)))
-    (sample-level texture u v wrap filter)))
+  [texture u v opts]
+  (shade/sample-texture texture u v opts))
 
 
 (defn generate-mipmaps
@@ -1048,43 +953,7 @@
    Level 0 is the base; each subsequent level averages 2×2 blocks of the
    previous, halving each dimension (floored, min 1) until 1×1."
   [rgba width height]
-  (loop [levels [{:rgba rgba, :width (int width), :height (int height)}]]
-    (let [{prev :rgba, pw :width, ph :height} (peek levels)
-          nw (max 1 (quot pw 2))
-          nh (max 1 (quot ph 2))]
-      (if (and (== nw pw) (== nh ph))
-        levels
-        (let [out (loop [y 0
-                         acc (transient [])]
-                    (if (< y nh)
-                      (recur (inc y)
-                             (loop [x 0
-                                    acc acc]
-                               (if (< x nw)
-                                 (let [x0 (* 2 x)
-                                       y0 (* 2 y)
-                                       x1 (min (dec pw) (inc x0))
-                                       y1 (min (dec ph) (inc y0))
-                                       o00 (* 4 (+ (* y0 pw) x0))
-                                       o10 (* 4 (+ (* y0 pw) x1))
-                                       o01 (* 4 (+ (* y1 pw) x0))
-                                       o11 (* 4 (+ (* y1 pw) x1))
-                                       avg (fn [k]
-                                             (quot
-                                               (+ (texel-byte prev (+ o00 k))
-                                                  (texel-byte prev (+ o10 k))
-                                                  (texel-byte prev (+ o01 k))
-                                                  (texel-byte prev (+ o11 k)))
-                                               4))]
-                                   (recur (inc x)
-                                          (-> acc
-                                              (conj! (avg 0))
-                                              (conj! (avg 1))
-                                              (conj! (avg 2))
-                                              (conj! (avg 3)))))
-                                 acc)))
-                      (persistent! acc)))]
-          (recur (conj levels {:rgba out, :width nw, :height nh})))))))
+  (shade/generate-mipmaps rgba width height))
 
 
 (defn mip-level-for-triangle
@@ -1094,96 +963,21 @@
    gradient magnitude, or 0.0 when the surface is magnified (rho ≤ 1) or the
    triangle is degenerate."
   [x0 y0 u0 v0 x1 y1 u1 v1 x2 y2 u2 v2 tex-w tex-h]
-  (let [det (+ (* (- y1 y2) (- x0 x2)) (* (- x2 x1) (- y0 y2)))]
-    (if (zero? det)
-      0.0
-      (let [tw (double tex-w)
-            th (double tex-h)
-            du-dx (/ (+ (* u0 (- y1 y2)) (* u1 (- y2 y0)) (* u2 (- y0 y1))) det)
-            dv-dx (/ (+ (* v0 (- y1 y2)) (* v1 (- y2 y0)) (* v2 (- y0 y1))) det)
-            du-dy (/ (+ (* u0 (- x2 x1)) (* u1 (- x0 x2)) (* u2 (- x1 x0))) det)
-            dv-dy (/ (+ (* v0 (- x2 x1)) (* v1 (- x0 x2)) (* v2 (- x1 x0))) det)
-            ax (* du-dx tw)
-            bx (* dv-dx th)
-            ay (* du-dy tw)
-            by (* dv-dy th)
-            rho-x (msqrt (+ (* ax ax) (* bx bx)))
-            rho-y (msqrt (+ (* ay ay) (* by by)))
-            rho (max rho-x rho-y)]
-        (if (> rho 1.0) (/ (mlog rho) (mlog 2.0)) 0.0)))))
+  (shade/mip-level-for-triangle x0 y0 u0 v0 x1 y1 u1 v1 x2 y2 u2 v2 tex-w tex-h))
 
-
-;; ---------------------------------------------------------------------------
-;; Blinn-Phong lighting (linear space)
-;; ---------------------------------------------------------------------------
 
 (defn blinn-phong
   "Compute Blinn-Phong lighting in linear space.  Returns [r g b] (no alpha).
    material: {:diffuse [r g b] :specular [r g b]? :shininess n? :emissive [r g b]?}
    lights:   sequence of {:kind :ambient|:directional|:point …}
    normal, world-pos: vec3.  camera-pos: vec3."
-  [{:keys [diffuse specular shininess emissive], :or {shininess 32.0}} lights
-   camera-pos normal world-pos]
-  (let [Kd (or diffuse [1.0 1.0 1.0])
-        Ks (or specular [0.0 0.0 0.0])
-        Ke (or emissive [0.0 0.0 0.0])
-        view-dir (vec3-normalize (vec3-sub camera-pos world-pos))
-        [ar ag ab dr dg db sr sg sb]
-        (reduce
-          (fn [[ar ag ab dr dg db sr sg sb] light]
-            ;; v4 §Lighting Equation operates in linear space; frame
-            ;; light colours arrive as sRGB, so linearise before
-            ;; accumulating.
-            (let [lc (srgb->linear (conj (vec (:color light)) 1.0))
-                  intensity (double (get light :intensity 1.0))]
-              (case (:kind light)
-                :ambient [(+ ar (* (nth lc 0) intensity))
-                          (+ ag (* (nth lc 1) intensity))
-                          (+ ab (* (nth lc 2) intensity)) dr dg db sr sg sb]
-                :directional (let [L (vec3-normalize (:direction light))
-                                   n-l (max 0.0 (dot3 normal L))
-                                   H (vec3-normalize
-                                       (vec3-add L view-dir))
-                                   n-h (max 0.0 (dot3 normal H))
-                                   spec (mpow n-h shininess)]
-                               [ar ag ab (+ dr (* (nth lc 0) n-l intensity))
-                                (+ dg (* (nth lc 1) n-l intensity))
-                                (+ db (* (nth lc 2) n-l intensity))
-                                (+ sr (* (nth lc 0) spec intensity))
-                                (+ sg (* (nth lc 1) spec intensity))
-                                (+ sb (* (nth lc 2) spec intensity))])
-                :point
-                (let [to-light (vec3-sub (:position light) world-pos)
-                      dist (msqrt (dot3 to-light to-light))
-                      range (double (or (:range light) 100.0))
-                      L (vec3-normalize to-light)
-                      n-l (max 0.0 (dot3 normal L))
-                      H (vec3-normalize (vec3-add L view-dir))
-                      n-h (max 0.0 (dot3 normal H))
-                      spec (mpow n-h shininess)
-                      atten (let [t (- 1.0 (/ dist range))]
-                              (if (pos? t) (* t t) 0.0))]
-                  [ar ag ab (+ dr (* (nth lc 0) n-l intensity atten))
-                   (+ dg (* (nth lc 1) n-l intensity atten))
-                   (+ db (* (nth lc 2) n-l intensity atten))
-                   (+ sr (* (nth lc 0) spec intensity atten))
-                   (+ sg (* (nth lc 1) spec intensity atten))
-                   (+ sb (* (nth lc 2) spec intensity atten))])
-                [ar ag ab dr dg db sr sg sb])))
-          [0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0]
-          lights)]
-    [(+ (* (nth Kd 0) ar) (* (nth Kd 0) dr) (* (nth Ks 0) sr) (nth Ke 0))
-     (+ (* (nth Kd 1) ag) (* (nth Kd 1) dg) (* (nth Ks 1) sg) (nth Ke 1))
-     (+ (* (nth Kd 2) ab) (* (nth Kd 2) db) (* (nth Ks 2) sb) (nth Ke 2))]))
+  [material lights camera-pos normal world-pos]
+  (shade/blinn-phong material lights camera-pos normal world-pos))
 
-
-;; ---------------------------------------------------------------------------
-;; Fragment shading
-;; ---------------------------------------------------------------------------
 
 (defn- clamp01
   [c]
-  (max 0.0 (min 1.0 (double c))))
+  (shade/clamp01 c))
 
 
 (defn shade-mesh-fragment
@@ -1192,50 +986,7 @@
    draw keys used: :op, :lights, :camera-pos, :lighting-enabled, :texture.
    Texture sampling :texture/wrap and :texture/filter are read from :op."
   [draw uv normal world-pos color]
-  (let [op (:op draw)
-        tex-source (:texture draw)
-        tex-sample (when tex-source
-                     (sample-texture tex-source
-                                     (nth uv 0)
-                                     (nth uv 1)
-                                     {:wrap (get op :texture/wrap :clamp),
-                                      :filter (get op :texture/filter :linear),
-                                      :levels (:levels tex-source),
-                                      :mip-level (:mip-level draw)}))
-        ;; v4 §Texture Modulation: fragment.rgba = texture.rgba ×
-        ;; color.rgba
-        ;; (matches the GPU shader's `texColor * input.color`).  Untextured
-        ;; fragments fall through to the per-vertex/fill colour unchanged.
-        tex-result (if tex-sample
-                     [(* (nth tex-sample 0) (nth color 0))
-                      (* (nth tex-sample 1) (nth color 1))
-                      (* (nth tex-sample 2) (nth color 2))
-                      (* (nth tex-sample 3) (nth color 3))]
-                     color)
-        linear-color (srgb->linear tex-result)]
-    (if (:lighting-enabled draw)
-      (let [material (cond-> {:diffuse [(nth linear-color 0)
-                                        (nth linear-color 1)
-                                        (nth linear-color 2)]}
-                       (get op :material/specular)
-                       (assoc :specular (get op :material/specular))
-                       (get op :material/shininess)
-                       (assoc :shininess (get op :material/shininess))
-                       (get op :material/emissive)
-                       (assoc :emissive
-                              (srgb->linear (conj (vec (get op :material/emissive))
-                                                  1.0))))
-            lit (blinn-phong material
-                             (:lights draw)
-                             (:camera-pos draw)
-                             normal
-                             world-pos)
-            result [(nth lit 0) (nth lit 1) (nth lit 2) (nth linear-color 3)]
-            srgb (linear->srgb result)]
-        [(clamp01 (nth srgb 0)) (clamp01 (nth srgb 1)) (clamp01 (nth srgb 2))
-         (clamp01 (nth srgb 3))])
-      [(clamp01 (nth tex-result 0)) (clamp01 (nth tex-result 1))
-       (clamp01 (nth tex-result 2)) (clamp01 (nth tex-result 3))])))
+  (shade/shade-mesh-fragment draw uv normal world-pos color))
 
 
 ;; ---------------------------------------------------------------------------
@@ -1636,25 +1387,8 @@
 (defn sample-texture-2d
   "WebGPU normalized bilinear CLAMP_TO_EDGE: texel centers at (i+0.5)/size.
    Separate from the legacy 3D sampler so its existing contract is preserved."
-  [{:keys [rgba width height]} u v]
-  (let [tx (- (* u width) 0.5) ty (- (* v height) 0.5)
-        x0 (int (mfloor tx)) y0 (int (mfloor ty))
-        fx (- tx x0) fy (- ty y0)
-        texel (fn [x y]
-                (let [x (max 0 (min (dec width) x)) y (max 0 (min (dec height) y))
-                      offset (* 4 (+ x (* width y)))]
-                  (mapv (fn [i]
-                          (/ (double (if (bytes/bytes? rgba)
-                                       (bytes/get rgba (+ offset i))
-                                       (texel-byte rgba (+ offset i)))) 255.0))
-                        (range 4))))
-        a (texel x0 y0) b (texel (inc x0) y0)
-        c (texel x0 (inc y0)) d (texel (inc x0) (inc y0))]
-    (mapv (fn [i]
-            (+ (* (nth a i) (- 1 fx) (- 1 fy))
-               (* (nth b i) fx (- 1 fy))
-               (* (nth c i) (- 1 fx) fy)
-               (* (nth d i) fx fy))) (range 4))))
+  [texture u v]
+  (shade/sample-texture-2d texture u v))
 
 
 (defn pixel-at-cartesian
