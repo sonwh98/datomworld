@@ -3003,6 +3003,24 @@
       :else nil)))
 
 
+(defn- scale-path-placement
+  "Uniformly scale a logical `:path-placement` map by `s` so glyph anchors,
+   advances, and total arc length keep identical proportions at every DPI."
+  [pp s]
+  (let [s (double s)]
+    (-> pp
+        (update :total-length #(* (double %) s))
+        (update :offset #(* (double %) s))
+        (update :placements
+                (fn [ps]
+                  (mapv (fn [p]
+                          (-> p
+                              (update :x #(* (double %) s))
+                              (update :y #(* (double %) s))
+                              (update :advance #(* (double %) s))))
+                        ps))))))
+
+
 (defn lower-styled-runs
   "Lower styled `:runs` for a `:text/paragraph` node using pinned shaping
    evidence (`:shaper-id`, `:glyphs`, `:clusters`, `:caret-stops`, and optional
@@ -3164,98 +3182,149 @@
                               (let [model-m (:model-m xf-res)]
                                 (if-not (mat4-invertible? model-m)
                                   (refuse-result :singular-projective-transform {:matrix model-m})
-                                  (let [path-res (when (:path node)
-                                                   (place-shaped-glyphs-on-path (:path node) glyphs model-m))]
-                                    (if (and path-res (= :refused (:status path-res)))
-                                      path-res
-                                      (let [[ox oy] (or raw-origin [0.0 0.0])
-                                            out-runs (:runs run-results)
-                                            run-color (fn [ri] (:color (nth out-runs ri)))
-                                            run-size (fn [ri] (:size (nth out-runs ri)))
-                                            placements (get-in path-res [:path-placement :placements])
-                                            out-verts-res
-                                            (if placements
-                                              {:status :ok
-                                               :vertices
-                                               (vec
-                                                 (mapcat
-                                                   (fn [p]
-                                                     (let [ri (:run-index p)
-                                                           sz (run-size ri)
-                                                           col (run-color ri)
-                                                           adv (:advance p)
-                                                           x0 (:x p)
-                                                           y0 (:y p)
-                                                           c (m/mcos (:angle p))
-                                                           s (m/msin (:angle p))
-                                                           pt (fn [lx ly u v]
-                                                                (into [(+ x0 (- (* lx c) (* ly s)))
-                                                                       (+ y0 (* lx s) (* ly c))
-                                                                       0.0 u v 0.0 0.0 1.0]
-                                                                      col))
-                                                           a (pt 0.0 0.0 0.0 1.0)
-                                                           b (pt adv 0.0 1.0 1.0)
-                                                           vc (pt 0.0 sz 0.0 0.0)
-                                                           d (pt adv sz 1.0 0.0)]
-                                                       [a b vc vc b d]))
-                                                   placements))}
-                                              (loop [gs glyphs
-                                                     pen (double ox)
-                                                     vs []]
-                                                (if-let [g (first gs)]
-                                                  (let [ri (glyph-run-index g)
-                                                        sz (run-size ri)
-                                                        col (run-color ri)
-                                                        adv (double (:x-advance g))
-                                                        gx (+ pen (double (get g :x-offset 0.0)))
-                                                        gy (+ (double oy) (double (get g :y-offset 0.0)))
-                                                        p0 (when (and (safe-coord? gx) (safe-coord? gy))
-                                                             (project-point-2d model-m [gx gy]))
-                                                        p1 (when (and (safe-coord? (+ gx adv)) (safe-coord? gy))
-                                                             (project-point-2d model-m [(+ gx adv) gy]))
-                                                        p2 (when (and (safe-coord? gx) (safe-coord? (+ gy sz)))
-                                                             (project-point-2d model-m [gx (+ gy sz)]))
-                                                        p3 (when (and (safe-coord? (+ gx adv)) (safe-coord? (+ gy sz)))
-                                                             (project-point-2d model-m [(+ gx adv) (+ gy sz)]))]
-                                                    (if (and p0 p1 p2 p3)
-                                                      (let [[p0x p0y] p0
-                                                            [p1x p1y] p1
-                                                            [p2x p2y] p2
-                                                            [p3x p3y] p3
-                                                            a (into [p0x p0y 0.0 0.0 1.0 0.0 0.0 1.0] col)
-                                                            b (into [p1x p1y 0.0 1.0 1.0 0.0 0.0 1.0] col)
-                                                            vc (into [p2x p2y 0.0 0.0 0.0 0.0 0.0 1.0] col)
-                                                            d (into [p3x p3y 0.0 1.0 0.0 0.0 0.0 1.0] col)]
-                                                        (recur (next gs) (+ pen adv)
-                                                               (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
-                                                      (refuse-result :clipped-behind-near-plane
-                                                                     {:glyph g :matrix model-m :origin [gx gy]})))
-                                                  {:status :ok :vertices vs})))]
-                                        (if (= :refused (:status out-verts-res))
-                                          out-verts-res
-                                          {:status :ok
-                                           :id (:id node)
-                                           :kind :styled-runs
-                                           :runs out-runs
-                                           :glyphs glyphs
-                                           :clusters clusters
-                                           :caret-stops caret-stops
-                                           :caret-map caret-stops
-                                           :bidi (:bidi shaped)
-                                           :features (or (:features shaped) (mapv :features runs))
-                                           :ligatures ligatures
-                                           :shaper-id shaper-id
-                                           :path-placement (:path-placement path-res)
-                                           :vertices (:vertices out-verts-res)
-                                           :logical-length (:logical-length run-results)
-                                           :opacity opacity
-                                           :model-m model-m
-                                           :space space
-                                           :outline (when outline
-                                                      (assoc outline
-                                                             :color (scale-rgba-opacity (:rgba outline-color-res) opacity)
-                                                             :space space))})))))))))))))))))))
-    (catch #?(:cljd Object :cljs :default :clj Throwable) e
+                                          (let [phys-s (::dpi-scale context)
+                                                phys-p (::physical-placement context)
+                                                phys-snap? (and (some? phys-s)
+                                                                (map? phys-p)
+                                                                (true? (:axis-aligned? phys-p))
+                                                                (nil? (:path node))
+                                                                (vector? (:px-bounds phys-p))
+                                                                (= 4 (count (:px-bounds phys-p))))
+                                                eff-model-m (if (and (some? phys-s) (not phys-snap?))
+                                                              (m/mat4-mul (m/mat4-scale [(double phys-s) (double phys-s) 1.0])
+                                                                          model-m)
+                                                              model-m)
+                                                ;; Place path glyphs in logical coordinates first so arc-length
+                                                ;; offsets and glyph advances share one scale, then uniformly
+                                                ;; scale finished geometry by DPI (never snapping path glyphs).
+                                                raw-path-res (when (:path node)
+                                                               (place-shaped-glyphs-on-path (:path node) glyphs model-m))
+                                                path-res (if (and raw-path-res (= :ok (:status raw-path-res)) phys-s)
+                                                           (update raw-path-res :path-placement scale-path-placement phys-s)
+                                                           raw-path-res)]
+                                            (if (and path-res (= :refused (:status path-res)))
+                                              path-res
+                                              (let [[ox oy] (or raw-origin [0.0 0.0])
+                                                    out-runs (:runs run-results)
+                                                    run-color (fn [ri] (:color (nth out-runs ri)))
+                                                    run-size (fn [ri] (:size (nth out-runs ri)))
+                                                    placements (get-in path-res [:path-placement :placements])
+                                                    out-verts-res
+                                                    (cond
+                                                      placements
+                                                      {:status :ok
+                                                       :vertices
+                                                       (vec
+                                                         (mapcat
+                                                           (fn [p]
+                                                             (let [ri (:run-index p)
+                                                                   sz (let [raw-sz (run-size ri)]
+                                                                        (if phys-s (* raw-sz (double phys-s)) raw-sz))
+                                                                   col (run-color ri)
+                                                                   adv (:advance p)
+                                                                   x0 (:x p)
+                                                                   y0 (:y p)
+                                                                   c (m/mcos (:angle p))
+                                                                   s (m/msin (:angle p))
+                                                                   pt (fn [lx ly u v]
+                                                                        (into [(+ x0 (- (* lx c) (* ly s)))
+                                                                               (+ y0 (* lx s) (* ly c))
+                                                                               0.0 u v 0.0 0.0 1.0]
+                                                                              col))
+                                                                   a (pt 0.0 0.0 0.0 1.0)
+                                                                   b (pt adv 0.0 1.0 1.0)
+                                                                   vc (pt 0.0 sz 0.0 0.0)
+                                                                   d (pt adv sz 1.0 0.0)]
+                                                               [a b vc vc b d]))
+                                                           placements))}
+
+                                                      phys-snap?
+                                                      (let [scale (double phys-s)
+                                                            [px0 py0 _ _] (:px-bounds phys-p)
+                                                            base-y (double (if (number? (:px-baseline phys-p))
+                                                                             (:px-baseline phys-p)
+                                                                             py0))
+                                                            start-x (+ (double px0) (* (double ox) scale))]
+                                                        (loop [gs glyphs
+                                                               pen start-x
+                                                               vs []]
+                                                          (if-let [g (first gs)]
+                                                            (let [ri (glyph-run-index g)
+                                                                  sz (* (run-size ri) scale)
+                                                                  col (run-color ri)
+                                                                  adv (* (double (:x-advance g)) scale)
+                                                                  gx (+ pen (* (double (get g :x-offset 0.0)) scale))
+                                                                  gy (+ base-y (* (+ (double oy) (double (get g :y-offset 0.0))) scale))
+                                                                  a (into [gx gy 0.0 0.0 1.0 0.0 0.0 1.0] col)
+                                                                  b (into [(+ gx adv) gy 0.0 1.0 1.0 0.0 0.0 1.0] col)
+                                                                  vc (into [gx (+ gy sz) 0.0 0.0 0.0 0.0 0.0 1.0] col)
+                                                                  d (into [(+ gx adv) (+ gy sz) 0.0 1.0 0.0 0.0 0.0 1.0] col)]
+                                                              (recur (next gs) (+ pen adv)
+                                                                     (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
+                                                            {:status :ok :vertices vs})))
+
+                                                      :else
+                                                      (loop [gs glyphs
+                                                             pen (double ox)
+                                                             vs []]
+                                                        (if-let [g (first gs)]
+                                                          (let [ri (glyph-run-index g)
+                                                                sz (run-size ri)
+                                                                col (run-color ri)
+                                                                adv (double (:x-advance g))
+                                                                gx (+ pen (double (get g :x-offset 0.0)))
+                                                                gy (+ (double oy) (double (get g :y-offset 0.0)))
+                                                                p0 (when (and (safe-coord? gx) (safe-coord? gy))
+                                                                     (project-point-2d eff-model-m [gx gy]))
+                                                                p1 (when (and (safe-coord? (+ gx adv)) (safe-coord? gy))
+                                                                     (project-point-2d eff-model-m [(+ gx adv) gy]))
+                                                                p2 (when (and (safe-coord? gx) (safe-coord? (+ gy sz)))
+                                                                     (project-point-2d eff-model-m [gx (+ gy sz)]))
+                                                                p3 (when (and (safe-coord? (+ gx adv)) (safe-coord? (+ gy sz)))
+                                                                     (project-point-2d eff-model-m [(+ gx adv) (+ gy sz)]))]
+                                                            (if (and p0 p1 p2 p3)
+                                                              (let [[p0x p0y] p0
+                                                                    [p1x p1y] p1
+                                                                    [p2x p2y] p2
+                                                                    [p3x p3y] p3
+                                                                    a (into [p0x p0y 0.0 0.0 1.0 0.0 0.0 1.0] col)
+                                                                    b (into [p1x p1y 0.0 1.0 1.0 0.0 0.0 1.0] col)
+                                                                    vc (into [p2x p2y 0.0 0.0 0.0 0.0 0.0 1.0] col)
+                                                                    d (into [p3x p3y 0.0 1.0 0.0 0.0 0.0 1.0] col)]
+                                                                (recur (next gs) (+ pen adv)
+                                                                       (-> vs (conj a) (conj b) (conj vc) (conj vc) (conj b) (conj d))))
+                                                              (refuse-result :clipped-behind-near-plane
+                                                                             {:glyph g :matrix eff-model-m :origin [gx gy]})))
+                                                          {:status :ok :vertices vs})))]
+                                                (if (= :refused (:status out-verts-res))
+                                                  out-verts-res
+                                                  (cond-> {:status :ok
+                                                           :id (:id node)
+                                                           :kind :styled-runs
+                                                           :runs out-runs
+                                                           :glyphs glyphs
+                                                           :clusters clusters
+                                                           :caret-stops caret-stops
+                                                           :caret-map caret-stops
+                                                           :bidi (:bidi shaped)
+                                                           :features (or (:features shaped) (mapv :features runs))
+                                                           :ligatures ligatures
+                                                           :shaper-id shaper-id
+                                                           :path-placement (:path-placement path-res)
+                                                           :vertices (:vertices out-verts-res)
+                                                           :logical-length (:logical-length run-results)
+                                                           :opacity opacity
+                                                           :model-m eff-model-m
+                                                           :space space
+                                                           :outline (when outline
+                                                                      (assoc outline
+                                                                             :color (scale-rgba-opacity (:rgba outline-color-res) opacity)
+                                                                             :space space))}
+                                                    (some? phys-s) (assoc :snapped? phys-snap? :dpi-scale (double phys-s))
+                                                    phys-snap? (assoc :px-bounds (:px-bounds phys-p))
+                                                    (and phys-snap? (number? (:px-baseline phys-p)))
+                                                    (assoc :px-baseline (:px-baseline phys-p))))))))))))))))))))))
+    (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) e
       (refuse-result (or (:dao.postgraphics/reason (ex-data e)) :invalid-shaping-evidence)
                      {:message (ex-message e)}))))
 
@@ -3436,48 +3505,536 @@
     node))
 
 
+;; =============================================================================
+;; Optional Physical Placement Consumption (dao.star.v3 / dao.gui.v2 §3.1)
+;; =============================================================================
+
+
+(def ^:private min-dpi-scale 1.0e-3)
+(def ^:private max-dpi-scale 1.0e3)
+(def ^:private max-physical-coord 1.0e9)
+(def ^:private max-target-extent 1.0e7)
+(def ^:private micro-scale 1e6)
+(def ^:private max-micro-units 1000000000000000)
+
+
+(defn- round-even-px
+  [x]
+  (let [v (double x)
+        truncated (if (zero? v) 0 (long v))
+        lower (if (< v truncated) (dec truncated) truncated)
+        fraction (- v lower)]
+    (if (or (> fraction 0.5) (and (== fraction 0.5) (odd? lower)))
+      (inc lower)
+      (if (zero? lower) 0 lower))))
+
+
+(defn- exact-micro-ticks
+  [x]
+  (when (m/finite-number? x)
+    (let [v (double x)
+          abs-v (if (neg? v) (- v) v)]
+      (when (<= abs-v max-physical-coord)
+        (let [scaled (* v micro-scale)
+              ticks (round-even-px scaled)
+              diff (- scaled (double ticks))]
+          (when (<= (if (neg? diff) (- diff) diff) 1.0e-6)
+            ticks))))))
+
+
+(defn- canonical-coord
+  [x]
+  (if-let [t (exact-micro-ticks x)]
+    (if (zero? t) 0.0 (/ (double t) micro-scale))
+    (let [v (double x)]
+      (if (zero? v) 0.0 v))))
+
+
+(defn- add-canonical-coord
+  [a b]
+  (let [ta (exact-micro-ticks a)
+        tb (exact-micro-ticks b)]
+    (if (and (some? ta) (some? tb))
+      (let [sum (+ ta tb)
+            abs-sum (if (neg? sum) (- sum) sum)]
+        (if (<= abs-sum max-micro-units)
+          (if (zero? sum) 0.0 (/ (double sum) micro-scale))
+          (+ (double a) (double b))))
+      (+ (double a) (double b)))))
+
+
+(defn- snap-expected-px
+  [coord s]
+  (round-even-px (* (canonical-coord coord) (double s))))
+
+
+(defn- axis-aligned-translation-mat4?
+  [mat]
+  (and (m/matrix4-affine? mat)
+       (<= (m/mabs (- (double (nth mat 0)) 1.0)) 1.0e-12)
+       (<= (m/mabs (double (nth mat 1))) 1.0e-12)
+       (<= (m/mabs (double (nth mat 4))) 1.0e-12)
+       (<= (m/mabs (- (double (nth mat 5)) 1.0)) 1.0e-12)))
+
+
+(defn- valid-dpi-scale?
+  [s]
+  (and (m/finite-number? s)
+       (<= min-dpi-scale (double s) max-dpi-scale)))
+
+
+(defn- safe-phys-num?
+  [x]
+  (and (m/finite-number? x)
+       (<= (m/mabs (double x)) max-physical-coord)))
+
+
+(defn- valid-px-bounds?
+  [b]
+  (and (vector? b)
+       (= 4 (count b))
+       (every? #(and (integer? %) (<= (m/mabs (double %)) max-physical-coord)) b)
+       (<= (nth b 0) (nth b 2))
+       (<= (nth b 1) (nth b 3))))
+
+
+(defn- valid-placement-entry?
+  [e s]
+  (and (map? e)
+       (keyword? (:kind e))
+       (or (not (contains? e :axis-aligned?)) (boolean? (:axis-aligned? e)))
+       (or (nil? (:x e)) (safe-phys-num? (:x e)))
+       (or (nil? (:y e)) (safe-phys-num? (:y e)))
+       (or (nil? (:width e)) (and (safe-phys-num? (:width e)) (<= 0.0 (double (:width e)))))
+       (or (nil? (:height e)) (and (safe-phys-num? (:height e)) (<= 0.0 (double (:height e)))))
+       (or (nil? (:ascent e)) (and (safe-phys-num? (:ascent e)) (<= 0.0 (double (:ascent e)))))
+       (or (nil? (:baseline-y e)) (safe-phys-num? (:baseline-y e)))
+       (or (nil? (:text e)) (string? (:text e)))
+       (let [aligned? (true? (:axis-aligned? e))
+             b (:px-bounds e)
+             pb (:px-baseline e)
+             requires-bounds? (and aligned? (#{:draw/fill-rect :draw/rrect :draw/text} (:kind e)))]
+         (and (if (some? b)
+                (and (valid-px-bounds? b)
+                     (or (not aligned?)
+                         (let [[px0 py0 px1 py1] b
+                               tol 1.0e-6]
+                           (and (or (nil? (:x e)) (<= (m/mabs (- (double (:x e)) (/ (double px0) s))) tol))
+                                (or (nil? (:y e)) (<= (m/mabs (- (double (:y e)) (/ (double py0) s))) tol))
+                                (or (nil? (:width e)) (<= (m/mabs (- (double (:width e)) (/ (double (- px1 px0)) s))) tol))
+                                (or (nil? (:height e)) (<= (m/mabs (- (double (:height e)) (/ (double (- py1 py0)) s))) tol))))))
+                (not requires-bounds?))
+              (if (some? pb)
+                (and (integer? pb)
+                     (<= (m/mabs (double pb)) max-physical-coord)
+                     (or (nil? (:baseline-y e))
+                         (<= (m/mabs (- (double (:baseline-y e)) (/ (double pb) s))) 1.0e-6))
+                     (or (nil? b)
+                         (<= (nth b 1) pb (nth b 3))))
+                true)))))
+
+
+(defn valid-physical-placements?
+  "True when `pp` is a well-formed `:physical-placements` derivation map
+   produced by `yang.gui/compile` (`{:dpi-scale safe-pos-finite :flow [...]
+   :overlay [...]}`) whose entries all carry valid, self-consistent geometry."
+  [pp]
+  (boolean
+    (and (map? pp)
+         (valid-dpi-scale? (:dpi-scale pp))
+         (or (nil? (:flow pp)) (sequential? (:flow pp)))
+         (or (nil? (:overlay pp)) (sequential? (:overlay pp)))
+         (let [s (double (:dpi-scale pp))]
+           (and (every? #(valid-placement-entry? % s) (or (:flow pp) []))
+                (every? #(valid-placement-entry? % s) (or (:overlay pp) [])))))))
+
+
+(defn- index-rect-placements
+  "Pre-index aligned rect placement entries once in O(N) into a persistent
+   map keyed by `[kind px-bounds]` -> vector of entry indices."
+  [rects]
+  (loop [i 0, n (count rects), idx {}]
+    (if (>= i n)
+      idx
+      (let [e (nth rects i)]
+        (if (and (true? (:axis-aligned? e)) (valid-px-bounds? (:px-bounds e)))
+          (let [k [(:kind e) (:px-bounds e)]]
+            (recur (inc i) n (assoc idx k (conj (get idx k []) i))))
+          (recur (inc i) n idx))))))
+
+
+(defn- index-text-placements
+  "Pre-index aligned text placement entries once in O(N) into a persistent
+   map keyed by `[px0 py0 (:text e)]` (or `[px0 py0 nil]` when `:text` is
+   absent) -> vector of entry indices in appearance order."
+  [texts]
+  (loop [i 0, n (count texts), idx {}]
+    (if (>= i n)
+      idx
+      (let [e (nth texts i)]
+        (if (and (true? (:axis-aligned? e)) (valid-px-bounds? (:px-bounds e)))
+          (let [[px0 py0 _ _] (:px-bounds e)
+                k [px0 py0 (:text e)]]
+            (recur (inc i) n (assoc idx k (conj (get idx k []) i))))
+          (recur (inc i) n idx))))))
+
+
+(defn- normalize-physical-placements
+  "Build an immutable occurrence-tracking placement cursor with O(1) bucket
+   indexes from a valid `:physical-placements` map, or nil if absent/malformed
+   so callers degrade safely without throwing."
+  [pp]
+  (when (valid-physical-placements? pp)
+    (let [entries (into (vec (or (:flow pp) [])) (or (:overlay pp) []))
+          rects (filterv #(#{:draw/fill-rect :draw/rrect} (:kind %)) entries)
+          texts (filterv #(= :draw/text (:kind %)) entries)]
+      {:dpi-scale (double (:dpi-scale pp))
+       :rects rects
+       :rect-index (index-rect-placements rects)
+       :rect-pos 0
+       :claimed-rects #{}
+       :texts texts
+       :text-index (index-text-placements texts)
+       :text-pos 0
+       :claimed-texts #{}})))
+
+
+(defn- physical-target-extent
+  "Derive the exact integer physical framebuffer extent `[phys-w phys-h]` from
+   logical `[width height]` and `dpi-scale` (or explicit positive integer
+   `target-extent`). Returns nil if the derived extent is outside safe bounds."
+  [width height dpi-scale target-extent]
+  (if (and (vector? target-extent) (= 2 (count target-extent))
+           (every? #(and (integer? %) (pos? %) (<= % max-target-extent)) target-extent))
+    [(double (nth target-extent 0)) (double (nth target-extent 1))]
+    (when (and (valid-dpi-scale? dpi-scale)
+               (m/finite-number? width) (pos? (double width))
+               (m/finite-number? height) (pos? (double height)))
+      (let [sw (* (double width) (double dpi-scale))
+            sh (* (double height) (double dpi-scale))]
+        (when (and (m/finite-number? sw) (m/finite-number? sh)
+                   (<= sw max-target-extent) (<= sh max-target-extent))
+          [(double (max 1 (round-even-px sw)))
+           (double (max 1 (round-even-px sh)))])))))
+
+
+(defn- scale-radii
+  [radii s]
+  (cond
+    (number? radii) (* (double radii) (double s))
+    (vector? radii) (mapv #(* (double %) (double s)) radii)
+    :else radii))
+
+
+(defn- scale-stroke-spec
+  [stroke s]
+  (if (map? stroke)
+    (cond-> stroke
+      (m/finite-number? (:width stroke))
+      (update :width #(* (double %) (double s)))
+      (sequential? (:dash stroke))
+      (update :dash #(mapv (fn [d] (* (double d) (double s))) %))
+      (sequential? (:stroke-dash stroke))
+      (update :stroke-dash #(mapv (fn [d] (* (double d) (double s))) %))
+      (m/finite-number? (:dash-offset stroke))
+      (update :dash-offset #(* (double %) (double s)))
+      (m/finite-number? (:stroke-dash-offset stroke))
+      (update :stroke-dash-offset #(* (double %) (double s))))
+    stroke))
+
+
+(defn- advance-pos
+  [pos claimed n skip-pred]
+  (loop [p pos]
+    (if (and (< p n) (or (contains? claimed p) (skip-pred p)))
+      (recur (inc p))
+      p)))
+
+
+(defn- rect-entry-matches?
+  [e shape model-m s node-id]
+  (let [shape-kind (first shape)
+        expected-kind (if (= :rounded-rect shape-kind) :draw/rrect :draw/fill-rect)]
+    (and (= expected-kind (:kind e))
+         (true? (:axis-aligned? e))
+         (valid-px-bounds? (:px-bounds e))
+         (or (nil? (:node-id e)) (nil? node-id) (= (:node-id e) node-id))
+         (let [{:keys [tx ty]} (m/matrix4->affine model-m)
+               [rx ry rw rh] (second shape)
+               lx0 (add-canonical-coord tx rx)
+               ly0 (add-canonical-coord ty ry)
+               lx1 (add-canonical-coord lx0 rw)
+               ly1 (add-canonical-coord ly0 rh)
+               expected [(snap-expected-px lx0 s)
+                         (snap-expected-px ly0 s)
+                         (snap-expected-px lx1 s)
+                         (snap-expected-px ly1 s)]]
+           (= (:px-bounds e) expected)))))
+
+
+(defn- zero-area-rect-entry?
+  [e]
+  (and (map? e)
+       (true? (:axis-aligned? e))
+       (valid-px-bounds? (:px-bounds e))
+       (let [[px0 py0 px1 py1] (:px-bounds e)]
+         (or (== px0 px1) (== py0 py1)))))
+
+
+(defn- consume-rect-placement
+  "Bind a `:vector/shape` occurrence to its exact canonical placement entry
+   without discarding preceding unclaimed entries. Falls back cleanly (`nil`)
+   when the placement is missing, stale, or ambiguous."
+  ([cursor shape model-m aligned?]
+   (consume-rect-placement cursor shape model-m aligned? nil))
+  ([cursor shape model-m aligned? node-id]
+   (if-not (and cursor (vector? shape) (#{:rect :rounded-rect} (first shape))
+                (vector? (second shape)) (= 4 (count (second shape))))
+     [nil cursor]
+     (let [rects (:rects cursor)
+           n (count rects)
+           claimed (:claimed-rects cursor)
+           pos (advance-pos (:rect-pos cursor) claimed n (fn [_] false))]
+       (if-not aligned?
+         (if (and (< pos n) (false? (:axis-aligned? (nth rects pos))))
+           [nil (assoc cursor :claimed-rects (conj claimed pos) :rect-pos (inc pos))]
+           [nil (assoc cursor :rect-pos pos)])
+         (let [s (:dpi-scale cursor)
+               pos-live (advance-pos pos claimed n #(zero-area-rect-entry? (nth rects %)))]
+           (cond
+             ;; Exact in-order occurrence match
+             (and (< pos-live n)
+                  (not (contains? claimed pos-live))
+                  (rect-entry-matches? (nth rects pos-live) shape model-m s node-id))
+             [(nth rects pos-live)
+              (assoc cursor
+                     :claimed-rects (conj claimed pos-live)
+                     :rect-pos (inc pos-live))]
+
+             ;; Out-of-order / skipped-draw fallback: look up only the O(1) bucket
+             ;; for `[expected-kind expected-bounds]`; match ONLY if uniquely
+             ;; unambiguous among unclaimed entries, and NEVER discard others.
+             :else
+             (let [{:keys [tx ty]} (m/matrix4->affine model-m)
+                   [rx ry rw rh] (second shape)
+                   lx0 (add-canonical-coord tx rx)
+                   ly0 (add-canonical-coord ty ry)
+                   lx1 (add-canonical-coord lx0 rw)
+                   ly1 (add-canonical-coord ly0 rh)
+                   expected-kind (if (= :rounded-rect (first shape)) :draw/rrect :draw/fill-rect)
+                   expected-bounds [(snap-expected-px lx0 s)
+                                    (snap-expected-px ly0 s)
+                                    (snap-expected-px lx1 s)
+                                    (snap-expected-px ly1 s)]
+                   candidates (get (:rect-index cursor) [expected-kind expected-bounds] [])
+                   matches (filterv (fn [idx]
+                                      (and (not (contains? claimed idx))
+                                           (rect-entry-matches? (nth rects idx) shape model-m s node-id)))
+                                    candidates)]
+               (if (= 1 (count matches))
+                 (let [k (first matches)
+                       next-claimed (conj claimed k)
+                       next-pos (advance-pos pos next-claimed n (fn [_] false))]
+                   [(nth rects k)
+                    (assoc cursor :claimed-rects next-claimed :rect-pos next-pos)])
+                 [nil (assoc cursor :rect-pos pos)])))))))))
+
+
+(defn- text-entry-matches?
+  [e node model-m s]
+  (let [runs (:runs node)
+        node-text (when (sequential? runs)
+                    (apply str (map :text runs)))
+        max-size (when (and (sequential? runs) (seq runs))
+                   (reduce max 0.0 (map #(double (or (:size %) 14.0)) runs)))]
+    (and (= :draw/text (:kind e))
+         (true? (:axis-aligned? e))
+         (valid-px-bounds? (:px-bounds e))
+         (or (nil? (:node-id e))
+             (nil? (get-in node [:op/meta :node-id]))
+             (= (:node-id e) (get-in node [:op/meta :node-id])))
+         (or (nil? (:text e)) (= (:text e) node-text))
+         (let [{:keys [tx ty]} (m/matrix4->affine model-m)
+               [px0 py0 _ py1] (:px-bounds e)
+               exp-px0 (snap-expected-px tx s)
+               exp-py0 (snap-expected-px ty s)
+               pb (:px-baseline e)
+               logical-h (/ (double (- py1 py0)) (double s))]
+           (and (= px0 exp-px0)
+                (= py0 exp-py0)
+                (or (nil? max-size)
+                    (zero? max-size)
+                    (<= logical-h (* 3.0 max-size)))
+                (or (nil? (:ascent e))
+                    (nil? max-size)
+                    (zero? max-size)
+                    (<= (double (:ascent e)) (* 2.0 max-size)))
+                (if (some? pb)
+                  (and (<= py0 pb py1)
+                       (if (number? (:ascent e))
+                         (= pb (snap-expected-px (add-canonical-coord ty (:ascent e)) s))
+                         true))
+                  true))))))
+
+
+(defn- consume-text-placement
+  "Bind a `:text/paragraph` occurrence to its exact canonical placement entry
+   without discarding preceding unclaimed entries. Rejects rotated/path text,
+   stale baselines, and ambiguous same-origin matches (including on the
+   in-order branch) so placement resolution is order-independent."
+  [cursor node model-m aligned?]
+  (if-not cursor
+    [nil cursor]
+    (let [texts (:texts cursor)
+          n (count texts)
+          claimed (:claimed-texts cursor)
+          pos (advance-pos (:text-pos cursor) claimed n (fn [_] false))
+          node-text (when (sequential? (:runs node))
+                      (apply str (map :text (:runs node))))]
+      (if-not (and aligned? (nil? (:path node)))
+        (if (and (< pos n)
+                 (false? (:axis-aligned? (nth texts pos)))
+                 (or (nil? (:text (nth texts pos))) (= (:text (nth texts pos)) node-text)))
+          [nil (assoc cursor :claimed-texts (conj claimed pos) :text-pos (inc pos))]
+          [nil (assoc cursor :text-pos pos)])
+        (let [s (:dpi-scale cursor)
+              {:keys [tx ty]} (m/matrix4->affine model-m)
+              exp-px0 (snap-expected-px tx s)
+              exp-py0 (snap-expected-px ty s)
+              text-idx (:text-index cursor)
+              exact-bucket (get text-idx [exp-px0 exp-py0 node-text])
+              wild-bucket (when (some? node-text) (get text-idx [exp-px0 exp-py0 nil]))
+              match-pred (fn [idx]
+                           (and (not (contains? claimed idx))
+                                (text-entry-matches? (nth texts idx) node model-m s)))
+              exact-matches (if exact-bucket (filterv match-pred exact-bucket) [])
+              wild-matches (if wild-bucket (filterv match-pred wild-bucket) [])
+              matches (if (seq wild-matches) (into exact-matches wild-matches) exact-matches)
+              distinct-placements (into #{}
+                                        (map (fn [idx]
+                                               (let [e (nth texts idx)]
+                                                 [(:px-bounds e) (:px-baseline e)])))
+                                        matches)
+              ;; Prefer claiming an exact-text entry over a wildcard (:text nil) entry
+              ;; whenever all matching candidates agree on geometry so wildcard order
+              ;; cannot affect later ambiguity checks.
+              preferred (if (seq exact-matches) exact-matches wild-matches)]
+          (cond
+            ;; Ambiguous: multiple unclaimed entries match the same text & origin
+            ;; with conflicting bounds or baselines -> fall back cleanly to unsnapped.
+            (> (count distinct-placements) 1)
+            [nil (assoc cursor :text-pos pos)]
+
+            ;; Unambiguous exact in-order occurrence match
+            (and (= 1 (count distinct-placements))
+                 (some #(= pos %) preferred))
+            [(nth texts pos)
+             (assoc cursor
+                    :claimed-texts (conj claimed pos)
+                    :text-pos (inc pos))]
+
+            ;; Unambiguous out-of-order / skipped-draw match without discarding others
+            (= 1 (count distinct-placements))
+            (let [k (first preferred)
+                  next-claimed (conj claimed k)
+                  next-pos (advance-pos pos next-claimed n (fn [_] false))]
+              [(nth texts k)
+               (assoc cursor :claimed-texts next-claimed :text-pos next-pos)])
+
+            :else
+            [nil (assoc cursor :text-pos pos)]))))))
+
+
+(defn- scale-clip-bounds
+  [b s]
+  (if (and (vector? b) (= 4 (count b)) (every? m/finite-number? b))
+    (let [s (double s)]
+      [(* (double (nth b 0)) s)
+       (* (double (nth b 1)) s)
+       (* (double (nth b 2)) s)
+       (* (double (nth b 3)) s)])
+    b))
+
+
+(defn- scale-clip-desc
+  [clip-desc s]
+  (if (map? clip-desc)
+    (let [s (double s)
+          inv-s (/ 1.0 s)]
+      (cond-> clip-desc
+        (contains? clip-desc :bounds)
+        (update :bounds scale-clip-bounds s)
+        (contains? clip-desc :scissor-bounds)
+        (update :scissor-bounds scale-clip-bounds s)
+        (contains? clip-desc :radii)
+        (update :radii scale-radii s)
+        (and (vector? (:inv-transform clip-desc))
+             (= 16 (count (:inv-transform clip-desc)))
+             (m/matrix-valid-numbers? (:inv-transform clip-desc) 16))
+        (update :inv-transform #(m/mat4-mul % (m/mat4-scale [inv-s inv-s 1.0])))
+        (map? (:parent-clip clip-desc))
+        (update :parent-clip scale-clip-desc s)))
+    clip-desc))
+
+
+(defn- snap-clip-rect-px
+  [[x y w h] s]
+  (let [x0 (double (snap-expected-px x s))
+        y0 (double (snap-expected-px y s))
+        x1 (double (snap-expected-px (add-canonical-coord x w) s))
+        y1 (double (snap-expected-px (add-canonical-coord y h) s))]
+    [x0 y0 (max 0.0 (- x1 x0)) (max 0.0 (- y1 y0))]))
+
+
 (defn- lower-ui-node*
   [node context]
   (let [cur-rev (get-in context [:prefix :revision] 0)
-        cur-digest (get-in context [:prefix :content-digest])]
+        cur-digest (get-in context [:prefix :content-digest])
+        cur-cursor (::placement-cursor context)]
     (cond
       (not (map? node))
       {:result (refuse-result :invalid-node {:node node})
        :prefix-revision cur-rev
-       :prefix-digest cur-digest}
+       :prefix-digest cur-digest
+       :placement-cursor cur-cursor}
 
       (and (some? context) (not (map? context)))
       {:result (refuse-result :invalid-context {:context context})
        :prefix-revision cur-rev
-       :prefix-digest cur-digest}
+       :prefix-digest cur-digest
+       :placement-cursor cur-cursor}
 
       :else
       (let [iso-diags (profile/validate-isolation node)]
         (if (seq iso-diags)
           {:result (refuse-result :mandatory-isolation-cannot-be-disabled {:diagnostics iso-diags})
            :prefix-revision cur-rev
-           :prefix-digest cur-digest}
+           :prefix-digest cur-digest
+           :placement-cursor cur-cursor}
           (case (:op/kind node)
             :vector/shape
             (if-let [bad-field (disallowed-node-field node [:children :mask :portal])]
               {:result (refuse-result :unsupported-node-field
                                       {:op/kind :vector/shape :field bad-field})
                :prefix-revision cur-rev
-               :prefix-digest cur-digest}
+               :prefix-digest cur-digest
+               :placement-cursor cur-cursor}
               (let [op-res (parse-node-opacity node)
                     xf-res (resolve-node-transform node context)
                     fill-rule (get node :fill-rule :nonzero)]
                 (cond
                   (= :refused (:status op-res))
-                  {:result op-res :prefix-revision cur-rev :prefix-digest cur-digest}
+                  {:result op-res :prefix-revision cur-rev :prefix-digest cur-digest
+                   :placement-cursor cur-cursor}
 
                   (= :refused (:status xf-res))
-                  {:result xf-res :prefix-revision cur-rev :prefix-digest cur-digest}
+                  {:result xf-res :prefix-revision cur-rev :prefix-digest cur-digest
+                   :placement-cursor cur-cursor}
 
                   (not (contains? #{:nonzero :evenodd} fill-rule))
                   {:result (refuse-result :unsupported-fill-rule {:fill-rule fill-rule})
-                   :prefix-revision cur-rev
-                   :prefix-digest cur-digest}
+                   :prefix-revision cur-rev :prefix-digest cur-digest
+                   :placement-cursor cur-cursor}
 
                   :else
                   (let [shape (:shape node)
@@ -3496,14 +4053,20 @@
                                   context request
                                   (carried-requirements node request request-of)))]
                     (case (:status cov)
-                      :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest}
+                      :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest
+                                :placement-cursor cur-cursor}
                       :approximate {:result {:status :approximate
                                              :id (:id node)
                                              :downgrade (:downgrade cov)
                                              :diagnostic (:diagnostic cov)}
                                     :prefix-revision cur-rev
-                                    :prefix-digest cur-digest}
-                      (let [effect-ctx (assoc context :model-m model-m ::transform-applied? true)
+                                    :prefix-digest cur-digest
+                                    :placement-cursor cur-cursor}
+                      (let [phys-s (:dpi-scale cur-cursor)
+                            effect-model-m (if phys-s
+                                             (m/mat4-mul (m/mat4-scale [phys-s phys-s 1.0]) model-m)
+                                             model-m)
+                            effect-ctx (assoc context :model-m effect-model-m ::transform-applied? true)
                             backdrop-res (when (:backdrop node) (lower-backdrop node effect-ctx))
                             shadow-res (when (:shadow node) (lower-shadow node effect-ctx))
                             blend-res (if (:blend node)
@@ -3517,28 +4080,71 @@
                             first-approx (first (filter #(= :approximate (:status %)) effect-results))]
                         (cond
                           first-err
-                          {:result first-err :prefix-revision cur-rev :prefix-digest cur-digest}
+                          {:result first-err :prefix-revision cur-rev :prefix-digest cur-digest
+                           :placement-cursor cur-cursor}
 
                           first-approx
                           {:result (assoc first-approx :id (:id node))
                            :prefix-revision cur-rev
-                           :prefix-digest cur-digest}
+                           :prefix-digest cur-digest
+                           :placement-cursor cur-cursor}
 
                           :else
-                          (let [sp-res (project-shape-subpaths shape model-m)]
+                          (let [aligned? (when cur-cursor (axis-aligned-translation-mat4? model-m))
+                                [matched-pp next-cursor]
+                                (if cur-cursor
+                                  (consume-rect-placement cur-cursor shape model-m aligned?
+                                                          (get-in node [:op/meta :node-id]))
+                                  [nil nil])
+                                snapped-bounds (when (and matched-pp (true? (:axis-aligned? matched-pp)))
+                                                 (:px-bounds matched-pp))
+                                collapsed? (and snapped-bounds
+                                                (or (<= (double (nth snapped-bounds 2))
+                                                        (double (nth snapped-bounds 0)))
+                                                    (<= (double (nth snapped-bounds 3))
+                                                        (double (nth snapped-bounds 1)))))
+                                eff-shape (cond
+                                            (and snapped-bounds (not collapsed?))
+                                            (let [[px0 py0 px1 py1] snapped-bounds
+                                                  prect [(double px0) (double py0)
+                                                         (- (double px1) (double px0))
+                                                         (- (double py1) (double py0))]]
+                                              (if (= :rounded-rect shape-kind)
+                                                [:rounded-rect prect (scale-radii (nth shape 2) phys-s)]
+                                                [:rect prect]))
+                                            :else shape)
+                                eff-model-m (cond
+                                              snapped-bounds (m/identity-mat4)
+                                              phys-s (m/mat4-mul (m/mat4-scale [phys-s phys-s 1.0]) model-m)
+                                              :else model-m)
+                                fill-model-m (if phys-s
+                                               (m/mat4-mul (m/mat4-scale [phys-s phys-s 1.0]) model-m)
+                                               model-m)
+                                eff-stroke (if (and phys-s (:stroke node))
+                                             (scale-stroke-spec (:stroke node) phys-s)
+                                             (:stroke node))
+                                sp-res (if collapsed?
+                                         {:status :ok :fill-subpaths [] :stroke-subpaths []}
+                                         (project-shape-subpaths eff-shape eff-model-m))]
                             (if (= :refused (:status sp-res))
-                              {:result sp-res :prefix-revision cur-rev :prefix-digest cur-digest}
+                              {:result sp-res :prefix-revision cur-rev :prefix-digest cur-digest
+                               :placement-cursor next-cursor}
                               (let [fill-subpaths (:fill-subpaths sp-res)
                                     stroke-subpaths (:stroke-subpaths sp-res)
                                     src-space (context-source-color-space context)
-                                    fill-res (lower-fill-paint (:fill node) fill-subpaths
-                                                               fill-rule
-                                                               src-space space model-m opacity)
-                                    stroke-res (lower-stroke-paint (:stroke node) stroke-subpaths
-                                                                   src-space space opacity)
+                                    fill-res (if collapsed?
+                                               {:status :ok :pass nil}
+                                               (lower-fill-paint (:fill node) fill-subpaths
+                                                                 fill-rule
+                                                                 src-space space fill-model-m opacity))
+                                    stroke-res (if collapsed?
+                                                 {:status :ok :pass nil}
+                                                 (lower-stroke-paint eff-stroke stroke-subpaths
+                                                                     src-space space opacity))
                                     paint-err (first (filter #(= :refused (:status %)) [fill-res stroke-res]))]
                                 (if paint-err
-                                  {:result paint-err :prefix-revision cur-rev :prefix-digest cur-digest}
+                                  {:result paint-err :prefix-revision cur-rev :prefix-digest cur-digest
+                                   :placement-cursor next-cursor}
                                   (let [fill-pass (:pass fill-res)
                                         stroke-pass (:pass stroke-res)
                                         ;; Paint order (v11 §3.1): backdrop -> drop shadow -> fill -> stroke -> inner shadow
@@ -3550,30 +4156,46 @@
                                                  stroke-pass (conj stroke-pass)
                                                  (and shadow-res (= :inside-source (:placement shadow-res)))
                                                  (conj {:phase :inner-shadow :plan shadow-res}))
-                                        res {:status :ok
-                                             :id (:id node)
-                                             :op/kind :vector/shape
-                                             :shape-kind shape-kind
-                                             :space space
-                                             :opacity opacity
-                                             :model-m model-m
-                                             :clip-bounds (:clip-bounds context)
-                                             :clip (:clip context)
-                                             :blend blend-res
-                                             :passes passes
-                                             :mandatory-isolation? (profile/mandatory-isolation? node)}]
+                                        res (cond-> {:status :ok
+                                                     :id (:id node)
+                                                     :op/kind :vector/shape
+                                                     :shape-kind shape-kind
+                                                     :space space
+                                                     :opacity opacity
+                                                     :model-m eff-model-m
+                                                     :clip-bounds (:clip-bounds context)
+                                                     :clip (:clip context)
+                                                     :blend blend-res
+                                                     :passes passes
+                                                     :mandatory-isolation? (profile/mandatory-isolation? node)}
+                                              phys-s (assoc :snapped? (boolean snapped-bounds)
+                                                            :dpi-scale phys-s)
+                                              snapped-bounds (assoc :px-bounds snapped-bounds))]
                                     {:result res
                                      :prefix-revision (inc cur-rev)
                                      :prefix-digest (when (:prefix context)
-                                                      (content-digest [cur-digest res]))}))))))))))))
+                                                      (content-digest [cur-digest res]))
+                                     :placement-cursor next-cursor}))))))))))))
 
             :text/paragraph
             (if-let [bad-field (disallowed-node-field node [:children :mask :portal :backdrop :shadow :clip])]
               {:result (refuse-result :unsupported-node-field
                                       {:op/kind :text/paragraph :field bad-field})
                :prefix-revision cur-rev
-               :prefix-digest cur-digest}
-              (let [res (lower-styled-runs node context)]
+               :prefix-digest cur-digest
+               :placement-cursor cur-cursor}
+              (let [xf-res (when cur-cursor (resolve-node-transform node context))
+                    [matched-pp next-cursor]
+                    (if (and cur-cursor (= :ok (:status xf-res)))
+                      (let [m (:model-m xf-res)
+                            aligned? (and (axis-aligned-translation-mat4? m) (nil? (:path node)))]
+                        (consume-text-placement cur-cursor node m aligned?))
+                      [nil cur-cursor])
+                    text-ctx (if cur-cursor
+                               (cond-> (assoc context ::dpi-scale (:dpi-scale cur-cursor))
+                                 matched-pp (assoc ::physical-placement matched-pp))
+                               context)
+                    res (lower-styled-runs node text-ctx)]
                 (if (= :ok (:status res))
                   (let [out (assoc res
                                    :clip-bounds (:clip-bounds context)
@@ -3581,10 +4203,12 @@
                     {:result out
                      :prefix-revision (inc cur-rev)
                      :prefix-digest (when (:prefix context)
-                                      (content-digest [cur-digest out]))})
+                                      (content-digest [cur-digest out]))
+                     :placement-cursor next-cursor})
                   {:result res
                    :prefix-revision cur-rev
-                   :prefix-digest cur-digest})))
+                   :prefix-digest cur-digest
+                   :placement-cursor next-cursor})))
 
             :ui/group
             (if-let [bad-field (disallowed-node-field node [:backdrop :portal])]
@@ -3650,15 +4274,24 @@
 
                           :else
                           (let [group-m (:model-m xf-res)
+                                phys-s (:dpi-scale cur-cursor)
+                                phys-group-m (if phys-s
+                                               (m/mat4-mul (m/mat4-scale [phys-s phys-s 1.0]) group-m)
+                                               group-m)
+                                phys-surface-extent (when-let [[sw sh] (:surface-extent context)]
+                                                      (if (and phys-s (not (::surface-extent-physical? context)))
+                                                        (or (physical-target-extent sw sh phys-s nil)
+                                                            [(* (double sw) phys-s) (* (double sh) phys-s)])
+                                                        [sw sh]))
                                 opacity (:opacity op-res)
-                                clip-res (parse-group-clip (:clip node) group-m (:surface-extent context))
+                                clip-res (parse-group-clip (:clip node) phys-group-m phys-surface-extent)
                                 blend-res (when (:blend node) (lower-blend node context))]
                             (cond
                               (= :refused (:status clip-res))
                               {:result clip-res :prefix-revision cur-rev :prefix-digest cur-digest}
 
-                              (not (mat4-invertible? group-m))
-                              {:result (refuse-result :singular-projective-transform {:matrix group-m})
+                              (not (mat4-invertible? phys-group-m))
+                              {:result (refuse-result :singular-projective-transform {:matrix phys-group-m})
                                :prefix-revision cur-rev
                                :prefix-digest cur-digest}
 
@@ -3735,41 +4368,47 @@
                                       (if-let [c (first cs)]
                                         (let [ctx-nodes (context-nodes ctx)
                                               child (resolve-node-ref c ctx)
-                                              {:keys [result prefix-revision prefix-digest]}
+                                              {:keys [result prefix-revision prefix-digest placement-cursor]}
                                               (cond
                                                 (:conflict ctx-nodes)
                                                 {:result (refuse-result :child-root-mismatch
                                                                         {:node c
                                                                          :roots (:conflict ctx-nodes)})
                                                  :prefix-revision cur-rev
-                                                 :prefix-digest cur-digest}
+                                                 :prefix-digest cur-digest
+                                                 :placement-cursor (::placement-cursor ctx)}
 
                                                 (= ::root-mismatch child)
                                                 {:result (refuse-result :child-root-mismatch
                                                                         {:node c
                                                                          :root (:root ctx-nodes)})
                                                  :prefix-revision cur-rev
-                                                 :prefix-digest cur-digest}
+                                                 :prefix-digest cur-digest
+                                                 :placement-cursor (::placement-cursor ctx)}
 
                                                 (= ::unresolved-node-ref child)
                                                 {:result (refuse-result :invalid-node
                                                                         {:node c
                                                                          :reason :unresolved-node-reference})
                                                  :prefix-revision cur-rev
-                                                 :prefix-digest cur-digest}
+                                                 :prefix-digest cur-digest
+                                                 :placement-cursor (::placement-cursor ctx)}
 
                                                 :else
                                                 (lower-ui-node* child ctx))]
                                           (if (= :refused (:status result))
-                                            {:result result :prefix-revision cur-rev :prefix-digest cur-digest}
-                                            (let [next-ctx (if (:prefix ctx)
-                                                             (-> ctx
-                                                                 (assoc-in [:prefix :revision] prefix-revision)
+                                            {:result result :prefix-revision cur-rev :prefix-digest cur-digest
+                                             :placement-cursor placement-cursor}
+                                            (let [next-ctx (cond-> ctx
+                                                             (:prefix ctx)
+                                                             (-> (assoc-in [:prefix :revision] prefix-revision)
                                                                  (assoc-in [:prefix :content-digest] prefix-digest))
-                                                             ctx)]
+                                                             (some? placement-cursor)
+                                                             (assoc ::placement-cursor placement-cursor))]
                                               (recur (next cs) next-ctx (conj lowered result)))))
                                         (let [final-child-rev (get-in ctx [:prefix :revision] cur-rev)
                                               final-child-digest (get-in ctx [:prefix :content-digest] cur-digest)
+                                              final-cursor (::placement-cursor ctx)
                                               out-rev (if isolated? (inc cur-rev) final-child-rev)
                                               approx-children (filterv #(= :approximate (:status %)) lowered)]
                                           (if (seq approx-children)
@@ -3791,7 +4430,8 @@
                                                :prefix-digest (if isolated?
                                                                 (when (:prefix context)
                                                                   (content-digest [cur-digest final-child-digest res]))
-                                                                final-child-digest)})
+                                                                final-child-digest)
+                                               :placement-cursor final-cursor})
                                             (let [res {:status :ok
                                                        :id (:id node)
                                                        :op/kind :ui/group
@@ -3800,7 +4440,7 @@
                                                        :opacity opacity
                                                        :mask (:mask node)
                                                        :blur-plan blur-plan
-                                                       :transform-matrix group-m
+                                                       :transform-matrix phys-group-m
                                                        :clip-bounds effective-clip
                                                        :clip effective-clip-desc
                                                        :blend blend-res
@@ -3811,7 +4451,8 @@
                                                :prefix-digest (if isolated?
                                                                 (when (:prefix context)
                                                                   (content-digest [cur-digest final-child-digest res]))
-                                                                final-child-digest)})))))))))))))))))
+                                                                final-child-digest)
+                                               :placement-cursor final-cursor})))))))))))))))))
 
             :view/portal
             (if-let [bad-field (disallowed-node-field node [:children :mask :portal :backdrop :shadow])]
@@ -3862,16 +4503,19 @@
                                       {:op/kind :meta/region :field bad-field})
                :prefix-revision cur-rev
                :prefix-digest cur-digest}
-              (let [cov (check-effects-coverage context #{})]
-                (case (:status cov)
-                  :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest}
-                  {:result {:status :ok :id (:id node) :op/kind :meta/region :rect (:rect node)}
-                   :prefix-revision cur-rev
-                   :prefix-digest cur-digest})))
+                  (let [cov (check-effects-coverage context #{})]
+                    (case (:status cov)
+                      :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest
+                                :placement-cursor cur-cursor}
+                      {:result {:status :ok :id (:id node) :op/kind :meta/region :rect (:rect node)}
+                       :prefix-revision cur-rev
+                       :prefix-digest cur-digest
+                       :placement-cursor cur-cursor})))
 
             {:result (refuse-result :unsupported-ui-node {:op/kind (:op/kind node)})
              :prefix-revision cur-rev
-             :prefix-digest cur-digest}))))))
+             :prefix-digest cur-digest
+             :placement-cursor cur-cursor}))))))
 
 
 (defn lower-ui-node
@@ -3884,17 +4528,43 @@
    `:roots`), lowered as its roots under an implicit pass-through group,
    and a scoped child reference `[root-addr node-id]`, dereferenced against
    the context's `:nodes` table (or the `:nodes` of its `:world`). Group
-   children that are scoped references resolve through the same table."
+   children that are scoped references resolve through the same table.
+
+   Optionally accepts `:physical-placements` in `context` (from `yang.gui/compile`
+   with `:dpi-scale`) to emit axis-aligned rectangles and text baselines at
+   pre-snapped physical pixel coordinates while leaving the Layer 1 World
+   untouched and logical, and leaving rotated/path-positioned geometry unsnapped."
   [node context]
   (try
-    (let [ctx-nodes (when (map? context) (context-nodes context))]
+    (let [ctx-nodes (when (map? context) (context-nodes context))
+          existing-cursor (when (map? context) (::placement-cursor context))
+          cursor (or existing-cursor
+                     (when (map? context)
+                       (normalize-physical-placements (:physical-placements context))))
+          ;; Convert caller-supplied logical clip bounds, clip descriptors, and
+          ;; surface extents into physical coordinates ONCE at the public boundary.
+          ctx-with-cursor (if (and (map? context) cursor (nil? existing-cursor))
+                            (let [s (:dpi-scale cursor)]
+                              (cond-> (assoc context ::placement-cursor cursor)
+                                (some? (:clip-bounds context))
+                                (update :clip-bounds scale-clip-bounds s)
+                                (map? (:clip context))
+                                (update :clip scale-clip-desc s)
+                                (and (vector? (:surface-extent context))
+                                     (= 2 (count (:surface-extent context))))
+                                (assoc :surface-extent
+                                       (let [[sw sh] (:surface-extent context)]
+                                         (or (physical-target-extent sw sh s nil)
+                                             [(* (double sw) s) (* (double sh) s)]))
+                                       ::surface-extent-physical? true)))
+                            context)]
       (cond
         (and (scoped-world-map? node) (map? context))
         (let [root-addr (:dao.postgraphics/world node)
               group {:id root-addr
                      :op/kind :ui/group
                      :children (mapv (fn [id] [root-addr id]) (:roots node))}
-              ctx (-> context
+              ctx (-> ctx-with-cursor
                       (dissoc :world :nodes :root :dao.postgraphics/world)
                       (assoc :nodes (:nodes node) :root root-addr))]
           (:result (lower-ui-node* group ctx)))
@@ -3912,11 +4582,11 @@
             (refuse-result :invalid-node {:node node :reason :unresolved-node-reference})
 
             :else
-            (:result (lower-ui-node* resolved context))))
+            (:result (lower-ui-node* resolved ctx-with-cursor))))
 
         :else
-        (:result (lower-ui-node* node context))))
-    (catch #?(:cljd Object :cljs :default :clj Throwable) e
+        (:result (lower-ui-node* node ctx-with-cursor))))
+    (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) e
       (refuse-result (or (:dao.postgraphics/reason (ex-data e)) :lowering-error)
                      {:message (ex-message e)}))))
 
@@ -3985,95 +4655,170 @@
                   {:reason reason :node-id (:id node) :op/kind (:op/kind node)
                    :evidence evidence})))
 
-(defn- paragraph-vertices [{:keys [runs fill align] :as node} model opacity]
-  (let [unsupported-run (some (fn [{:keys [text font weight italic?] :as run}]
-                                (when-not (and (#{:font/monospace :font/system-monospace} font)
-                                               (or (nil? weight) (= 400 weight)) (not italic?)
-                                               (every? #{:text :font :size :weight :italic? :color} (keys run))
-                                               (string? text) (re-matches #"[ -~]*" text))
-                                  run))
-                              runs)
-        diagnostics (profile/validate-styled-runs runs)]
-    (when (or (seq diagnostics) unsupported-run (:wrap? node)
-              (not (contains? #{nil :start :center :end} align)))
-      (slice-refuse! :unsupported-paragraph node
-                     {:run unsupported-run :diagnostics diagnostics :align align :wrap? (:wrap? node)}))
-    (let [{x :tx y :ty} (m/matrix4->affine model)
-          width (reduce + 0 (map #(text/measure-text-advance (:text %) (:size %) (:font %)) runs))
-          start (- x (case align :center (/ width 2) :end width 0))]
-      (:vertices
-        (reduce (fn [{:keys [pen vertices]} {:keys [text font size color]}]
-                  (let [paint (resolve-color-in-space (or color fill [0 0 0 1]) :linear-srgb :linear-srgb)
-                        baseline (+ y (:baseline (text/measure-text text size)))]
-                    (when-not (= :ok (:status paint))
-                      (slice-refuse! (:reason paint) node (:detail paint)))
-                    {:pen (+ pen (text/measure-text-advance text size font))
-                     :vertices (into vertices
-                                     (map #(update % 1 (fn [gy] (- baseline gy))))
-                                     (text/text-quad-vertices
-                                       {:baseline-x pen :baseline-y 0 :text text :font-size size
-                                        :color (scale-rgba-opacity (:rgba paint) opacity)}))}))
-                {:pen start :vertices []}
-                runs)))))
+(defn- paragraph-vertices
+  ([node model opacity]
+   (paragraph-vertices node model opacity nil nil))
+  ([{:keys [runs fill align] :as node} model opacity dpi-scale placement]
+   (let [unsupported-run (some (fn [{:keys [text font weight italic?] :as run}]
+                                 (when-not (and (#{:font/monospace :font/system-monospace} font)
+                                                (or (nil? weight) (= 400 weight)) (not italic?)
+                                                (every? #{:text :font :size :weight :italic? :color} (keys run))
+                                                (string? text) (re-matches #"[ -~]*" text))
+                                   run))
+                               runs)
+         diagnostics (profile/validate-styled-runs runs)]
+     (when (or (seq diagnostics) unsupported-run (:wrap? node)
+               (not (contains? #{nil :start :center :end} align)))
+       (slice-refuse! :unsupported-paragraph node
+                      {:run unsupported-run :diagnostics diagnostics :align align :wrap? (:wrap? node)}))
+     (let [scale (if dpi-scale (double dpi-scale) 1.0)
+           snapped? (and dpi-scale (map? placement) (true? (:axis-aligned? placement))
+                         (valid-px-bounds? (:px-bounds placement)))
+           {raw-x :tx raw-y :ty} (m/matrix4->affine model)
+           x (if snapped? (double (nth (:px-bounds placement) 0)) (* raw-x scale))
+           y (if snapped? (double (nth (:px-bounds placement) 1)) (* raw-y scale))
+           px-baseline (when (and snapped? (number? (:px-baseline placement)))
+                         (double (:px-baseline placement)))
+           width (reduce + 0 (map #(text/measure-text-advance (:text %) (* (:size %) scale) (:font %)) runs))
+           start (- x (case align :center (/ width 2) :end width 0))]
+       (:vertices
+         (reduce (fn [{:keys [pen vertices]} {:keys [text font size color]}]
+                   (let [phys-size (* size scale)
+                         paint (resolve-color-in-space (or color fill [0 0 0 1]) :linear-srgb :linear-srgb)
+                         baseline (or px-baseline (+ y (:baseline (text/measure-text text phys-size))))]
+                     (when-not (= :ok (:status paint))
+                       (slice-refuse! (:reason paint) node (:detail paint)))
+                     {:pen (+ pen (text/measure-text-advance text phys-size font))
+                      :vertices (into vertices
+                                      (map #(update % 1 (fn [gy] (- baseline gy))))
+                                      (text/text-quad-vertices
+                                        {:baseline-x pen :baseline-y 0 :text text :font-size phys-size
+                                         :color (scale-rgba-opacity (:rgba paint) opacity)}))}))
+                 {:pen start :vertices []}
+                 runs))))))
 
 
-(defn- slice-draws [w]
-  (let [root (:dao.postgraphics/world w) nodes (:nodes w)]
-    (letfn [(visit [id parent clip path]
-              (let [{:keys [op/kind transform children shape fill opacity] :as node} (get nodes id)
-                    allowed (get slice-fields kind)
-                    fields (into #{:id :op/kind :op/meta :transform :opacity} allowed)
-                    unknown (seq (sort-by str (remove #(contains? fields %) (keys node))))
-                    model (parse-transform transform)]
-                (when-not allowed
-                  (slice-refuse! :unsupported-ui-node node {:reference id}))
-                (when (contains? path id)
-                  (slice-refuse! :cyclic-ui-group node {:reference id}))
-                (when unknown
-                  (slice-refuse! :unsupported-ui-field node {:field (first unknown)}))
-                (when-not (and model (= model (m/mat4-translation [(nth model 12) (nth model 13) 0.0])))
-                  (slice-refuse! :unsupported-ui-transform node {:transform transform}))
-                (when-not (or (nil? opacity)
-                              (and (m/finite-number? opacity) (<= 0 opacity 1)
-                                   (or (not= :ui/group kind) (== 1 opacity))))
-                  (slice-refuse! :unsupported-ui-opacity node {:opacity opacity}))
-                (let [model (m/mat4-mul parent model)]
-                  (case kind
-                    :meta/region []
-                    :ui/group
-                    (let [own (:clip node)
-                          rect (when (vector? own) (second own))
-                          {:keys [tx ty]} (m/matrix4->affine model)
-                          clip (if own
-                                 (do (when-not (and (vector? own) (= 2 (count own))
-                                                   (= :rect (first own)) (positive-rect? rect))
-                                       (slice-refuse! :unsupported-ui-clip node {:clip own}))
-                                     (when clip
-                                       (intersect-bounds clip (-> rect (update 0 + tx) (update 1 + ty)))))
-                                 clip)]
-                      (into [] (mapcat (fn [[address child :as reference]]
-                                        (when-not (= root address)
-                                          (slice-refuse! :child-root-mismatch node {:reference reference}))
-                                        (visit child model clip (conj path id))))
-                            children))
-                    :vector/shape
-                    (do
-                      (when-not (and (vector? shape) (#{:rect :rounded-rect} (first shape))
-                                     (or (nil? fill) (vector? fill)))
-                        (slice-refuse! :unsupported-ui-paint node {:shape shape :fill fill}))
-                      (let [result (lower-ui-node node {:model-m parent :sink slice-sink})]
-                        (when-not (= :ok (:status result))
-                          (slice-refuse! (:reason result) node (:detail result)))
-                        (if clip
-                          (mapv (fn [pass] {:kind :solid :clip clip :vertices (:vertices pass)}) (:passes result))
-                          [])))
-                    :text/paragraph
-                    (let [vertices (paragraph-vertices node model (or opacity 1))]
-                      (if clip [{:kind :glyph :clip clip :vertices vertices}] []))))))]
-      (let [[width height] (get-in w [:space :extent])]
-        (into [] (comp (mapcat #(visit % (m/identity-mat4) [0 0 width height] #{}))
-                       (filter #(seq (:vertices %))))
-              (:roots w))))))
+(defn- slice-draws
+  ([w] (slice-draws w nil nil))
+  ([w placement-cursor] (slice-draws w placement-cursor nil))
+  ([w placement-cursor phys-extent]
+   (let [root (:dao.postgraphics/world w)
+         nodes (:nodes w)
+         dpi-scale (:dpi-scale placement-cursor)]
+     (letfn [(visit [id parent clip path cursor]
+               (let [{:keys [op/kind transform children shape fill opacity] :as node} (get nodes id)
+                     allowed (get slice-fields kind)
+                     fields (into #{:id :op/kind :op/meta :transform :opacity} allowed)
+                     unknown (seq (sort-by str (remove #(contains? fields %) (keys node))))
+                     model (parse-transform transform)]
+                 (when-not allowed
+                   (slice-refuse! :unsupported-ui-node node {:reference id}))
+                 (when (contains? path id)
+                   (slice-refuse! :cyclic-ui-group node {:reference id}))
+                 (when unknown
+                   (slice-refuse! :unsupported-ui-field node {:field (first unknown)}))
+                 (when-not (and model (= model (m/mat4-translation [(nth model 12) (nth model 13) 0.0])))
+                   (slice-refuse! :unsupported-ui-transform node {:transform transform}))
+                 (when-not (or (nil? opacity)
+                               (and (m/finite-number? opacity) (<= 0 opacity 1)
+                                    (or (not= :ui/group kind) (== 1 opacity))))
+                   (slice-refuse! :unsupported-ui-opacity node {:opacity opacity}))
+                 (let [model (m/mat4-mul parent model)]
+                   (case kind
+                     :meta/region [[] cursor]
+                     :ui/group
+                     (let [own (:clip node)
+                           rect (when (vector? own) (second own))
+                           {:keys [tx ty]} (m/matrix4->affine model)
+                           clip (if own
+                                  (do (when-not (and (vector? own) (= 2 (count own))
+                                                    (= :rect (first own)) (positive-rect? rect))
+                                        (slice-refuse! :unsupported-ui-clip node {:clip own}))
+                                      (when clip
+                                        (let [shifted (-> rect (update 0 + tx) (update 1 + ty))
+                                              phys-rect (if dpi-scale
+                                                          (snap-clip-rect-px shifted dpi-scale)
+                                                          shifted)]
+                                          (intersect-bounds clip phys-rect))))
+                                  clip)]
+                       (reduce (fn [[acc cur] [address child :as reference]]
+                                 (when-not (= root address)
+                                   (slice-refuse! :child-root-mismatch node {:reference reference}))
+                                 (let [[child-draws next-cur] (visit child model clip (conj path id) cur)]
+                                   [(into acc child-draws) next-cur]))
+                               [[] cursor]
+                               children))
+                     :vector/shape
+                     (do
+                       (when-not (and (vector? shape) (#{:rect :rounded-rect} (first shape))
+                                      (or (nil? fill) (vector? fill)))
+                         (slice-refuse! :unsupported-ui-paint node {:shape shape :fill fill}))
+                       (if-not cursor
+                         ;; Legacy path: preserve exact pre-cull validation before clip culling
+                         (let [result (lower-ui-node node {:model-m parent :sink slice-sink})]
+                           (when-not (= :ok (:status result))
+                             (slice-refuse! (:reason result) node (:detail result)))
+                           [(if clip
+                              (mapv (fn [pass] {:kind :solid :clip clip :vertices (:vertices pass)})
+                                    (:passes result))
+                              [])
+                            nil])
+                         (let [[matched next-cur] (consume-rect-placement
+                                                    cursor shape model true
+                                                    (get-in node [:op/meta :node-id]))
+                               snapped-bounds (when (and matched (true? (:axis-aligned? matched)))
+                                                (:px-bounds matched))
+                               collapsed? (and snapped-bounds
+                                               (or (<= (double (nth snapped-bounds 2))
+                                                       (double (nth snapped-bounds 0)))
+                                                   (<= (double (nth snapped-bounds 3))
+                                                       (double (nth snapped-bounds 1)))))
+                               result (cond
+                                        (and snapped-bounds (not collapsed?))
+                                        (let [[px0 py0 px1 py1] snapped-bounds
+                                              prect [(double px0) (double py0)
+                                                     (- (double px1) (double px0))
+                                                     (- (double py1) (double py0))]
+                                              pshape (if (= :rounded-rect (first shape))
+                                                       [:rounded-rect prect (scale-radii (nth shape 2) dpi-scale)]
+                                                       [:rect prect])]
+                                          (lower-ui-node (assoc node :shape pshape :transform nil)
+                                                         {:model-m (m/identity-mat4) :sink slice-sink}))
+
+                                        collapsed?
+                                        ;; Validate original logical shape/paint even when snapped extent collapses
+                                        (lower-ui-node node {:model-m parent :sink slice-sink})
+
+                                        :else
+                                        (lower-ui-node node
+                                                       {:model-m (m/mat4-mul (m/mat4-scale [dpi-scale dpi-scale 1.0]) parent)
+                                                        :sink slice-sink}))]
+                           (when-not (= :ok (:status result))
+                             (slice-refuse! (:reason result) node (:detail result)))
+                           [(if (and clip (not collapsed?))
+                              (mapv (fn [pass] {:kind :solid :clip clip :vertices (:vertices pass)})
+                                    (:passes result))
+                              [])
+                            next-cur])))
+                     :text/paragraph
+                     (let [[matched next-cur] (if cursor
+                                                (consume-text-placement cursor node model true)
+                                                [nil nil])
+                           vertices (paragraph-vertices node model (or opacity 1) dpi-scale matched)]
+                       [(if clip [{:kind :glyph :clip clip :vertices vertices}] []) next-cur])))))]
+       (let [[width height] (get-in w [:space :extent])
+             root-clip (if (and dpi-scale phys-extent)
+                         [0.0 0.0 (nth phys-extent 0) (nth phys-extent 1)]
+                         (if dpi-scale
+                           (let [[pw ph] (physical-target-extent width height dpi-scale nil)]
+                             [0.0 0.0 pw ph])
+                           [0 0 width height]))
+             [raw-draws _] (reduce (fn [[acc cur] id]
+                                     (let [[ds next-cur] (visit id (m/identity-mat4) root-clip #{} cur)]
+                                       [(into acc ds) next-cur]))
+                                   [[] placement-cursor]
+                                   (:roots w))]
+         (filterv #(seq (:vertices %)) raw-draws))))))
 
 
 (defn- buffer-put [id usage data]
@@ -4097,63 +4842,81 @@
   "Realize a top-left World as one composer fragment. Use programs from the
    settled static artifact. The caller supplies an attempt-local resource scope
    and retires the returned resource IDs after device settlement. A nil clear
-   color loads the preceding segment's surface contents."
-  [w {:keys [segment attempt-id format programs clear]
-      :or {clear [0 0 0 1]}}]
-  (try
-    (let [[width height :as extent] (get-in w [:space :extent])]
-      (when-not (and (= :top-left (get-in w [:space :origin]))
-                     (vector? extent) (= 2 (count extent)) (positive-rect? [0 0 width height])
-                     (#{:rgba8unorm-srgb :bgra8unorm-srgb} format))
-        (slice-refuse! :unsupported-ui-target nil {:space (:space w) :format format}))
-      (when-not (and (some? segment) (word/pair? attempt-id)
-                     (= [:draw2d/solid :draw2d/glyph] (mapv :dao.nao.wgpu/id programs)))
-        (slice-refuse! :missing-ui-artifact nil {:attempt-id attempt-id}))
-      (let [draws (slice-draws w)
-            glyph? (boolean (some #(= :glyph (:kind %)) draws))
-            scope (conj attempt-id (jing/segment-key segment))
-            atlas-id (into [:draw2d/atlas] scope)
-            transform (m/mat4 (/ 2.0 width) 0 0 0
-                              0 (/ -2.0 height) 0 0
-                              0 0 1 0
-                              -1 1 0 1)
-            {:keys [setup ops]}
-            (reduce (fn [acc [i {:keys [kind clip vertices]}]]
-                      (let [v-id (conj (into [:draw2d/vertices] scope) i)
-                            p-id (conj (into [:draw2d/parameters] scope) i)
-                            params (m/pack-f32-bytes (concat transform (repeat 16 0)
-                                                            [0 0 1 0] (repeat 4 0) clip (repeat 4 0)))
-                            glyph? (= :glyph kind)]
-                        (-> acc
-                            (update :setup conj
-                                    (buffer-put v-id :vertex (m/pack-f32-bytes (mapcat identity vertices)))
-                                    (buffer-put p-id :uniform params))
-                            (update :ops conj
-                                    {:program (if glyph? :draw2d/glyph :draw2d/solid)
-                                     :entry {:vertex "vs_main" :fragment (if glyph? "fs_glyph" "fs_fill")}
-                                     :state {:topology :triangle-list :cull :none
-                                             :targets [{:format format
-                                                        :blend {:color premultiplied-over :alpha premultiplied-over}}]}
-                                     :vertices {0 {:resource v-id}}
-                                     :bind (cond-> {[0 0] {:resource p-id}}
-                                             glyph? (assoc [1 0] {:resource atlas-id}
-                                                           [1 1] {:sampler {:min :linear :mag :linear}}))
-                                     :dao.nao.wgpu/stencil-reference 0
-                                     :draw {:count (count vertices)}}))))
-                    {:setup (cond-> [] glyph? (conj (atlas-put atlas-id))) :ops []}
-                    (map-indexed vector draws))]
-        {:status :ok
-         :resources (mapv :dao.nao.wgpu/id setup)
-         :fragment {:segment segment
-                    :setup (into (if glyph? programs [(first programs)]) setup)
-                    :steps [{:kind :render :colors [(cond-> {:target :surface :load (if clear :clear :load) :store :store}
-                                                        clear (assoc :clear clear))]
-                             :ops ops}]}}))
-    (catch #?(:cljd Object :jolt Exception :cljs :default :clj Exception) e
-      (let [{:keys [reason node-id op/kind evidence]} (ex-data e)
-            reason (or reason :invalid-ui-fragment)]
-        {:status :refused :reason reason
-         :diagnostics [(profile/diagnostic :lowering (:dao.postgraphics/world w)
-                                           (if node-id [:nodes node-id] [:space])
-                                           (or kind :draw2d/slice) reason
-                                           (or evidence {:message (ex-message e)}))]}))))
+   color loads the preceding segment's surface contents.
+
+   Optionally accepts `:physical-placements` in `opts` (or a `{:world w
+   :physical-placements pp}` compile result as the first argument) and optional
+   integer `:target-extent [fb-w fb-h]` to emit axis-aligned rectangles and text
+   baselines at pre-snapped physical pixel coordinates while leaving the Layer 1
+   World strictly logical. Malformed, extreme, or mismatched `:physical-placements`
+   degrade safely without throwing."
+  [w-or-compiled {:keys [segment attempt-id format programs clear physical-placements target-extent]
+                  :or {clear [0 0 0 1]}}]
+  (let [bundle? (and (map? w-or-compiled) (scoped-world-map? (:world w-or-compiled)))
+        w (if bundle? (:world w-or-compiled) w-or-compiled)
+        raw-pp (if (some? physical-placements)
+                 physical-placements
+                 (when bundle? (:physical-placements w-or-compiled)))
+        raw-cursor (normalize-physical-placements raw-pp)]
+    (try
+      (let [[width height :as extent] (get-in w [:space :extent])]
+        (when-not (and (= :top-left (get-in w [:space :origin]))
+                       (vector? extent) (= 2 (count extent)) (positive-rect? [0 0 width height])
+                       (#{:rgba8unorm-srgb :bgra8unorm-srgb} format))
+          (slice-refuse! :unsupported-ui-target nil {:space (:space w) :format format}))
+        (when-not (and (some? segment) (word/pair? attempt-id)
+                       (= [:draw2d/solid :draw2d/glyph] (mapv :dao.nao.wgpu/id programs)))
+          (slice-refuse! :missing-ui-artifact nil {:attempt-id attempt-id}))
+        (let [phys-extent (when raw-cursor
+                            (physical-target-extent width height (:dpi-scale raw-cursor) target-extent))
+              placement-cursor (when phys-extent raw-cursor)
+              draws (slice-draws w placement-cursor phys-extent)
+              glyph? (boolean (some #(= :glyph (:kind %)) draws))
+              scope (conj attempt-id (jing/segment-key segment))
+              atlas-id (into [:draw2d/atlas] scope)
+              phys-width (if phys-extent (nth phys-extent 0) width)
+              phys-height (if phys-extent (nth phys-extent 1) height)
+              transform (m/mat4 (/ 2.0 phys-width) 0 0 0
+                                0 (/ -2.0 phys-height) 0 0
+                                0 0 1 0
+                                -1 1 0 1)
+              {:keys [setup ops]}
+              (reduce (fn [acc [i {:keys [kind clip vertices]}]]
+                        (let [v-id (conj (into [:draw2d/vertices] scope) i)
+                              p-id (conj (into [:draw2d/parameters] scope) i)
+                              params (m/pack-f32-bytes (concat transform (repeat 16 0)
+                                                              [0 0 1 0] (repeat 4 0) clip (repeat 4 0)))
+                              glyph? (= :glyph kind)]
+                          (-> acc
+                              (update :setup conj
+                                      (buffer-put v-id :vertex (m/pack-f32-bytes (mapcat identity vertices)))
+                                      (buffer-put p-id :uniform params))
+                              (update :ops conj
+                                      {:program (if glyph? :draw2d/glyph :draw2d/solid)
+                                       :entry {:vertex "vs_main" :fragment (if glyph? "fs_glyph" "fs_fill")}
+                                       :state {:topology :triangle-list :cull :none
+                                               :targets [{:format format
+                                                          :blend {:color premultiplied-over :alpha premultiplied-over}}]}
+                                       :vertices {0 {:resource v-id}}
+                                       :bind (cond-> {[0 0] {:resource p-id}}
+                                               glyph? (assoc [1 0] {:resource atlas-id}
+                                                             [1 1] {:sampler {:min :linear :mag :linear}}))
+                                       :dao.nao.wgpu/stencil-reference 0
+                                       :draw {:count (count vertices)}}))))
+                      {:setup (cond-> [] glyph? (conj (atlas-put atlas-id))) :ops []}
+                      (map-indexed vector draws))]
+          {:status :ok
+           :resources (mapv :dao.nao.wgpu/id setup)
+           :fragment {:segment segment
+                      :setup (into (if glyph? programs [(first programs)]) setup)
+                      :steps [{:kind :render :colors [(cond-> {:target :surface :load (if clear :clear :load) :store :store}
+                                                          clear (assoc :clear clear))]
+                               :ops ops}]}}))
+      (catch #?(:cljd Object :jolt Exception :cljs :default :clj Exception) e
+        (let [{:keys [reason node-id op/kind evidence]} (ex-data e)
+              reason (or reason :invalid-ui-fragment)]
+          {:status :refused :reason reason
+           :diagnostics [(profile/diagnostic :lowering (:dao.postgraphics/world w)
+                                             (if node-id [:nodes node-id] [:space])
+                                             (or kind :draw2d/slice) reason
+                                             (or evidence {:message (ex-message e)}))]})))))
