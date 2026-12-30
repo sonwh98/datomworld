@@ -81,6 +81,11 @@
               "yang.stage" "yang.tails" "yang.io" "yang.core"]
    :layer 3}
 
+  ;; Pure .cljc EDN-to-WGSL compiler (docs/design/yang.postgraphics.wgsl.md)
+  {:name "yang.wgsl"
+   :prefixes ["yang.wgsl"]
+   :layer 3}
+
   ;; postgraphics v11 Wave C target branch (docs/design/dao.postgraphics.v11.md §5)
   {:name "yang.postgraphics"
    :prefixes ["yang.postgraphics"]
