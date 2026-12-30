@@ -1,8 +1,8 @@
 (ns dao.star.dual-peer-test
-  (:require #?(:cljd [cljd.test :refer [deftest is testing]]
-               :jolt [clojure.test :refer [deftest is testing]]
-               :cljs [cljs.test :refer-macros [deftest is testing]]
-               :clj [clojure.test :refer [deftest is testing]])
+  (:require #?(:cljd [cljd.test :refer [deftest is]]
+               :jolt [clojure.test :refer [deftest is]]
+               :cljs [cljs.test :refer-macros [deftest is]]
+               :clj [clojure.test :refer [deftest is]])
             [clojure.string :as str]
             [dao.star.dual-peer :as dual]
             [dao.star.ui :as ui]
@@ -68,6 +68,7 @@
         html (get-in renamed [:peers :html])
         initial-ui (stream/next (:output renamed)
                                 (:dao.stream/cursor (stream/cursor (:output renamed) :dao.stream/oldest)))]
+    (is (= [0.16 0.26 0.38 1] (get-in booted [:snapshot :dao.gui/theme :palette :primary])))
     (is (= :next (get-in booted [:machine :wait-set 0 :reason])))
     (is (= (:snapshot booted) (get-in initial-ui [:dao.stream/value :dao.star/ui])))
     (is (= [0 1 2 3] (mapv #(get-in % [:snapshot :dao.gui/tx])
