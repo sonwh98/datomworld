@@ -5,6 +5,7 @@
                :clj [clojure.test :refer [deftest is testing]])
             [clojure.string :as str]
             [dao.gui.layout :as layout]
+            [dao.gui.layout.pixel-grid :as pixel-grid]
             [dao.postgraphics.geometry :as geometry]
             [dao.postgraphics.profile :as profile]
             [dao.postgraphics.world :as world]
@@ -144,24 +145,24 @@
       (is (approx= 0.0 (:y icon-draw)))
       (is (approx= 16.0 (+ (:y text-draw) 12.333333)))))
 
-    (testing "Rule 1 declared leading distribution adds above and below baseline"
-      (let [m-even (layout/text-box-metrics {:width 50 :ascent 12 :descent 3 :leading 4})
-            m-split (layout/text-box-metrics {:width 50 :ascent 12 :descent 3
-                                              :leading-top 1 :leading-bottom 3})]
-        (is (= {:width 50.0 :ascent 14.0 :depth 5.0 :height 19.0} m-even))
-        (is (= {:width 50.0 :ascent 13.0 :depth 6.0 :height 19.0} m-split))))
+  (testing "Rule 1 declared leading distribution adds above and below baseline"
+    (let [m-even (layout/text-box-metrics {:width 50 :ascent 12 :descent 3 :leading 4})
+          m-split (layout/text-box-metrics {:width 50 :ascent 12 :descent 3
+                                            :leading-top 1 :leading-bottom 3})]
+      (is (= {:width 50.0 :ascent 14.0 :depth 5.0 :height 19.0} m-even))
+      (is (= {:width 50.0 :ascent 13.0 :depth 6.0 :height 19.0} m-split))))
 
-    (testing "plain :text honors pinned :ascent and :descent even when raw :height differs"
-      (let [caps-pair {:measure-text (fn [_] {:width 40 :height 30 :ascent 12 :descent 3})}
-            caps-lead {:measure-text (fn [_] {:width 40 :height 30 :ascent 12 :descent 3 :leading 4})}
-            res-pair (gui/measure-layout [:text {:value "Pinned"}] nil {} caps-pair)
-            res-lead (gui/measure-layout [:text {:value "Pinned"}] nil {} caps-lead)]
-        (is (approx= 12.0 (:ascent res-pair)))
-        (is (approx= 3.0 (:depth res-pair)))
-        (is (approx= 15.0 (:height res-pair)))
-        (is (approx= 14.0 (:ascent res-lead)))
-        (is (approx= 5.0 (:depth res-lead)))
-        (is (approx= 19.0 (:height res-lead))))))
+  (testing "plain :text honors pinned :ascent and :descent even when raw :height differs"
+    (let [caps-pair {:measure-text (fn [_] {:width 40 :height 30 :ascent 12 :descent 3})}
+          caps-lead {:measure-text (fn [_] {:width 40 :height 30 :ascent 12 :descent 3 :leading 4})}
+          res-pair (gui/measure-layout [:text {:value "Pinned"}] nil {} caps-pair)
+          res-lead (gui/measure-layout [:text {:value "Pinned"}] nil {} caps-lead)]
+      (is (approx= 12.0 (:ascent res-pair)))
+      (is (approx= 3.0 (:depth res-pair)))
+      (is (approx= 15.0 (:height res-pair)))
+      (is (approx= 14.0 (:ascent res-lead)))
+      (is (approx= 5.0 (:depth res-lead)))
+      (is (approx= 19.0 (:height res-lead))))))
 
 
 (deftest baseline-nested-padding-and-buttons-rule-3
@@ -321,8 +322,9 @@
                                :ascent 16.0 :descent 4.0 :cap-height 10.0})
               :shape-text (wrapped-shaper {:char-width 8.0 :ascent 16.0
                                            :descent 4.0 :leading 2.0 :cap-height 10.0})}]
-    (testing "cap-height-center-offset formula places cap-top and baseline equidistant from edges"
-      (let [y (layout/cap-height-center-offset 32.0 16.0 10.0)
+    (testing "cap-height optical centering through cross-align-offset places cap-top and baseline equidistant from edges"
+      (let [y (layout/cross-align-offset :optical-center 32.0
+                                         {:height 20.0 :ascent 16.0 :cap-height 10.0} {})
             cap-top (+ y (- 16.0 10.0))
             baseline (+ y 16.0)]
         (is (approx= 5.0 y))
@@ -400,7 +402,10 @@
               td (first (draw-positions (:flow btn)))]
           ;; Typographic fallback center: (32 - 20)/2 = 6.0
           (is (approx= 6.0 (:y td)) (str "bad-cap=" bad-cap))
-          (is (approx= 6.0 (layout/cap-height-center-offset 32.0 16.0 bad-cap 20.0))))))
+          (is (approx= 6.0 (layout/cross-align-offset :optical-center 32.0
+                                                      {:height 20.0 :ascent 16.0 :cap-height bad-cap}
+                                                      {}))
+              (str "bad-cap=" bad-cap)))))
 
     (testing "button with both :alignment :center and :cross-align :baseline prioritizes baseline"
       (let [btn (gui/measure-layout
@@ -449,30 +454,38 @@
               [k expected-px] [[1 0] [3 2] [5 2] [7 4] [9 4]
                                [-1 0] [-3 -2] [-5 -2] [-7 -4] [-9 -4]]]
         (let [coord (/ (* (double k) 0.5) (double s))
-              px (layout/snap-pixels coord s)
-              snapped (layout/snap-coord coord s)]
+              ;; A zero-extent single-point entry exposes snap-pixels
+              ;; (:px-bounds) and snap-coord (:x :y) semantics through
+              ;; snap-device-geometry.
+              [snapped] (pixel-grid/snap-device-geometry
+                          [{:id k :x coord :y 0.0 :width 0.0 :height 0.0}] s)
+              [px py px-end _] (:px-bounds snapped)]
           (is (= expected-px px)
               (str "scale=" s " k=" k " coord=" coord))
-          (is (approx= (/ (double expected-px) (double s)) snapped 1e-12)))))
+          (is (= expected-px px-end))
+          (is (= 0 py))
+          (is (approx= (/ (double expected-px) (double s)) (:x snapped) 1e-12)))))
 
     (testing "adjacent spans [0.1, 0.1 + 4.3] and [4.4, ...] share exact physical edge at 1.25x (zero 1px seam)"
-      (let [a (layout/snap-edge-span 0.1 4.3 1.25)
-            b (layout/snap-edge-span 4.4 2.0 1.25)]
-        (is (= 6 (:px-end a)))
-        (is (= 6 (:px-start b)))
-        (is (= (:px-end a) (:px-start b)))
-        (is (approx= (:end a) (:offset b) 1e-12))))
+      (let [[a b] (pixel-grid/snap-device-geometry
+                    [{:id 0 :x 0.1 :y 0.0 :width 4.3 :height 2.0}
+                     {:id 1 :x 4.4 :y 0.0 :width 2.0 :height 2.0}]
+                    1.25)]
+        (is (= 6 (nth (:px-bounds a) 2)))
+        (is (= 6 (nth (:px-bounds b) 0)))
+        (is (= (nth (:px-bounds a) 2) (nth (:px-bounds b) 0)))
+        (is (approx= (+ (:x a) (:width a)) (:x b) 1e-12))))
 
     (testing "adjacent elements share exact snapped boundaries with zero 1px gaps or overlaps"
       (doseq [s scales]
         (let [;; Compose a row of 7 adjacent fractional-width panels (thirds, decimals & sevenths)
               logical-widths [0.1 4.3 33.333333 33.333334 14.285714 1.0 10.5]
-              xs (vec (reductions layout/add-coord 0.0 logical-widths))
+              xs (vec (reductions pixel-grid/add-coord 0.0 logical-widths))
               logical-entries (mapv (fn [i w]
                                       {:id i :x (nth xs i) :y 10.333333
                                        :width w :height 21.666667 :ascent 15.333333})
                                     (range (count logical-widths)) logical-widths)
-              snapped (layout/snap-device-geometry logical-entries s)]
+              snapped (pixel-grid/snap-device-geometry logical-entries s)]
           ;; Every panel's right physical pixel equals the next panel's left physical pixel
           (doseq [i (range (dec (count snapped)))]
             (let [a (nth snapped i)
@@ -492,11 +505,16 @@
 
     (testing "snap-rect preserves shared 2D edges in a grid across all 7 scales"
       (doseq [s scales]
-        (let [r00 (layout/snap-rect [0.1 0.1 4.3 7.5] s)
-              r10 (layout/snap-rect [4.4 0.1 10.333334 7.5] s)
-              r01 (layout/snap-rect [0.1 7.6 4.3 7.5] s)]
-          (is (approx= (+ (nth r00 0) (nth r00 2)) (nth r10 0) 1e-12))
-          (is (approx= (+ (nth r00 1) (nth r00 3)) (nth r01 1) 1e-12)))))
+        (let [[r00 r10 r01] (pixel-grid/snap-device-geometry
+                              [{:id :r00 :x 0.1 :y 0.1 :width 4.3 :height 7.5}
+                               {:id :r10 :x 4.4 :y 0.1 :width 10.333334 :height 7.5}
+                               {:id :r01 :x 0.1 :y 7.6 :width 4.3 :height 7.5}]
+                              s)
+              [_ _ r00-right r00-bottom] (:px-bounds r00)]
+          (is (= r00-right (nth (:px-bounds r10) 0)) (str "x seam at scale " s))
+          (is (= r00-bottom (nth (:px-bounds r01) 1)) (str "y seam at scale " s))
+          (is (approx= (+ (:x r00) (:width r00)) (:x r10) 1e-12))
+          (is (approx= (+ (:y r00) (:height r00)) (:y r01) 1e-12)))))
 
     (testing "production physical placement caller composes nested translations, text baselines, and excludes rotated/path-positioned text across all 7 scales"
       (let [caps {:measure-text (fn [{:keys [text/value]}]
@@ -547,7 +565,7 @@
 
     (testing "non-axis-aligned entries are left unsnapped and logical inputs are untouched"
       (let [entry {:x 1.333333 :y 2.666667 :width 10.5 :height 5.5 :axis-aligned? false}
-            res (first (layout/snap-device-geometry [entry] 1.5))]
+            res (first (pixel-grid/snap-device-geometry [entry] 1.5))]
         (is (= entry res))))))
 
 
@@ -810,7 +828,7 @@
             rigid [:rect {:width 40 :height 10 :flex {:shrink 0}}]]
         (doseq [a aligns]
           ;; Empty (0 items)
-          (let [empty-res (gui/measure-layout [:gui/row {:width 100 :main-align a} ] nil {} {})]
+          (let [empty-res (gui/measure-layout [:gui/row {:width 100 :main-align a}] nil {} {})]
             (is (= [] (draw-positions (:flow empty-res))))
             (is (approx= 100.0 (:width empty-res))))
           ;; Overflow (negative slack: 40 + gap 10 + 40 = 90 > 60) preserves rigid gap!
@@ -1024,7 +1042,7 @@
           caps {:measure-text (fn [{:keys [text/value]}]
                                 {:width (* (count value) 5.0) :ascent 12.0 :descent 3.0})
                 :shape-text (wrapped-shaper {:char-width 5.0})}
-          props {:text "Hello"} ;; 5 chars * 5.0 = 25.0 intrinsic width
+          props {:text "Hello"} ; 5 chars * 5.0 = 25.0 intrinsic width
           node [memo-rich (assoc props :gui/memo-key [::fixed-to-auto props nil nil caps])]
           fixed-tree [:gui/grid {:columns [[:px 10] [:px 10]] :gap 4}
                       node [:rect {:width 10 :height 10}]]

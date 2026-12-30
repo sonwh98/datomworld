@@ -9,6 +9,7 @@
     [dao.gui.event.policies :as policies]
     [dao.gui.event.policy :as policy]
     [dao.gui.layout :as layout]
+    [dao.gui.layout.pixel-grid :as pixel-grid]
     [dao.gui.text :as text]
     [dao.postgraphics.math :as pg]
     [dao.postgraphics.profile :as pgp]
@@ -3725,8 +3726,8 @@
                 [tx ty] (or translate [0.0 0.0])
                 translate-only? (and (nil? scale) (nil? rotate) (nil? matrix))
                 next-aligned? (and aligned? translate-only?)
-                next-x (if (:absolute? op) (double tx) (layout/add-coord x tx))
-                next-y (if (:absolute? op) (double ty) (layout/add-coord y ty))]
+                next-x (if (:absolute? op) (double tx) (pixel-grid/add-coord x tx))
+                next-y (if (:absolute? op) (double ty) (pixel-grid/add-coord y ty))]
             [(conj stack {:x next-x :y next-y :aligned? next-aligned?}) acc])
 
           :transform/pop
@@ -3737,8 +3738,8 @@
             (let [{:keys [x y aligned?]} (peek stack)
                   [rx ry rw rh] rect
                   entry (cond-> {:kind kind
-                                 :x (layout/add-coord x rx)
-                                 :y (layout/add-coord y ry)
+                                 :x (pixel-grid/add-coord x rx)
+                                 :y (pixel-grid/add-coord y ry)
                                  :width (double rw)
                                  :height (double rh)
                                  :axis-aligned? aligned?}
@@ -3758,8 +3759,8 @@
                                  (nil? (:transform op))
                                  (nil? (:skew op)))
                 entry (cond-> {:kind kind
-                               :x (layout/add-coord x px)
-                               :y (layout/add-coord y py)
+                               :x (pixel-grid/add-coord x px)
+                               :y (pixel-grid/add-coord y py)
                                :width (double (or (:width metrics) 0.0))
                                :height (double (or (:height metrics) 0.0))
                                :axis-aligned? op-aligned?}
@@ -3779,8 +3780,8 @@
   derivation: never mutates logical measurements or Stage 2 / Layer 1 World."
   [layout-result dpi-scale]
   {:dpi-scale (double dpi-scale)
-   :flow (layout/snap-device-geometry (compose-device-entries (:flow layout-result)) dpi-scale)
-   :overlay (layout/snap-device-geometry (compose-device-entries (:overlay layout-result)) dpi-scale)})
+   :flow (pixel-grid/snap-device-geometry (compose-device-entries (:flow layout-result)) dpi-scale)
+   :overlay (pixel-grid/snap-device-geometry (compose-device-entries (:overlay layout-result)) dpi-scale)})
 
 
 (defn measure-layout

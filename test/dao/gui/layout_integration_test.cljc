@@ -11,6 +11,7 @@
             [dao.stream.base64 :as base64]
             [dao.gui.layout :as layout]
             [dao.gui.layout.index :as index]
+            [dao.gui.layout.viewport :as viewport]
             [yang.gui :as gui]
             [yang.html :as html]
             [yang.postgraphics.wgpu :as wgpu]
@@ -181,12 +182,12 @@
             opts {:row-spacing 2.0}
             l-idx (layout/build-index extents opts)
             i-idx (index/build-index extents opts)]
-        (is (layout/extent-index? l-idx))
+        (is (viewport/extent-index? l-idx))
         (is (= i-idx l-idx))
-        (is (= (index/total-extent i-idx) (layout/total-extent l-idx)))
+        (is (= (index/total-extent i-idx) (viewport/total-extent l-idx)))
 
         (doseq [row [0 1 31 32 511 512 (quot n 2) (- n 2) (dec n) n]]
-          (is (= (index/row->offset i-idx row) (layout/offset-of l-idx row))))
+          (is (= (index/row->offset i-idx row) (viewport/offset-of l-idx row))))
 
         (let [l-upd (-> l-idx
                         (layout/update-extent 3 72.5)
@@ -197,20 +198,20 @@
                         (index/update-extent (quot n 4) 11.25)
                         (index/update-extent (- n 5) 95.0))
               anchor-row (quot n 2)
-              old-scroll (+ (layout/offset-of l-idx anchor-row) 6.5)
+              old-scroll (+ (viewport/offset-of l-idx anchor-row) 6.5)
               row-ids {:anchor anchor-row}]
           (is (= i-upd l-upd))
-          (is (= (index/total-extent i-upd) (layout/total-extent l-upd)))
+          (is (= (index/total-extent i-upd) (viewport/total-extent l-upd)))
           (is (= (index/preserve-anchor i-idx i-upd old-scroll :anchor row-ids)
-                 (layout/preserve-anchor l-idx l-upd old-scroll :anchor row-ids)))
+                 (viewport/preserve-anchor l-idx l-upd old-scroll :anchor row-ids)))
 
-          (let [corrected (layout/preserve-anchor l-idx l-upd old-scroll :anchor row-ids)
-                at-new (layout/index-at-offset l-upd corrected)]
+          (let [corrected (viewport/preserve-anchor l-idx l-upd old-scroll :anchor row-ids)
+                at-new (viewport/index-at-offset l-upd corrected)]
             (is (= anchor-row (:row at-new)))
             (is (approx= 6.5 (:intra-offset at-new) 1.0e-6)))
 
-          (doseq [scroll-off [0.0 250.0 (layout/offset-of l-upd (quot n 2))
-                              (- (layout/total-extent l-upd) 300.0)]]
+          (doseq [scroll-off [0.0 250.0 (viewport/offset-of l-upd (quot n 2))
+                              (- (viewport/total-extent l-upd) 300.0)]]
             (let [expected (index/window i-upd scroll-off 480.0 4)
                   w4 (layout/window l-upd scroll-off 480.0 4)
                   w5 (layout/window n l-upd scroll-off 480.0 4)]
@@ -231,7 +232,7 @@
           w-zero-h (layout/window 2 idx 0.0 0.0 1)
           ;; Offset at total extent -> :start 2 (row count)
           w-at-end (layout/window 2 idx 2.0 1.0 1)]
-      (is (= 1 (:row (layout/index-at-offset idx 0.9999998))))
+      (is (= 1 (:row (viewport/index-at-offset idx 0.9999998))))
       (is (= 1 (:start w-rounded)))
       (is (= 0 (:start w-zero-h)))
       (is (empty? (:indices w-zero-h)))
@@ -880,7 +881,7 @@
           (let [extents (mapv row-extent (range 1000))
                 idx0 (layout/build-index extents {:row-spacing 1.5})
                 idx1 (layout/update-extent idx0 42 55.25)
-                scroll (layout/preserve-anchor idx0 idx1 12000.0 :row-500 {:row-500 500})
+                scroll (viewport/preserve-anchor idx0 idx1 12000.0 :row-500 {:row-500 500})
                 win (layout/window idx1 scroll 360.0 3)
                 compiled (gui/compile tree nil {} caps nil {:dpi-scale s})
                 frag (wgpu/lower-ui-fragment compiled frag-opts)]
@@ -997,8 +998,8 @@
                             [[10 20] :not-a-map]
                             [[10 20] {:row-spacing -1}]]]
       (let [res (layout/build-index extents opts)]
-        (is (layout/extent-index? res))
-        (is (= 0.0 (layout/total-extent res)))
+        (is (viewport/extent-index? res))
+        (is (= 0.0 (viewport/total-extent res)))
         (is (seq (:diagnostics res))))))
 
   (testing "malformed uniform :capacity 0, non-integer :rows, negative totals, and corrupt deep nodes never OOM/loop/throw (Finding #1 / R3 Item 1)"
@@ -1014,18 +1015,18 @@
                       :capacity 512 :spacing 0 :estimated? false}
           bad-map {:root :corrupt}]
       ;; Header-invalid indexes rejected immediately by extent-index? without ClassCastException
-      (is (not (layout/extent-index? cap-zero)))
-      (is (not (layout/extent-index? bad-rows)))
-      (is (not (layout/extent-index? neg-total)))
-      (is (not (layout/extent-index? bad-map)))
+      (is (not (viewport/extent-index? cap-zero)))
+      (is (not (viewport/extent-index? bad-rows)))
+      (is (not (viewport/extent-index? neg-total)))
+      (is (not (viewport/extent-index? bad-map)))
       ;; Never enters infinite loop in uniform-children on :capacity 0 or throws on :rows :bad
       (is (seq (:diagnostics (layout/update-extent cap-zero 0 25.0))))
       (is (seq (:diagnostics (layout/update-extent bad-rows 0 25.0))))
       ;; Never reports negative total
-      (is (= 0.0 (layout/total-extent neg-total)))
-      (is (= 0.0 (layout/total-extent bad-rows)))
-      (is (nil? (layout/offset-of bad-rows 0)))
-      (is (nil? (layout/index-at-offset bad-rows 0.0)))
+      (is (= 0.0 (viewport/total-extent neg-total)))
+      (is (= 0.0 (viewport/total-extent bad-rows)))
+      (is (nil? (viewport/offset-of bad-rows 0)))
+      (is (nil? (viewport/index-at-offset bad-rows 0.0)))
       ;; Both 4-arity and 5-arity window route malformed maps to documented fallback without throwing
       (doseq [malformed [cap-zero bad-rows neg-total bad-map]]
         (let [w4 (layout/window malformed 0 100 2)
@@ -1037,8 +1038,8 @@
           (is (seq (:diagnostics w5)))))
       ;; Corrupt deep branch child caught by path validation before index delegation
       (is (= bad-branch (layout/update-extent bad-branch 0 25.0)))
-      (is (nil? (layout/offset-of bad-branch 0)))
-      (is (nil? (layout/index-at-offset bad-branch 1.0)))
+      (is (nil? (viewport/offset-of bad-branch 0)))
+      (is (nil? (viewport/index-at-offset bad-branch 1.0)))
       (let [w-deep (layout/window bad-branch 0 10 1)]
         (is (empty? (:rows w-deep)))
         (is (seq (:diagnostics w-deep))))))
@@ -1046,19 +1047,19 @@
   (testing "query and update functions degrade safely on invalid args"
     (let [valid (layout/build-index [10 20 30])
           bad-idx {:root :corrupt}]
-      (is (= 0.0 (layout/total-extent nil)))
-      (is (= 0.0 (layout/total-extent bad-idx)))
-      (is (nil? (layout/offset-of nil 0)))
-      (is (nil? (layout/offset-of valid -1)))
-      (is (nil? (layout/offset-of valid 99)))
-      (is (nil? (layout/index-at-offset nil 5)))
-      (is (nil? (layout/index-at-offset valid ##NaN)))
+      (is (= 0.0 (viewport/total-extent nil)))
+      (is (= 0.0 (viewport/total-extent bad-idx)))
+      (is (nil? (viewport/offset-of nil 0)))
+      (is (nil? (viewport/offset-of valid -1)))
+      (is (nil? (viewport/offset-of valid 99)))
+      (is (nil? (viewport/index-at-offset nil 5)))
+      (is (nil? (viewport/index-at-offset valid ##NaN)))
       (is (= valid (layout/update-extent valid -1 15)))
       (is (= valid (layout/update-extent valid 99 15)))
       (is (= valid (layout/update-extent valid 0 -5)))
       (is (= valid (layout/update-extent valid 0 ##NaN)))
-      (is (= 0.0 (layout/preserve-anchor bad-idx valid 10 :a {:a 0})))
-      (is (= 0.0 (layout/preserve-anchor valid valid ##NaN :a {:a 0})))
+      (is (= 0.0 (viewport/preserve-anchor bad-idx valid 10 :a {:a 0})))
+      (is (= 0.0 (viewport/preserve-anchor valid valid ##NaN :a {:a 0})))
       (let [w-bad-overscan (layout/window valid 0 100 -1)
             w-bad-offset (layout/window valid ##NaN 100 2)]
         (is (empty? (:rows w-bad-overscan)))
