@@ -1,6 +1,6 @@
 (ns yang.postgraphics.surface-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
+            [clojure.test :refer [deftest is]]
             [dao.host.bytes :as bytes]
             [dao.nao.wgpu.command :as command]
             [dao.postgraphics.math :as math]
@@ -80,9 +80,9 @@
                (assoc-in tree [1 :on-tap] identity)
                (conj tree [identity])]]
     (is (= :host-function (reason (gui/compile bad nil nil {})))))
-  #?(:cljd nil :jolt nil :cljs nil
-     :clj (is (= :host-function
-                 (reason (gui/compile (assoc-in tree [1 :surface/data :nested] #'identity) nil nil {})))))
+  #?@(:cljd [] :jolt [] :cljs []
+      :clj [(is (= :host-function
+                   (reason (gui/compile (assoc-in tree [1 :surface/data :nested] #'identity) nil nil {}))))])
   (let [bad (update tree 1 assoc :pixels nil :css nil)
         d (:diagnostics (gui/compile bad nil nil {}))]
     (is (= [:css :pixels] (get-in d [0 :keys])))

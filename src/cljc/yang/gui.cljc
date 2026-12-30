@@ -2247,15 +2247,26 @@
 
 (def ^:private surface-realization-keys
   #{:pixels :rgba :pixel-buffer :encoding :filter :dirty-rects
-    :wgsl :wgsl-source :shader :shader-source :resource/id :gpu/resource
-    :html :css :css-selector :dom/node :foreign/id :foreign/surface :attachment/generation})
+    :wgsl :wgsl-source :wgsl-edn :wgsl/module
+    :shader :shader-source :binding :group :uniform :storage
+    :workgroup-size :resource/id :gpu/resource :gpu/handle
+    :msdf :atlas :halo
+    :html :css :css-selector :dom/node
+    :foreign/id :foreign/surface :attachment/generation})
+
+
+(defn- wgsl-module-form?
+  [x]
+  (and (vector? x) (seq x) (= :wgsl/module (first x))))
 
 
 (defn- surface-metadata
   [attrs children]
   (let [authored (tree-seq coll? seq [attrs children])
-        forbidden (into #{} (comp (filter map?) (mapcat keys) (filter surface-realization-keys))
-                        authored)
+        forbidden-keys (into #{} (comp (filter map?) (mapcat keys) (filter surface-realization-keys))
+                             authored)
+        forbidden (cond-> forbidden-keys
+                    (some wgsl-module-form? authored) (conj :wgsl/module))
         reason (cond
                  (seq forbidden) :realization-keys
                  (some #(and (ifn? %) (not (or (coll? %) (keyword? %) (symbol? %)))) authored)
