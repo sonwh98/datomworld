@@ -1,0 +1,30 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+R2 complete — all 3 Codex findings fixed and all lanes green on the re-verified tree.
+
+## Fix 1 (MAJOR) — dead demoted helpers
+
+- **Adapter wired**: `handle-request`'s adapter route now serves `(adapter-script)` instead of reading `adapter-script-source` directly (`body (if (= :head method) "" (adapter-script))`) — identical value, helper is live, `:head` empty-body behavior preserved.
+- **Deleted** the three uncalled `defn-` helpers — `lease-past-bound?`, `end-session`, `apply-ui-snapshot` — after confirming zero callers anywhere in `src/` or `test/` (the only other grep hits were unrelated namespaces' `frontend-session` / `append-session-event!`). Deletion is behavior-neutral: no staying code referenced them; `normalize-tick-reading` and `ingress/ended-fact`'s remaining users are unaffected (`ended-fact` stays part of ingress's mandated 10-defn export).
+- **Docstrings retargeted**: `init-session`'s `:require-append-ack?` line and `preview-ui-snapshot`'s "authoritative path" list now direct callers to `stage-ui-snapshot` / `ack-fact-append`; the test's `testing` string updated to match.
+
+## Fix 2 (MINOR-1) — unused arities
+
+- `render-snapshot`: only the **3-arity** remains (its only caller, `ack-fact-append`, is 3-arg; the 1/2-arity dispatch block deleted).
+- `lease-holding?` and `flush-staged-subscriptions`: only the **2-arity** remains (all seven/two call sites verified 2-arg).
+
+## Fix 3 (MINOR-2) — tightened shape test
+
+- **Exact public export sets**, not counts: asserted twice — at source level (docstring- and `^:private`-aware `def`/`defn` walker) and against each **loaded namespace via `ns-publics`** — including `default-max-body-bytes` (request), `empty-facts-index` (ingress), and router's three public defs (`default-adapter-script-url`, `default-csp-header`, `adapter-script-source`) alongside the 16/9/10 defns.
+- **Requires across reader branches**: collected from all four `:cljd`/`:jolt`/`:cljs`/`:clj` branches per file (request's union correctly includes both `clojure.edn` and `cljs.reader`), with bare-symbol specs handled alongside `[lib :as alias]` vectors.
+
+Two bugs my own test caught during this work, both fixed: `^:private` reads as **metadata on the name symbol**, so privacy must be checked with `(:private (meta nm))` (the old string-prefix check silently classified `max-json-depth`, `true-cps`, `hex-digits`, etc. as public); and the per-branch require filter must run over `(first forms)` — the ns form — not the forms vector.
+
+## Verification (foreground, fresh builds)
+
+| Lane | Result |
+|---|---|
+| JVM `clojure -M:test -n yang.html.router-test -n dao.star.dual-peer-test` | **17 tests / 419 assertions, 0 failures, 0 errors** |
+| CLJS/Node (rebuilt via `bb src/dev/affected.clj --lane cljs --changed …`, exit 0; then `node target/node-tests.js --test=…` with `NODE_PATH`, no symlinks) | **17 tests / 380 assertions, 0 failures, 0 errors** — build is fresh this time, addressing the reviewer's stale-build note |
+| CLJD/Dart `bb src/dev/cljd_agg.clj --only yang.html.router-test,dao.star.dual-peer-test` | **17 tests, All tests passed!** |
+
+`git diff --check` clean; `.flutter-plugins-dependencies` restored after flutter pub dirtied it. Working tree: `M router.cljc`, `M router_test.cljc`, new `router/request.cljc` + `router/ingress.cljc` (plus the pre-existing untracked collab files) — still uncommitted, ready for re-review dispatch.

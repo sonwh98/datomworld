@@ -15,44 +15,52 @@
    Specification authorities:
    - docs/design/yang.html.md (`html-2` gate, §3.1, §3.2, §4)
    - docs/design/dao.star.v3.md (`:dao.star/ui`, `:dao.star/input`, OD-3A)
-   - docs/design/dao.lease.md (canonical holder, ticks, bounds, reconciliation)"
+   - docs/design/dao.lease.md (canonical holder, ticks, bounds, reconciliation)
+
+   Public surface: exactly 16 `defn`s. Request primitives (JSON/EDN readers,
+   strict target decoding, HTTP-map normalization, signal/body byte bounds)
+   live in `yang.html.router.request`; Mode 1 `:dao.star/*` fact constructors,
+   complete-history index folding, and ingress routing live in
+   `yang.html.router.ingress` (`router -> ingress -> request`)."
   (:require [clojure.string :as str]
-            [dao.host.bytes :as host-bytes]
             [dao.host.text :as host-text]
             [dao.lease :as lease]
             [yang.html :as html]
-            #?(:cljd [clojure.edn :as edn]
-               :jolt [clojure.edn :as edn]
-               :cljs [cljs.reader :as edn]
-               :clj  [clojure.edn :as edn])))
+            [yang.html.router.ingress :as ingress]
+            [yang.html.router.request :as request]))
 
 
 ;; =============================================================================
 ;; Constants & Portable Numeric / Character Helpers
 ;; =============================================================================
 
-(def ^:private default-max-body-bytes 65536)
-(def ^:private default-max-target-bytes 4096)
+
+
 (def ^:private default-max-ephemeral-entries 256)
 (def ^:private default-max-preedit-chars 4096)
-(def ^:private max-json-depth 64)
-(def ^:private max-edn-depth 64)
+
+
 (def ^:private safe-int-min -9007199254740991)
 (def ^:private safe-int-max 9007199254740991)
+
 
 (def default-adapter-script-url
   "Default served path for the CSP-compatible, eval-free browser adapter module."
   "/assets/dao-html-adapter.js")
 
+
 (def default-csp-header
   "Strict CSP permitting zero inline scripts and zero `unsafe-eval` / `Function`."
   "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'")
 
+
 (def ^:private allowed-modifiers
   #{:alt :control :meta :shift :caps-lock :num-lock :scroll-lock})
 
+
 (def ^:private allowed-delta-units
   #{:pixel :line :page})
+
 
 (def ^:private default-consume-observations
   "Default observations that consume the one-shot Mode 1 occurrence token.
@@ -61,45 +69,14 @@
    occurrence until an admitted application transition consumes it."
   #{"click" "activate"})
 
+
 (def ^:private allowed-wheel-phases
   #{:began :changed :ended :momentum :discrete})
-
-(def ^:private hex-digits
-  (into {}
-        (concat
-          (map vector (host-text/code-points "0123456789") (range 10))
-          (map vector (host-text/code-points "ABCDEF") (range 10 16))
-          (map vector (host-text/code-points "abcdef") (range 10 16)))))
-
-
-(defn- finite-number?
-  [x]
-  (and (number? x)
-       (let [d (double x)
-             diff (- d d)]
-         (and (== diff diff) (zero? diff)))))
 
 
 (defn- safe-int?
   [x]
   (and (integer? x) (<= safe-int-min x safe-int-max)))
-
-
-(defn- code-point->str
-  [cp]
-  (if (<= cp 0xFFFF)
-    (host-text/units->string [cp])
-    (let [u (- cp 0x10000)]
-      (host-text/units->string [(+ 0xD800 (quot u 0x400))
-                                (+ 0xDC00 (mod u 0x400))]))))
-
-
-(defn- contains-ascii-control?
-  "True if string `s` contains any ASCII control char (0x00-0x1F or 0x7F)."
-  [s]
-  (and (string? s)
-       (boolean (some (fn [cp] (or (< cp 0x20) (= cp 0x7F)))
-                      (host-text/code-points s)))))
 
 
 (defn- contains-crlf-or-null?
@@ -108,32 +85,6 @@
   (and (string? s)
        (boolean (some (fn [cp] (or (= cp 0x00) (= cp 0x0A) (= cp 0x0D)))
                       (host-text/code-points s)))))
-
-
-(defn- contains-disallowed-body-control?
-  "True if string `s` contains control chars other than TAB (0x09), LF (0x0A), CR (0x0D)."
-  [s]
-  (and (string? s)
-       (boolean (some (fn [cp]
-                        (or (and (< cp 0x20)
-                                 (not= cp 0x09)
-                                 (not= cp 0x0A)
-                                 (not= cp 0x0D))
-                            (= cp 0x7F)))
-                      (host-text/code-points s)))))
-
-
-(defn- utf8-byte-length
-  "Exact UTF-8 byte length of string `s` without allocating host byte arrays."
-  [s]
-  (reduce (fn [n cp]
-            (+ n (cond
-                   (<= cp 0x7F) 1
-                   (<= cp 0x7FF) 2
-                   (<= cp 0xFFFF) 3
-                   :else 4)))
-          0
-          (host-text/code-points s)))
 
 
 (defn- scalar-count
@@ -150,7 +101,7 @@
   (let [cps (host-text/code-points (str s))]
     (if (<= (count cps) max-chars)
       (str s)
-      (apply str (map code-point->str (subvec cps 0 max-chars))))))
+      (apply str (map request/code-point->str (subvec cps 0 max-chars))))))
 
 
 (defn- unescape-html
@@ -170,6 +121,11 @@
   "Exact mirror of `yang.html`'s `data-bind` signal key for `:gui/id`."
   [id]
   (str "daoVal_" (str/replace (html/encode-dom-key id) "-" "_2D")))
+
+
+(defn- non-empty-str?
+  [x]
+  (and (string? x) (not (empty? x))))
 
 
 ;; =============================================================================
@@ -771,1007 +727,23 @@
      "}"]))
 
 
-(defn adapter-script
+(defn- adapter-script
   "Return the CSP-strict, eval-free browser adapter ES module source string."
   []
   adapter-script-source)
 
 
 ;; =============================================================================
-;; Pure Portable RFC 8259 JSON & Pre-Validated Safe EDN Decoders
+;; Datastar Signal Decoding (`yang.html.md` §3.2) via `yang.html.router.request`
 ;; =============================================================================
-
-(defn- json-ws?
-  [cp]
-  (or (= cp 0x20) (= cp 0x09) (= cp 0x0A) (= cp 0x0D)))
-
-
-(defn- skip-ws
-  [cps n i]
-  (loop [idx i]
-    (if (and (< idx n) (json-ws? (nth cps idx)))
-      (recur (inc idx))
-      idx)))
-
-
-(defn- parse-hex4
-  [cps n i]
-  (when (<= (+ i 4) n)
-    (let [d0 (get hex-digits (nth cps i))
-          d1 (get hex-digits (nth cps (+ i 1)))
-          d2 (get hex-digits (nth cps (+ i 2)))
-          d3 (get hex-digits (nth cps (+ i 3)))]
-      (when (and d0 d1 d2 d3)
-        (+ (* d0 4096) (* d1 256) (* d2 16) d3)))))
-
-
-(defn- parse-json-string
-  [cps n i]
-  (when (and (< i n) (= 0x22 (nth cps i)))
-    (loop [idx (inc i)
-           out []]
-      (if (>= idx n)
-        nil
-        (let [cp (nth cps idx)]
-          (cond
-            (= cp 0x22)
-            {:value (apply str out) :next (inc idx)}
-
-            (< cp 0x20)
-            nil
-
-            (= cp 0x5C)
-            (if (>= (inc idx) n)
-              nil
-              (let [esc (nth cps (inc idx))]
-                (case esc
-                  0x22 (recur (+ idx 2) (conj out "\""))
-                  0x5C (recur (+ idx 2) (conj out "\\"))
-                  0x2F (recur (+ idx 2) (conj out "/"))
-                  0x62 (recur (+ idx 2) (conj out "\b"))
-                  0x66 (recur (+ idx 2) (conj out "\f"))
-                  0x6E (recur (+ idx 2) (conj out "\n"))
-                  0x72 (recur (+ idx 2) (conj out "\r"))
-                  0x74 (recur (+ idx 2) (conj out "\t"))
-                  0x75
-                  (when-let [u1 (parse-hex4 cps n (+ idx 2))]
-                    (cond
-                      (<= 0xD800 u1 0xDBFF)
-                      (when (and (<= (+ idx 12) n)
-                                 (= 0x5C (nth cps (+ idx 6)))
-                                 (= 0x75 (nth cps (+ idx 7))))
-                        (when-let [u2 (parse-hex4 cps n (+ idx 8))]
-                          (when (<= 0xDC00 u2 0xDFFF)
-                            (let [full (+ 0x10000
-                                          (* (- u1 0xD800) 0x400)
-                                          (- u2 0xDC00))]
-                              (recur (+ idx 12) (conj out (code-point->str full)))))))
-
-                      (<= 0xDC00 u1 0xDFFF)
-                      nil
-
-                      :else
-                      (recur (+ idx 6) (conj out (code-point->str u1)))))
-                  nil)))
-
-            :else
-            (recur (inc idx) (conj out (code-point->str cp)))))))))
-
-
-(defn- parse-json-number
-  [cps n i]
-  (let [start i
-        idx (if (and (< i n) (= 0x2D (nth cps i))) (inc i) i)]
-    (when (< idx n)
-      (let [first-d (nth cps idx)
-            int-end
-            (cond
-              (= first-d 0x30) (inc idx)
-              (<= 0x31 first-d 0x39)
-              (loop [j (inc idx)]
-                (if (and (< j n) (<= 0x30 (nth cps j) 0x39))
-                  (recur (inc j))
-                  j))
-              :else nil)]
-        (when int-end
-          (let [frac-end
-                (if (and (< int-end n) (= 0x2E (nth cps int-end)))
-                  (let [after-dot (inc int-end)]
-                    (if (and (< after-dot n) (<= 0x30 (nth cps after-dot) 0x39))
-                      (loop [j (inc after-dot)]
-                        (if (and (< j n) (<= 0x30 (nth cps j) 0x39))
-                          (recur (inc j))
-                          j))
-                      ::invalid))
-                  int-end)]
-            (when (not= ::invalid frac-end)
-              (let [exp-end
-                    (if (and (< frac-end n)
-                             (or (= 0x65 (nth cps frac-end))
-                                 (= 0x45 (nth cps frac-end))))
-                      (let [j0 (inc frac-end)
-                            j1 (if (and (< j0 n)
-                                        (or (= 0x2B (nth cps j0))
-                                            (= 0x2D (nth cps j0))))
-                                 (inc j0)
-                                 j0)]
-                        (if (and (< j1 n) (<= 0x30 (nth cps j1) 0x39))
-                          (loop [j (inc j1)]
-                            (if (and (< j n) (<= 0x30 (nth cps j) 0x39))
-                              (recur (inc j))
-                              j))
-                          ::invalid))
-                      frac-end)]
-                (when (not= ::invalid exp-end)
-                  (let [num-str (apply str (map code-point->str (subvec cps start exp-end)))
-                        parsed (try
-                                 (edn/read-string num-str)
-                                 (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) _
-                                   nil))]
-                    (when (finite-number? parsed)
-                      {:value parsed :next exp-end})))))))))))
-
-
-(declare parse-json-value)
-
-
-(defn- parse-json-array
-  [cps n i depth]
-  (when (<= depth max-json-depth)
-    (let [i1 (skip-ws cps n (inc i))]
-      (if (and (< i1 n) (= 0x5D (nth cps i1)))
-        {:value [] :next (inc i1)}
-        (loop [idx i1
-               acc []]
-          (when-let [{:keys [value next]} (parse-json-value cps n idx depth)]
-            (let [after (skip-ws cps n next)
-                  acc' (conj acc value)]
-              (when (< after n)
-                (let [sep (nth cps after)]
-                  (cond
-                    (= sep 0x5D) {:value acc' :next (inc after)}
-                    (= sep 0x2C) (recur (skip-ws cps n (inc after)) acc')
-                    :else nil))))))))))
-
-
-(defn- parse-json-object
-  [cps n i depth]
-  (when (<= depth max-json-depth)
-    (let [i1 (skip-ws cps n (inc i))]
-      (if (and (< i1 n) (= 0x7D (nth cps i1)))
-        {:value {} :next (inc i1)}
-        (loop [idx i1
-               acc {}]
-          (when-let [{k :value next-k :next} (parse-json-string cps n idx)]
-            (let [colon-idx (skip-ws cps n next-k)]
-              (when (and (< colon-idx n) (= 0x3A (nth cps colon-idx)))
-                (let [val-idx (skip-ws cps n (inc colon-idx))]
-                  (when-let [{v :value next-v :next} (parse-json-value cps n val-idx depth)]
-                    (let [after (skip-ws cps n next-v)
-                          acc' (assoc acc k v)]
-                      (when (< after n)
-                        (let [sep (nth cps after)]
-                          (cond
-                            (= sep 0x7D) {:value acc' :next (inc after)}
-                            (= sep 0x2C) (recur (skip-ws cps n (inc after)) acc')
-                            :else nil))))))))))))))
-
-
-(defn- match-literal?
-  [cps n i target-cps]
-  (let [m (count target-cps)]
-    (and (<= (+ i m) n)
-         (loop [k 0]
-           (if (= k m)
-             true
-             (if (= (nth cps (+ i k)) (nth target-cps k))
-               (recur (inc k))
-               false))))))
-
-
-(def ^:private true-cps (host-text/code-points "true"))
-(def ^:private false-cps (host-text/code-points "false"))
-(def ^:private null-cps (host-text/code-points "null"))
-
-
-(defn- parse-json-value
-  [cps n i depth]
-  (when (and (< i n) (<= depth max-json-depth))
-    (let [cp (nth cps i)]
-      (cond
-        (= cp 0x7B) (parse-json-object cps n i (inc depth))
-        (= cp 0x5B) (parse-json-array cps n i (inc depth))
-        (= cp 0x22) (parse-json-string cps n i)
-        (or (= cp 0x2D) (<= 0x30 cp 0x39)) (parse-json-number cps n i)
-        (match-literal? cps n i true-cps) {:value true :next (+ i 4)}
-        (match-literal? cps n i false-cps) {:value false :next (+ i 5)}
-        (match-literal? cps n i null-cps) {:value nil :next (+ i 4)}
-        :else nil))))
-
-
-(defn parse-json
-  "Pure, portable RFC 8259 JSON parser with strict byte & nesting-depth caps.
-   Returns `{:ok? true :value v}` or `{:ok? false :code ...}`.
-   Total function: never throws."
-  ([s] (parse-json s default-max-body-bytes))
-  ([s max-bytes]
-   (cond
-     (not (string? s))
-     {:ok? false :code :yang.html.router/malformed-json}
-
-     (> (utf8-byte-length s) max-bytes)
-     {:ok? false :code :yang.html.router/payload-too-large}
-
-     :else
-     (let [cps (host-text/code-points s)
-           n (count cps)
-           start (skip-ws cps n 0)]
-       (if-let [{:keys [value next]} (parse-json-value cps n start 0)]
-         (let [end (skip-ws cps n next)]
-           (if (= end n)
-             {:ok? true :value value}
-             {:ok? false :code :yang.html.router/malformed-json}))
-         {:ok? false :code :yang.html.router/malformed-json})))))
-
-
-;; --- Pre-Read EDN Structural Validator (Nesting Cap, Zero Reader Macros, Exact Single-Form EOF) ---
-
-(defn- edn-ws?
-  [cp]
-  (or (= cp 0x20) (= cp 0x09) (= cp 0x0A) (= cp 0x0D) (= cp 0x2C)))
-
-
-(defn- edn-delimiter?
-  [cp]
-  (or (edn-ws? cp)
-      (= cp 0x28) (= cp 0x29) ;; ( )
-      (= cp 0x5B) (= cp 0x5D) ;; [ ]
-      (= cp 0x7B) (= cp 0x7D) ;; { }
-      (= cp 0x22)            ;; "
-      (= cp 0x3B)))          ;; ;
-
-
-(defn- skip-edn-ws-and-comments
-  [cps n i]
-  (loop [idx i]
-    (cond
-      (>= idx n) idx
-      (edn-ws? (nth cps idx)) (recur (inc idx))
-      (= 0x3B (nth cps idx)) ;; ';' comment until LF/CR/EOF
-      (let [eol (loop [j (inc idx)]
-                  (if (or (>= j n) (= 0x0A (nth cps j)) (= 0x0D (nth cps j)))
-                    j
-                    (recur (inc j))))]
-        (recur eol))
-      :else idx)))
-
-
-(defn- scan-edn-form
-  "Pure pre-read scanner verifying a single safe EDN form without calling
-   `edn/read-string`. Enforces nesting depth `<= max-depth`, rejects all `#`
-   dispatch forms except `#{` sets (rejecting `#_`, `#:`, `#uuid`, tagged
-   literals, reader aliases), and returns next index or `nil` on violation."
-  [cps n i depth max-depth]
-  (let [idx (skip-edn-ws-and-comments cps n i)]
-    (when (< idx n)
-      (let [cp (nth cps idx)]
-        (cond
-          ;; Opening delimiters: ( [ {
-          (or (= cp 0x28) (= cp 0x5B) (= cp 0x7B))
-          (when (< depth max-depth)
-            (let [close-cp (case cp 0x28 0x29 0x5B 0x5D 0x7B 0x7D)]
-              (loop [j (skip-edn-ws-and-comments cps n (inc idx))]
-                (when (< j n)
-                  (if (= close-cp (nth cps j))
-                    (inc j)
-                    (when-let [after (scan-edn-form cps n j (inc depth) max-depth)]
-                      (recur (skip-edn-ws-and-comments cps n after))))))))
-
-          ;; Unexpected closing delimiter
-          (or (= cp 0x29) (= cp 0x5D) (= cp 0x7D))
-          nil
-
-          ;; String literal
-          (= cp 0x22)
-          (loop [j (inc idx)]
-            (when (< j n)
-              (let [c (nth cps j)]
-                (cond
-                  (= c 0x22) (inc j)
-                  (= c 0x5C) (when (< (inc j) n) (recur (+ j 2)))
-                  :else (recur (inc j))))))
-
-          ;; Character literal \x or \newline / \uXXXX
-          (= cp 0x5C)
-          (when (< (inc idx) n)
-            (loop [j (+ idx 2)]
-              (if (or (>= j n) (edn-delimiter? (nth cps j)))
-                j
-                (recur (inc j)))))
-
-          ;; Dispatch '#': ONLY safe set literal '#{' is permitted!
-          ;; Rejects '#_', '#:', '#uuid', '#inst', '#foo/bar', '#=', etc.
-          (= cp 0x23)
-          (when (and (< (inc idx) n)
-                     (= 0x7B (nth cps (inc idx)))
-                     (< depth max-depth))
-            (loop [j (skip-edn-ws-and-comments cps n (+ idx 2))]
-              (when (< j n)
-                (if (= 0x7D (nth cps j))
-                  (inc j)
-                  (when-let [after (scan-edn-form cps n j (inc depth) max-depth)]
-                    (recur (skip-edn-ws-and-comments cps n after)))))))
-
-          ;; Disallow reader macros: @ ~ ` ' ^ %
-          (or (= cp 0x40) (= cp 0x7E) (= cp 0x60) (= cp 0x27) (= cp 0x5E))
-          nil
-
-          ;; Atom token (keyword, symbol, number, boolean, nil)
-          :else
-          (let [end (loop [j idx]
-                      (if (or (>= j n) (edn-delimiter? (nth cps j)))
-                        j
-                        (if (or (= 0x23 (nth cps j)) (= 0x40 (nth cps j)) (= 0x5E (nth cps j)))
-                          ::invalid
-                          (recur (inc j)))))]
-            (when (and (integer? end) (> end idx))
-              ;; Reject double-colon alias keywords like `::foo` or `::ns/foo`
-              (when-not (and (= 0x3A (nth cps idx))
-                             (< (inc idx) end)
-                             (= 0x3A (nth cps (inc idx))))
-                end))))))))
-
-
-(defn- validate-single-edn-form
-  "Pre-read check: enforces byte limit, nesting depth `<= max-depth`, zero
-   reader aliases/tags, and EXACTLY ONE form followed by EOF."
-  [s max-bytes max-depth require-map?]
-  (cond
-    (not (string? s))
-    {:ok? false :code :yang.html.router/malformed-edn}
-
-    (> (utf8-byte-length s) max-bytes)
-    {:ok? false :code :yang.html.router/payload-too-large}
-
-    (contains-disallowed-body-control? s)
-    {:ok? false :code :yang.html.router/control-char-injection}
-
-    :else
-    (let [cps (host-text/code-points s)
-          n (count cps)
-          start (skip-edn-ws-and-comments cps n 0)]
-      (cond
-        (>= start n)
-        {:ok? false :code :yang.html.router/malformed-edn}
-
-        (and require-map? (not= 0x7B (nth cps start)))
-        {:ok? false :code :yang.html.router/malformed-edn}
-
-        :else
-        (if-let [after (scan-edn-form cps n start 0 max-depth)]
-          (let [end (skip-edn-ws-and-comments cps n after)]
-            (if (= end n)
-              {:ok? true}
-              {:ok? false :code :yang.html.router/malformed-edn}))
-          {:ok? false :code :yang.html.router/malformed-edn})))))
-
-
-(defn parse-edn-map
-  "Pure, safe EDN map parser with pre-read byte & nesting-depth caps, exact
-   single-form + EOF check, reader-alias/tag refusal, and control-char check.
-   Total function: never throws."
-  ([s] (parse-edn-map s default-max-body-bytes))
-  ([s max-bytes]
-   (cond
-     (not (string? s))
-     {:ok? false :code :yang.html.router/malformed-edn}
-
-     (> (utf8-byte-length s) max-bytes)
-     {:ok? false :code :yang.html.router/payload-too-large}
-
-     (contains-disallowed-body-control? s)
-     {:ok? false :code :yang.html.router/control-char-injection}
-
-     (str/blank? s)
-     {:ok? true :value {}}
-
-     :else
-     (let [pre (validate-single-edn-form s max-bytes max-edn-depth true)]
-       (if-not (:ok? pre)
-         pre
-         (let [parsed (try
-                        (edn/read-string s)
-                        (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) _
-                          ::failed))]
-           (if (map? parsed)
-             {:ok? true :value parsed}
-             {:ok? false :code :yang.html.router/malformed-edn})))))))
-
-
-(defn decode-target-id-strict
-  "Strictly decode a typed `yang.html` target ID (`k:`, `s:`, `y:`, `n:`, `e:`),
-   enforcing byte cap, control-char check, pre-read single-form/nesting-depth/
-   no-reader-alias validation on `n:`/`e:`, and exact canonical round-trip
-   `(= raw (html/encode-target-id decoded))`. Returns decoded ID or `nil`."
-  [raw]
-  (when (and (string? raw)
-             (>= (count raw) 2)
-             (<= (utf8-byte-length raw) default-max-target-bytes)
-             (not (contains-ascii-control? raw))
-             (= \: (nth raw 1)))
-    (let [tag (nth raw 0)
-          body (subs raw 2)
-          pre-ok? (case tag
-                    (\s \k \y) true
-                    (\n \e) (:ok? (validate-single-edn-form
-                                    body default-max-target-bytes 16 false))
-                    false)]
-      (when pre-ok?
-        (let [decoded (html/decode-target-id raw)]
-          (when (and (html/valid-target-id? decoded)
-                     (= raw (html/encode-target-id decoded)))
-            decoded))))))
-
-
-;; =============================================================================
-;; Pure Request Normalization & Signal Decoding (`yang.html.md` §3.2)
-;; =============================================================================
-
-(defn- normalize-headers
-  [headers]
-  (if (map? headers)
-    (reduce (fn [acc [k v]]
-              (assoc acc (str/lower-case (if (keyword? k) (name k) (str k)))
-                     (if (nil? v) "" (str v))))
-            {}
-            headers)
-    {}))
-
-
-(defn- normalize-method
-  [m]
-  (cond
-    (keyword? m) (keyword (str/lower-case (name m)))
-    (string? m) (keyword (str/lower-case (str/trim m)))
-    :else nil))
-
-
-(defn- split-path-and-query
-  [raw-path raw-query explicit-query-invalid?]
-  (if (string? raw-path)
-    (let [q-idx (str/index-of raw-path "?")]
-      (if (some? q-idx)
-        [(subs raw-path 0 q-idx)
-         (cond
-           explicit-query-invalid? raw-query
-           (and (string? raw-query) (not (str/blank? raw-query))) raw-query
-           :else (subs raw-path (inc q-idx)))]
-        [raw-path raw-query]))
-    [nil raw-query]))
-
-
-(defn- normalize-request
-  "Accept either `dao.stream.http` (`:http/method`, `:http/path`, `:http/query`,
-   `:http/headers`, `:http/body`, `:http/exchange`) or plain HTTP maps
-   (`:method`, `:path`, `:query`, `:headers`, `:body`, `:exchange`).
-   Validates explicit `:http/query`/`:query`/`:query-string` BEFORE inline URI
-   query extraction so a non-string explicit query is never masked."
-  [req]
-  (when (map? req)
-    (let [raw-path (or (:http/path req) (:path req) (:uri req))
-          has-explicit-q? (or (contains? req :http/query)
-                              (contains? req :query)
-                              (contains? req :query-string))
-          raw-query (cond
-                      (contains? req :http/query) (:http/query req)
-                      (contains? req :query) (:query req)
-                      (contains? req :query-string) (:query-string req)
-                      :else nil)
-          explicit-q-invalid? (and has-explicit-q?
-                                   (some? raw-query)
-                                   (not (string? raw-query)))
-          [path query] (split-path-and-query raw-path raw-query explicit-q-invalid?)]
-      {:exchange (or (:http/exchange req) (:exchange req))
-       :method (normalize-method (or (:http/method req) (:method req) (:request-method req)))
-       :raw-path raw-path
-       :path path
-       :query query
-       :query-invalid? explicit-q-invalid?
-       :headers (normalize-headers (or (:http/headers req) (:headers req)))
-       :body (if (contains? req :http/body) (:http/body req) (:body req))})))
-
-
-(defn- validate-decoded-value
-  "Enforce equivalent depth, node-count, and UTF-8 byte bounds on an already-
-   decoded map body BEFORE walking it:
-   - Accepts ONLY concrete EDN collections (`map?`, `vector?`, `set?`, `list?`),
-     immediately rejecting arbitrary/lazy `seq?` values in O(1).
-   - Charges `(count v)` against remaining `max-nodes` BEFORE pushing elements
-     onto the work stack so huge collections fail immediately in O(1)."
-  [root max-bytes]
-  (let [max-nodes (max 16 (quot max-bytes 2))]
-    (loop [stack [[root 0]]
-           nodes 0
-           bytes 0]
-      (if (empty? stack)
-        {:ok? true}
-        (let [[v depth] (peek stack)
-              rest-stack (pop stack)
-              nodes' (inc nodes)
-              queued (count rest-stack)]
-          (cond
-            (> depth max-json-depth)
-            {:ok? false :code :yang.html.router/malformed-body}
-
-            (> nodes' max-nodes)
-            {:ok? false :code :yang.html.router/payload-too-large}
-
-            (string? v)
-            (let [bytes' (+ bytes (utf8-byte-length v) 2)]
-              (if (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-                (recur rest-stack nodes' bytes')))
-
-            (or (keyword? v) (symbol? v))
-            (let [bytes' (+ bytes (utf8-byte-length (str v)) 2)]
-              (if (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-                (recur rest-stack nodes' bytes')))
-
-            (map? v)
-            (let [bytes' (+ bytes 2)
-                  next-depth (inc depth)
-                  c (count v)
-                  needed (* 2 c)]
-              (cond
-                (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-
-                (> next-depth max-json-depth)
-                {:ok? false :code :yang.html.router/malformed-body}
-
-                (> (+ nodes' queued needed) max-nodes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-
-                :else
-                (recur (reduce (fn [st [k val]]
-                                 (-> st
-                                     (conj [k next-depth])
-                                     (conj [val next-depth])))
-                               rest-stack
-                               v)
-                       nodes'
-                       bytes')))
-
-            (or (vector? v) (set? v) (list? v))
-            (let [bytes' (+ bytes 2)
-                  next-depth (inc depth)
-                  c (count v)]
-              (cond
-                (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-
-                (> next-depth max-json-depth)
-                {:ok? false :code :yang.html.router/malformed-body}
-
-                (> (+ nodes' queued c) max-nodes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-
-                :else
-                (recur (reduce (fn [st item] (conj st [item next-depth]))
-                               rest-stack
-                               v)
-                       nodes'
-                       bytes')))
-
-            ;; Reject arbitrary/lazy seqs immediately without realizing them!
-            (seq? v)
-            {:ok? false :code :yang.html.router/malformed-body}
-
-            :else
-            (let [bytes' (+ bytes 4)]
-              (if (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
-                (recur rest-stack nodes' bytes')))))))))
-
-
-(defn- decode-body-bytes
-  "Check body byte limit and decode UTF-8 string cleanly. Never throws."
-  [body max-bytes]
-  (cond
-    (nil? body)
-    {:ok? true :text ""}
-
-    (string? body)
-    (let [sz (utf8-byte-length body)]
-      (if (> sz max-bytes)
-        {:ok? false :code :yang.html.router/payload-too-large :size sz :limit max-bytes}
-        {:ok? true :text body}))
-
-    (host-bytes/bytes? body)
-    (let [sz (host-bytes/length body)]
-      (if (> sz max-bytes)
-        {:ok? false :code :yang.html.router/payload-too-large :size sz :limit max-bytes}
-        (let [decoded (try
-                        (host-text/utf8-decode body)
-                        (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) _
-                          ::invalid-utf8))]
-          (if (= ::invalid-utf8 decoded)
-            {:ok? false :code :yang.html.router/invalid-utf8}
-            {:ok? true :text decoded}))))
-
-    (map? body)
-    (let [vres (validate-decoded-value body max-bytes)]
-      (if (:ok? vres)
-        {:ok? true :map body}
-        vres))
-
-    :else
-    {:ok? false :code :yang.html.router/malformed-body}))
-
-
-(defn- parse-query-params
-  "Parse raw query string into `{:ok? true :params {k v}}` with strict RFC 3986
-   percent-decoding. Rejects non-string queries, malformed percent escapes, or
-   control-char injection."
-  [query]
-  (cond
-    (or (nil? query) (= "" query))
-    {:ok? true :params {}}
-
-    (not (string? query))
-    {:ok? false :code :yang.html.router/malformed-request}
-
-    (contains-ascii-control? query)
-    {:ok? false :code :yang.html.router/control-char-injection}
-
-    :else
-    (reduce (fn [acc pair]
-              (if-not (:ok? acc)
-                acc
-                (if (str/blank? pair)
-                  acc
-                  (let [[rk rv] (str/split pair #"=" 2)
-                        dk (html/percent-decode rk)
-                        dv (if (some? rv) (html/percent-decode rv) "")]
-                    (cond
-                      (or (nil? dk) (nil? dv))
-                      {:ok? false :code :yang.html.router/malformed-percent-encoding}
-
-                      (or (contains-ascii-control? dk) (contains-ascii-control? dv))
-                      {:ok? false :code :yang.html.router/control-char-injection}
-
-                      :else
-                      (assoc-in acc [:params dk] dv))))))
-            {:ok? true :params {}}
-            (str/split query #"&"))))
-
-
-(defn- char-disallowed-control?
-  "True if `v` is a character literal representing a disallowed ASCII control char."
-  [v]
-  (and #?(:cljd false :jolt (char? v) :cljs false :clj (char? v))
-       (contains-disallowed-body-control? (str v))))
-
-
-(defn- value-contains-disallowed-control?
-  "Recursively detect disallowed control chars (such as \\u0000 or \\u0007
-   decoded from JSON \\uXXXX escapes or EDN character literals) in strings,
-   characters, and keys, bounded by `max-json-depth`."
-  ([v] (value-contains-disallowed-control? v 0))
-  ([v depth]
-   (if (> depth max-json-depth)
-     true
-     (cond
-       (string? v) (contains-disallowed-body-control? v)
-       (char-disallowed-control? v) true
-       (map? v) (boolean (some (fn [[k val]]
-                                 (or (value-contains-disallowed-control? k (inc depth))
-                                     (value-contains-disallowed-control? val (inc depth))))
-                               v))
-       (or (vector? v) (seq? v) (set? v))
-       (boolean (some #(value-contains-disallowed-control? % (inc depth)) v))
-       :else false))))
-
-
-(defn decode-signals-strict
-  "Pure projection `(decode-signals-strict http-req max-body-bytes)` returning
-   `{:ok? true :signals {...}}` or `{:ok? false :code ...}`.
-   Never mutates the ingress request and never treats signals as authority."
-  ([http-req] (decode-signals-strict http-req default-max-body-bytes))
-  ([http-req max-body-bytes]
-   (if-let [req (normalize-request http-req)]
-     (if (:query-invalid? req)
-       {:ok? false :code :yang.html.router/malformed-request}
-       (let [limit (if (and (integer? max-body-bytes) (pos? max-body-bytes))
-                     max-body-bytes
-                     default-max-body-bytes)
-             method (:method req)
-             content-type (str/lower-case (or (get (:headers req) "content-type") ""))]
-       (if (contains? #{:get :delete} method)
-         (let [qres (parse-query-params (:query req))]
-           (if-not (:ok? qres)
-             qres
-             (let [raw (get-in qres [:params "datastar"])]
-               (cond
-                 (or (nil? raw) (str/blank? raw))
-                 {:ok? true :signals {}}
-
-                 (> (utf8-byte-length raw) limit)
-                 {:ok? false :code :yang.html.router/payload-too-large}
-
-                 :else
-                 (let [parsed (parse-json raw limit)]
-                   (cond
-                     (not (and (:ok? parsed) (map? (:value parsed))))
-                     {:ok? false :code (if (= :yang.html.router/payload-too-large (:code parsed))
-                                         :yang.html.router/payload-too-large
-                                         :yang.html.router/malformed-body)}
-
-                     (value-contains-disallowed-control? (:value parsed))
-                     {:ok? false :code :yang.html.router/control-char-injection}
-
-                     :else {:ok? true :signals (:value parsed)}))))))
-         (let [bres (decode-body-bytes (:body req) limit)]
-           (if-not (:ok? bres)
-             bres
-             (cond
-               (contains? bres :map)
-               (if (value-contains-disallowed-control? (:map bres))
-                 {:ok? false :code :yang.html.router/control-char-injection}
-                 {:ok? true :signals (:map bres)})
-
-               (str/blank? (:text bres))
-               {:ok? true :signals {}}
-
-               (contains-disallowed-body-control? (:text bres))
-               {:ok? false :code :yang.html.router/control-char-injection}
-
-               (str/starts-with? content-type "application/edn")
-               (let [parsed (parse-edn-map (:text bres) limit)]
-                 (cond
-                   (not (:ok? parsed)) {:ok? false :code (:code parsed)}
-                   (value-contains-disallowed-control? (:value parsed))
-                   {:ok? false :code :yang.html.router/control-char-injection}
-                   :else {:ok? true :signals (:value parsed)}))
-
-               :else
-               (let [parsed (parse-json (:text bres) limit)]
-                 (cond
-                   (not (and (:ok? parsed) (map? (:value parsed))))
-                   {:ok? false :code (if (= :yang.html.router/payload-too-large (:code parsed))
-                                       :yang.html.router/payload-too-large
-                                       :yang.html.router/malformed-body)}
-
-                   (value-contains-disallowed-control? (:value parsed))
-                   {:ok? false :code :yang.html.router/control-char-injection}
-
-                   :else {:ok? true :signals (:value parsed)}))))))))
-     {:ok? false :code :yang.html.router/malformed-request})))
-
 
 (defn decode-signals
   "Pure Datastar signals projection per `yang.html.md` §3.2: returns decoded
    signals map or `{}` on missing/malformed inputs. Never throws."
-  ([http-req] (decode-signals http-req default-max-body-bytes))
+  ([http-req] (decode-signals http-req request/default-max-body-bytes))
   ([http-req max-body-bytes]
-   (let [res (decode-signals-strict http-req max-body-bytes)]
+   (let [res (request/decode-signals-strict http-req max-body-bytes)]
      (if (:ok? res) (:signals res) {}))))
-
-
-;; =============================================================================
-;; Compatible `:dao.star/*` Fact Constructors, Index Folding & Path Classifier
-;; =============================================================================
-
-(defn root-fact
-  "Canonical Mode 1 root fact compatible with `dao.star.facts/root`."
-  [lineage]
-  {:dao.star/lineage lineage :dao.star/occurrence lineage})
-
-
-(defn consumption-fact
-  "Canonical Mode 1 consumption fact compatible with `dao.star.facts/consumption`."
-  [lineage successor predecessor]
-  {:dao.star/lineage lineage
-   :dao.star/occurrence successor
-   :dao.star/predecessor predecessor})
-
-
-(defn ended-fact
-  "Canonical Mode 1 ended fact compatible with `dao.star.facts/ended`."
-  [lineage reason]
-  {:dao.star/lineage lineage :dao.star/ended reason})
-
-
-(defn export-fact
-  "Canonical Mode 2 export fact compatible with `dao.star.facts/export`."
-  [lineage occurrence address custody-occurrence modules]
-  {:dao.star/lineage lineage
-   :dao.star/occurrence occurrence
-   :dao.star/export address
-   :dao.star/custody-occurrence custody-occurrence
-   :dao.star/modules modules})
-
-
-(def empty-facts-index
-  "Empty Mode 1 lineage/occurrence index matching `dao.star.facts/empty-index`."
-  {:occurrence {}
-   :current {}
-   :ended #{}
-   :leases {}})
-
-
-(defn- non-empty-str?
-  [x]
-  (and (string? x) (not (empty? x))))
-
-
-(defn fold-fact
-  "Pure Mode 1 fold matching `dao.star.facts/index-step` verbatim (handles root,
-   consumption, ended, Mode 2 export, and `:dao.lease/accepted` / `:dao.lease/lapsed`)."
-  [index fact]
-  (if-not (map? fact)
-    index
-    (let [ks (set (keys fact))
-          lineage (:dao.star/lineage fact)
-          occ (:dao.star/occurrence fact)
-          pred (:dao.star/predecessor fact)
-          ended-reason (:dao.star/ended fact)]
-      (cond
-        ;; Root fact: {:dao.star/lineage S :dao.star/occurrence S}
-        (and (= ks #{:dao.star/lineage :dao.star/occurrence})
-             (non-empty-str? lineage)
-             (= lineage occ))
-        (if (contains? (:current index) lineage)
-          index
-          (-> index
-              (assoc-in [:current lineage] lineage)
-              (assoc-in [:occurrence lineage] lineage)))
-
-        ;; Consumption fact
-        (and (= ks #{:dao.star/lineage :dao.star/occurrence :dao.star/predecessor})
-             (non-empty-str? lineage)
-             (non-empty-str? occ)
-             (non-empty-str? pred)
-             (not= occ pred))
-        (if (and (= pred (get-in index [:current lineage]))
-                 (not (contains? (:occurrence index) occ)))
-          (-> index
-              (assoc-in [:current lineage] occ)
-              (assoc-in [:occurrence occ] lineage))
-          index)
-
-        ;; Mode 2 export fact (leaves occurrence/current index unchanged, matching dao.star.facts)
-        (and (= ks #{:dao.star/lineage :dao.star/occurrence :dao.star/export
-                     :dao.star/custody-occurrence :dao.star/modules})
-             (non-empty-str? lineage)
-             (non-empty-str? occ)
-             (non-empty-str? (:dao.star/custody-occurrence fact)))
-        index
-
-        ;; Ended fact
-        (and (= ks #{:dao.star/lineage :dao.star/ended})
-             (non-empty-str? lineage)
-             (keyword? ended-reason))
-        (update index :ended conj lineage)
-
-        ;; Lineage lease granted
-        (and (= :dao.lease/accepted (:dao.lease/status fact))
-             (map? (:dao.lease/subject fact))
-             (non-empty-str? (get-in fact [:dao.lease/subject :dao.star/lineage]))
-             (some? (:dao.lease/lease fact)))
-        (assoc-in index [:leases (:dao.lease/lease fact)]
-                  (get-in fact [:dao.lease/subject :dao.star/lineage]))
-
-        ;; Lineage lease lapsed
-        (= :dao.lease/lapsed (:dao.lease/status fact))
-        (if-let [s (get-in index [:leases (:dao.lease/lease fact)])]
-          (update index :ended conj s)
-          index)
-
-        :else index))))
-
-
-(defn fold-facts
-  "Rebuild the complete-history occurrence/lineage index from a sequence of facts."
-  [facts]
-  (reduce fold-fact empty-facts-index facts))
-
-
-(defn resolve-token
-  "Resolve `token` against `index` (matching `dao.star.facts/resolve-token`)."
-  [index token]
-  (if-let [s (get-in index [:occurrence token])]
-    (cond
-      (contains? (:ended index) s) {:kind :ended :lineage s}
-      (= token (get-in index [:current s])) {:kind :current :lineage s}
-      :else {:kind :consumed :lineage s})
-    {:kind :unknown}))
-
-
-(defn classify-path
-  "Classify an HTTP path under a Mode 1 complete-history facts index per `yang.html.md` §4.2:
-   - `/` (or `mount-path`) -> `{:kind :begin}`
-   - `/s/<tok>` live -> `{:kind :subscribe :lineage S :token tok}`
-   - `/s/<tok>` ended/unknown -> `{:kind :stale-subscribe :token tok}`
-   - `/k/<tok>` current -> `{:kind :input :lineage S :token tok}`
-   - `/k/<tok>` consumed -> `{:kind :stale :lineage S :token tok}`
-   - `/k/<tok>` ended/unknown -> `{:kind :begin :token tok}`
-   - anything else -> `{:kind :unrouted}`."
-  ([index path] (classify-path index path "/"))
-  ([index path mount-path]
-   (cond
-     (not (string? path)) {:kind :unrouted}
-     (= mount-path path) {:kind :begin}
-     :else
-     (if-let [[_ head raw-tok] (re-matches #"/(s|k)/([^/]+)" path)]
-       (let [token (html/percent-decode raw-tok)]
-         (if (or (nil? token) (str/blank? token) (contains-ascii-control? token))
-           {:kind :malformed}
-           (let [tok (resolve-token index token)]
-             (case head
-               "s" (if (contains? #{:ended :unknown} (:kind tok))
-                     {:kind :stale-subscribe :token token}
-                     {:kind :subscribe :lineage (:lineage tok) :token token})
-               "k" (case (:kind tok)
-                     :current {:kind :input :lineage (:lineage tok) :token token}
-                     :consumed {:kind :stale :lineage (:lineage tok) :token token}
-                     {:kind :begin :token token})))))
-       {:kind :unrouted}))))
-
-
-(defn route-ingress
-  "Pure Mode 1 complete-history ingress router step:
-   1. Folds drained `session-facts` and `lease-facts` into `:facts-index` BEFORE
-      classifying `http-events` (guaranteeing just-published tokens are never
-      misclassified as unknown).
-   2. Classifies each `:http/request` in ingress order via `classify-path`,
-      returning route commands (`:kind` in #{:begin :subscribe :stale-subscribe
-      :input :stale :unrouted :malformed}) and forwarding terminal events
-      (`:http/ended` / `:http/closed`) only for exchanges recorded in `:routes`."
-  [router-state session-facts lease-facts http-events]
-  (let [mount-path (or (:mount-path router-state) "/")
-        idx1 (reduce fold-fact (or (:facts-index router-state) empty-facts-index) session-facts)
-        idx2 (reduce fold-fact idx1 lease-facts)
-        init-routes (or (:routes router-state) {})]
-    (reduce
-      (fn [acc ev]
-        (if-not (map? ev)
-          acc
-          (let [x (:http/exchange ev)]
-            (case (:http/event ev)
-              :http/request
-              (let [raw-path (or (:http/path ev) (:path ev))
-                    [path _] (split-path-and-query raw-path (:http/query ev) false)
-                    c (classify-path idx2 path mount-path)]
-                (update acc :commands conj
-                        (assoc c :exchange x :event ev)))
-
-              (:http/ended :http/closed)
-              (if-let [target (get-in acc [:router :routes x])]
-                (-> acc
-                    (update-in [:router :routes] dissoc x)
-                    (update :commands conj {:kind :terminal
-                                            :target target
-                                            :exchange x
-                                            :event ev}))
-                acc)
-
-              acc))))
-      {:router (assoc router-state :facts-index idx2 :routes init-routes)
-       :commands []}
-      http-events)))
-
-
-(defn apply-router-forward-outcome
-  "Router failed-forward loss (`yang.html.md` §4.3): record a route for
-   `exchange -> target` ONLY when forwarding returned `:dao.stream/ok`. A
-   non-ok forward is silent loss and records no route so the exchange lapses
-   by silence."
-  [router-state exchange target append-outcome]
-  (if (= :dao.stream/ok (:dao.stream/outcome append-outcome))
-    (assoc-in router-state [:routes exchange] target)
-    (update router-state :routes dissoc exchange)))
 
 
 ;; =============================================================================
@@ -2205,7 +1177,7 @@
    - `:origin`                          optional allowed Origin header string (strictly required when set)
    - `:require-lease?`                  enforce canonical `dao.lease` authority (defaults TRUE whenever `:lease-config` or lease options are provided)
    - `:lease-config`                    canonical `dao.lease` config (`:self`, `:grantor`, `:resolver`, `:units`, `:renewal-interval`, `:heartbeat-interval`)
-   - `:require-append-ack?`             if true, `apply-ui-snapshot` stages in `:unpublished` until `ack-fact-append` receives `:dao.stream/ok`
+   - `:require-append-ack?`             if true, `stage-ui-snapshot` stages in `:unpublished` until `ack-fact-append` receives `:dao.stream/ok`
    - `:mounted-slots`                   slot mount set/map for `yang.html/render`
    - `:surface-contributors`            declarative surface contributors map
    - `:extent-indices`                  pre-built virtualized extent index map
@@ -2251,7 +1223,7 @@
                              (:datastar-script-url o))
       :max-body-bytes (if (and (integer? (:max-body-bytes o)) (pos? (:max-body-bytes o)))
                         (:max-body-bytes o)
-                        default-max-body-bytes)
+                        request/default-max-body-bytes)
       :max-ephemeral-entries (if (and (integer? (:max-ephemeral-entries o))
                                       (pos? (:max-ephemeral-entries o)))
                                (:max-ephemeral-entries o)
@@ -2274,7 +1246,7 @@
       :ended? false
       :ended-reason nil
       :facts []
-      :facts-index empty-facts-index
+      :facts-index ingress/empty-facts-index
       :lease {:require-lease? require-lease?
               :holder holder
               :holder-config holder-cfg
@@ -2564,7 +1536,7 @@
      :valid-targets valid-targets}))
 
 
-(defn render-snapshot
+(defn- render-snapshot
   "Purely (re-)render the current (or provided) UI snapshot in `session` via
    `yang.html/render`, updating `:render`, `:html`, `:css`, `:signals`,
    `:focus-model`, `:focus-order`, `:focus-id`, `:valid-targets`, and
@@ -2573,17 +1545,6 @@
    - Emits a canonical `:ime-preedit :cancel` event (stored in
      `:last-cancel-events`) whenever snapshot-driven focus loss or editor
      unmount terminates an active IME composition."
-  ([session] (render-snapshot session nil {}))
-  ([session snapshot-or-opts]
-   (if (and (map? snapshot-or-opts)
-            (not (contains? snapshot-or-opts :dao.gui/tree))
-            (some #(contains? snapshot-or-opts %)
-                  [:occurrence :dao.star/occurrence :mounted-slots
-                   :surface-contributors :extent-indices :viewport-size
-                   :focus :focus-id :gui/state :dao.gui/state
-                   :interaction-states :signals]))
-     (render-snapshot session (:snapshot session) snapshot-or-opts)
-     (render-snapshot session snapshot-or-opts {})))
   ([session ui-snapshot opts]
    (let [target-snap (if (some? ui-snapshot) ui-snapshot (:snapshot session))]
      (if (nil? target-snap)
@@ -2667,7 +1628,7 @@
     (nil? selector) {:ok? true :selector nil}
     (not (string? selector)) {:ok? false :code :yang.html.router/sse-header-injection}
     (str/blank? selector) {:ok? true :selector nil}
-    (contains-ascii-control? selector)
+    (request/contains-ascii-control? selector)
     {:ok? false :code :yang.html.router/sse-header-injection}
     :else {:ok? true :selector selector}))
 
@@ -2710,7 +1671,7 @@
        sse))))
 
 
-(defn sse-chunk-effect
+(defn- sse-chunk-effect
   "Pure `:http/chunk` effect for an open SSE exchange."
   [exchange sse-payload]
   {:http/exchange exchange
@@ -2718,13 +1679,9 @@
    :http/body sse-payload})
 
 
-(defn sse-comment-keepalive
-  "Safe SSE keep-alive comment frame (strips/rejects CRLF injection)."
-  ([] ":\n\n")
-  ([comment-text]
-   (if (and (string? comment-text) (not (contains-crlf-or-null? comment-text)))
-     (str ": " comment-text "\n\n")
-     ":\n\n")))
+(defn- sse-comment-keepalive
+  "Safe SSE keep-alive comment frame (a colon line followed by a blank line)."
+  ([] ":\n\n"))
 
 
 (defn render-html-document
@@ -2793,7 +1750,7 @@
       (get-in session [:lease :reading])))
 
 
-(defn lease-holding?
+(defn- lease-holding?
   "True when `session` holds valid authority to consume inputs or project UI
    at the observed tick reading:
    - Always false when `:ended?` or `:lease :retired?` or `:lease :lapsed?`.
@@ -2801,7 +1758,6 @@
      `dao.lease/holding?` against the lineage holder and observed tick reading
      (failing closed on missing/invalid readings, ungranted leases, gapped
      cursors, or reached bounds)."
-  ([session] (lease-holding? session nil))
   ([session reading]
    (let [{:keys [require-lease? holder lapsed? gapped? retired?]
           sess-reading :reading} (:lease session)
@@ -2814,26 +1770,6 @@
                           (some? r)
                           (lease/holding? holder r)))
             true)))))
-
-
-(defn lease-past-bound?
-  "True when a lease-enforced session has permanently left its lineage lease
-   (lapsed, released, retired, or reached its canonical `dao.lease` bound)."
-  ([session] (lease-past-bound? session nil))
-  ([session reading]
-   (let [{:keys [require-lease? holder lapsed? retired?]
-          sess-reading :reading} (:lease session)
-         r (or (normalize-tick-reading reading) sess-reading)]
-     (boolean
-       (or (:ended? session)
-           retired?
-           lapsed?
-           (and require-lease?
-                (or (:released? holder)
-                    (:bound-reached? holder)
-                    (and (some? r)
-                         (some? (:grant holder))
-                         (lease/at-bound? holder r)))))))))
 
 
 (defn- exchange-holding?
@@ -2852,13 +1788,12 @@
       :else (boolean (and (some? reading) (lease/holding? holder reading))))))
 
 
-(defn flush-staged-subscriptions
+(defn- flush-staged-subscriptions
   "Project the current occurrence (`:http/head` + initial `:http/chunk`) to
    every staged SSE subscription whose lineage AND exchange lease holders are
    now holding. Returns `{:session s' :effects [...]}`."
-  ([session] (flush-staged-subscriptions session {}))
   ([session opts]
-   (let [o (if (map? opts) opts {})
+   (let [o opts
          reading (effective-reading session o)]
      (if-not (and (lease-holding? session reading)
                   (some? (:occurrence-id session)))
@@ -3006,7 +1941,7 @@
          (let [subj (:dao.lease/subject event)
                my-lineage-subj {:dao.star/lineage (:lineage session)}
                ex-id (when (map? subj) (:http/exchange subj))
-               next-idx (fold-fact (:facts-index session) event)]
+               next-idx (ingress/fold-fact (:facts-index session) event)]
            (cond
              ;; Lineage grant targeted at THIS lineage
              (= my-lineage-subj subj)
@@ -3058,7 +1993,7 @@
          (= :dao.lease/lapsed status)
          (let [lapsed-id (:dao.lease/lease event)
                my-lease-id (get-in lease-st [:holder :grant :dao.lease/lease])
-               next-idx (fold-fact (:facts-index session) event)
+               next-idx (ingress/fold-fact (:facts-index session) event)
                matching-ex (first (keep (fn [[ex-id entry]]
                                           (when (= lapsed-id (get-in entry [:holder :grant :dao.lease/lease]))
                                             ex-id))
@@ -3165,29 +2100,6 @@
      :lapses-to-record lapses}))
 
 
-(defn end-session
-  "Purely mark a lineage ended (e.g. `:halted`), appending the canonical
-   `:dao.star/ended` fact, stopping the holder (returning optional `:release`),
-   and dropping open SSE exchanges."
-  ([session] (end-session session :halted))
-  ([session reason]
-   (let [r (if (keyword? reason) reason :halted)
-         fact (ended-fact (:lineage session) r)
-         holder (get-in session [:lease :holder])
-         stop-res (when (some? (:grant holder))
-                    (lease/stop holder))]
-     (-> session
-         (assoc :ended? true
-                :ended-reason r
-                :sse-exchanges {}
-                :pending-exchange-grants {})
-         (update :facts conj fact)
-         (update :facts-index fold-fact fact)
-         (cond-> stop-res
-           (-> (assoc-in [:lease :holder] (:holder stop-res))
-               (assoc-in [:lease :pending-release] (:release stop-res))))))))
-
-
 (defn handle-stream-gap
   "Pure gap recovery (`yang.html.md` §4.3): on any observed gap on a stream the
    router/driver reads, forget all held SSE subscriptions and mark the lease
@@ -3200,7 +2112,7 @@
       (update :diagnostics conj {:severity :warning :code :yang.html.router/stream-gap})))
 
 
-(defn mark-occurrence-consumed
+(defn- mark-occurrence-consumed
   "Purely mark `occ` as consumed (serialized Mode 1 occurrence consumption)."
   [session occ]
   (if (non-empty-str? occ)
@@ -3213,7 +2125,7 @@
 ;; =============================================================================
 
 (defn- prepare-snapshot-transition
-  "Validate candidate Mode 1 facts against `fold-fact` BEFORE rendering or
+  "Validate candidate Mode 1 facts against `ingress/fold-fact` BEFORE rendering or
    publishing. Returns `{:ok? true :facts [...] :next-index idx ...}` or
    `{:ok? false :code ...}`."
   [session ui-snapshot opts]
@@ -3224,8 +2136,8 @@
     (cond
       (or (not (non-empty-str? new-occ))
           (not (non-empty-str? new-lineage))
-          (contains-ascii-control? new-occ)
-          (contains-ascii-control? new-lineage))
+          (request/contains-ascii-control? new-occ)
+          (request/contains-ascii-control? new-lineage))
       {:ok? false :code :yang.html.router/invalid-occurrence}
 
       (contains? (get-in session [:facts-index :ended]) new-lineage)
@@ -3237,14 +2149,14 @@
             facts-to-add (cond
                            first-occ?
                            (if (= new-lineage new-occ)
-                             [(root-fact new-lineage)]
-                             [(root-fact new-lineage)
-                              (consumption-fact new-lineage new-occ new-lineage)])
+                             [(ingress/root-fact new-lineage)]
+                             [(ingress/root-fact new-lineage)
+                              (ingress/consumption-fact new-lineage new-occ new-lineage)])
                            advancing?
-                           [(consumption-fact new-lineage new-occ prev-occ)]
+                           [(ingress/consumption-fact new-lineage new-occ prev-occ)]
                            :else [])
             base-idx (:facts-index session)
-            next-idx (reduce fold-fact base-idx facts-to-add)
+            next-idx (reduce ingress/fold-fact base-idx facts-to-add)
             fold-accepted? (if (or first-occ? advancing?)
                              (and (= new-occ (get-in next-idx [:current new-lineage]))
                                   (= new-lineage (get-in next-idx [:occurrence new-occ]))
@@ -3501,7 +2413,7 @@
        ;; Recheck predecessor & fact-fold admissibility against CURRENT `:facts-index`!
        (let [{:keys [snapshot frozen-opts prev-occ new-occ new-lineage first-occ? advancing? facts]} staged
              pred-matches? (= prev-occ (:occurrence-id session))
-             recomputed-idx (reduce fold-fact (:facts-index session) facts)
+             recomputed-idx (reduce ingress/fold-fact (:facts-index session) facts)
              fold-ok? (and pred-matches?
                            (not (contains? (:ended recomputed-idx) new-lineage))
                            (if (or first-occ? advancing?)
@@ -3569,43 +2481,11 @@
               :diagnostics all-diags})))))))
 
 
-(defn apply-ui-snapshot
-  "Authoritative Mode 1 UI snapshot application (NEVER fabricates `:dao.stream/ok`):
-   1. Stages the transition via `stage-ui-snapshot` (refusing if an append is
-      already pending, enforcing `lease-holding?` and `fold-fact` pre-validation).
-   2. If `:fact-append-outcome` is supplied in `opts`, validates that qualified
-      acknowledgement and commits via `ack-fact-append`.
-   3. If `:fact-append-outcome` is NOT supplied, returns the staged pending
-      result (`:published? false`, `:append-id ...`, `:pending-facts [...]`) so
-      the caller appends `:pending-facts` to the session-facts medium and feeds
-      the real outcome into `ack-fact-append`.
-
-   For pure local non-authoritative previews/tests without a facts medium, use
-   `preview-ui-snapshot` explicitly."
-  ([session ui-snapshot] (apply-ui-snapshot session ui-snapshot {}))
-  ([session ui-snapshot opts]
-   (let [o (if (map? opts) opts {})
-         staged-res (stage-ui-snapshot session ui-snapshot o)]
-     (if-not (:ok? staged-res)
-       (assoc staged-res
-              :inputs []
-              :cancel-inputs []
-              :render (:render session)
-              :signals (:signals session))
-       (if (contains? o :fact-append-outcome)
-         (ack-fact-append (:session staged-res) (:fact-append-outcome o) o)
-         (assoc staged-res
-                :inputs []
-                :cancel-inputs []
-                :render (:render session)
-                :signals (:signals session)))))))
-
-
 (defn preview-ui-snapshot
   "Pure local non-authoritative preview helper (explicitly separate from the
-   authoritative `stage-ui-snapshot` / `apply-ui-snapshot` / `ack-fact-append`
-   path): stages `ui-snapshot` and immediately commits using its exact staged
-   `:append-id` for local rendering/unit-test fixtures."
+   authoritative `stage-ui-snapshot` / `ack-fact-append` path): stages
+   `ui-snapshot` and immediately commits using its exact staged `:append-id`
+   for local rendering/unit-test fixtures."
   ([session ui-snapshot] (preview-ui-snapshot session ui-snapshot {}))
   ([session ui-snapshot opts]
    (let [o (if (map? opts) opts {})
@@ -3727,7 +2607,7 @@
      `:dao.star/input`)."
   ([session http-req] (handle-sse-connect session http-req {}))
   ([session http-req opts]
-   (if-let [req (normalize-request http-req)]
+   (if-let [req (request/normalize-request http-req)]
      (let [o (if (map? opts) opts {})
            exchange (:exchange req)
            path (:path req)
@@ -3738,7 +2618,7 @@
          (error-reply session exchange 405 :yang.html.router/method-not-allowed
                       {:method (:method req)})
 
-         (or (contains-ascii-control? (:raw-path req))
+         (or (request/contains-ascii-control? (:raw-path req))
              (some (fn [[k v]] (or (contains-crlf-or-null? k) (contains-crlf-or-null? v))) headers))
          (error-reply session exchange 400 :yang.html.router/control-char-injection
                       {:path path})
@@ -3748,7 +2628,7 @@
                decoded-tok (when raw-tok (html/percent-decode raw-tok))]
            (cond
              (or (nil? raw-tok) (nil? decoded-tok) (str/blank? decoded-tok)
-                 (contains-ascii-control? decoded-tok))
+                 (request/contains-ascii-control? decoded-tok))
              (error-reply session exchange 400 :yang.html.router/malformed-url
                           {:path path})
 
@@ -3756,7 +2636,7 @@
              (stale-subscribe-reply session exchange :lineage-inactive)
 
              :else
-             (let [c (classify-path (:facts-index session) (str "/s/" raw-tok) (:mount-path session))
+             (let [c (ingress/classify-path (:facts-index session) (str "/s/" raw-tok) (:mount-path session))
                    belongs-to-this-lineage? (and (= :subscribe (:kind c))
                                                  (= (:lineage session) (:lineage c))
                                                  (some? (:occurrence-id session)))]
@@ -3856,7 +2736,7 @@
   [raw]
   (cond
     (nil? raw) nil
-    (string? raw) (decode-target-id-strict raw)
+    (string? raw) (request/decode-target-id-strict raw)
     (html/valid-target-id? raw) raw
     :else nil))
 
@@ -4125,6 +3005,7 @@
            :inputs (conj cancel-evs blur-ev)
            :diagnostics []})))))
 
+
 (defn- normalize-tab-or-key-obs
   [session target-id obs-kind signals next-seq]
   (let [key-str (payload-get signals "key" :key)
@@ -4230,273 +3111,114 @@
 (defn- normalize-text-or-ime-obs
   [session target-id obs-kind signals target-meta gui-id next-seq]
   (let [active-focus (:focus-id session)
-            body-focus-raw (or (payload-get signals "focusId" :focus-id)
-                               (payload-get signals "focus-id" :focus-id))
-            body-focus (when (some? body-focus-raw)
-                         (decode-optional-target body-focus-raw))
-            body-focus-mismatch? (and (some? body-focus-raw)
-                                      (not= body-focus target-id))
-            comp-id-raw (payload-get signals "compositionId" :composition-id)
-            comp-id (when (or (string? comp-id-raw) (keyword? comp-id-raw) (integer? comp-id-raw))
-                      comp-id-raw)
-            edit-id-raw (payload-get signals "editId" :edit-id)
-            edit-id (when (or (string? edit-id-raw) (keyword? edit-id-raw) (integer? edit-id-raw))
-                      edit-id-raw)
-            closed-comp? (and (some? comp-id)
-                              (contains? (get-in session [:ephemeral :closed-compositions]) comp-id))]
-        (if (or (nil? active-focus)
-                (not= target-id active-focus)
-                body-focus-mismatch?)
+        body-focus-raw (or (payload-get signals "focusId" :focus-id)
+                           (payload-get signals "focus-id" :focus-id))
+        body-focus (when (some? body-focus-raw)
+                     (decode-optional-target body-focus-raw))
+        body-focus-mismatch? (and (some? body-focus-raw)
+                                  (not= body-focus target-id))
+        comp-id-raw (payload-get signals "compositionId" :composition-id)
+        comp-id (when (or (string? comp-id-raw) (keyword? comp-id-raw) (integer? comp-id-raw))
+                  comp-id-raw)
+        edit-id-raw (payload-get signals "editId" :edit-id)
+        edit-id (when (or (string? edit-id-raw) (keyword? edit-id-raw) (integer? edit-id-raw))
+                  edit-id-raw)
+        closed-comp? (and (some? comp-id)
+                          (contains? (get-in session [:ephemeral :closed-compositions]) comp-id))]
+    (if (or (nil? active-focus)
+            (not= target-id active-focus)
+            body-focus-mismatch?)
+      (let [diag {:severity :warning
+                  :code :dao.gui.event/focus-mismatch
+                  :focus-id target-id
+                  :active-focus-id active-focus
+                  :node-id target-id}]
+        {:ok? true
+         :session (update session :diagnostics conj diag)
+         :inputs []
+         :diagnostics [diag]})
+      (case obs-kind
+        "ime-start"
+        (if closed-comp?
           (let [diag {:severity :warning
-                      :code :dao.gui.event/focus-mismatch
-                      :focus-id target-id
-                      :active-focus-id active-focus
-                      :node-id target-id}]
+                      :code :yang.html.router/stale-ime-composition
+                      :node-id target-id
+                      :composition-id comp-id}]
             {:ok? true
              :session (update session :diagnostics conj diag)
              :inputs []
              :diagnostics [diag]})
-          (case obs-kind
-            "ime-start"
-            (if closed-comp?
-              (let [diag {:severity :warning
-                          :code :yang.html.router/stale-ime-composition
-                          :node-id target-id
-                          :composition-id comp-id}]
-                {:ok? true
-                 :session (update session :diagnostics conj diag)
-                 :inputs []
-                 :diagnostics [diag]})
-              (let [next-comp (inc (or (:comp-seq session) 0))
-                    cid (or comp-id (str "comp-" next-comp))
-                    eid (or edit-id (str "edit-" next-comp))
-                    ime-state {:node-id target-id
-                               :gui/id gui-id
-                               :focus-id active-focus
-                               :composition-id cid
-                               :edit-id eid
-                               :text ""
-                               :selection {:start 0 :length 0}
-                               :composing? true}
-                    ev (wrap-input session
-                                   (cond-> {:event/kind :ime-preedit
-                                            :event/phase :start
-                                            :node-id target-id
-                                            :focus-id active-focus
-                                            :composition-id cid
-                                            :edit-id eid
-                                            :text ""
-                                            :selection {:start 0 :length 0}
-                                            :input-seq next-seq}
-                                     (some? gui-id) (assoc :gui/id gui-id)))]
-                {:ok? true
-                 :session (-> session
-                              (assoc :input-seq next-seq
-                                     :comp-seq next-comp)
-                              (assoc-in [:ephemeral :ime] ime-state))
-                 :inputs [ev]
-                 :diagnostics []}))
+          (let [next-comp (inc (or (:comp-seq session) 0))
+                cid (or comp-id (str "comp-" next-comp))
+                eid (or edit-id (str "edit-" next-comp))
+                ime-state {:node-id target-id
+                           :gui/id gui-id
+                           :focus-id active-focus
+                           :composition-id cid
+                           :edit-id eid
+                           :text ""
+                           :selection {:start 0 :length 0}
+                           :composing? true}
+                ev (wrap-input session
+                               (cond-> {:event/kind :ime-preedit
+                                        :event/phase :start
+                                        :node-id target-id
+                                        :focus-id active-focus
+                                        :composition-id cid
+                                        :edit-id eid
+                                        :text ""
+                                        :selection {:start 0 :length 0}
+                                        :input-seq next-seq}
+                                 (some? gui-id) (assoc :gui/id gui-id)))]
+            {:ok? true
+             :session (-> session
+                          (assoc :input-seq next-seq
+                                 :comp-seq next-comp)
+                          (assoc-in [:ephemeral :ime] ime-state))
+             :inputs [ev]
+             :diagnostics []}))
 
-            "ime-preedit"
-            (let [raw-text (resolve-text-value signals target-meta)
-                  existing-ime (get-in session [:ephemeral :ime])
-                  cid-mismatch? (and (map? existing-ime)
-                                     (= target-id (:node-id existing-ime))
-                                     (some? comp-id)
-                                     (some? (:composition-id existing-ime))
-                                     (not= comp-id (:composition-id existing-ime)))]
-              (cond
-                (not (string? raw-text))
-                {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+        "ime-preedit"
+        (let [raw-text (resolve-text-value signals target-meta)
+              existing-ime (get-in session [:ephemeral :ime])
+              cid-mismatch? (and (map? existing-ime)
+                                 (= target-id (:node-id existing-ime))
+                                 (some? comp-id)
+                                 (some? (:composition-id existing-ime))
+                                 (not= comp-id (:composition-id existing-ime)))]
+          (cond
+            (not (string? raw-text))
+            {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
 
-                ;; Reject late updates arriving after cancellation or completion!
-                closed-comp?
-                (let [diag {:severity :warning
-                            :code :yang.html.router/stale-ime-composition
-                            :node-id target-id
-                            :composition-id comp-id}]
-                  {:ok? true
-                   :session (update session :diagnostics conj diag)
-                   :inputs []
-                   :diagnostics [diag]})
+            ;; Reject late updates arriving after cancellation or completion!
+            closed-comp?
+            (let [diag {:severity :warning
+                        :code :yang.html.router/stale-ime-composition
+                        :node-id target-id
+                        :composition-id comp-id}]
+              {:ok? true
+               :session (update session :diagnostics conj diag)
+               :inputs []
+               :diagnostics [diag]})
 
-                cid-mismatch?
-                (let [diag {:severity :warning
-                            :code :yang.html.router/unmatched-ime-composition
-                            :node-id target-id
-                            :composition-id comp-id}]
-                  {:ok? true
-                   :session (update session :diagnostics conj diag)
-                   :inputs []
-                   :diagnostics [diag]})
+            cid-mismatch?
+            (let [diag {:severity :warning
+                        :code :yang.html.router/unmatched-ime-composition
+                        :node-id target-id
+                        :composition-id comp-id}]
+              {:ok? true
+               :session (update session :diagnostics conj diag)
+               :inputs []
+               :diagnostics [diag]})
 
-                :else
-                (let [bounded-preedit (truncate-scalars raw-text (:max-preedit-chars session))
-                      sel (parse-selection bounded-preedit (payload-get signals "selection" :selection))]
-                  (if (nil? sel)
-                    {:ok? false :status 400 :code :yang.html.router/malformed-text-selection}
-                    (let [next-comp (if (map? existing-ime) (or (:comp-seq session) 0) (inc (or (:comp-seq session) 0)))
-                          cid (or (:composition-id existing-ime) comp-id (str "comp-" next-comp))
-                          eid (or (:edit-id existing-ime) edit-id (str "edit-" next-comp))
-                          ime-state {:node-id target-id
-                                     :gui/id gui-id
-                                     :focus-id active-focus
-                                     :composition-id cid
-                                     :edit-id eid
-                                     :text bounded-preedit
-                                     :selection sel
-                                     :composing? true}
-                          ev (wrap-input session
-                                         (cond-> {:event/kind :ime-preedit
-                                                  :event/phase :update
-                                                  :node-id target-id
-                                                  :focus-id active-focus
-                                                  :composition-id cid
-                                                  :edit-id eid
-                                                  :text bounded-preedit
-                                                  :selection sel
-                                                  :input-seq next-seq}
-                                           (some? gui-id) (assoc :gui/id gui-id)))]
-                      {:ok? true
-                       :session (-> session
-                                    (assoc :input-seq next-seq
-                                           :comp-seq next-comp)
-                                    (assoc-in [:ephemeral :ime] ime-state))
-                       :inputs [ev]
-                       :diagnostics []})))))
-
-            ;; `ime-end` REQUIRES an active matching composition for this editor;
-            ;; records shared edit/composition identity + full editor value for dedup;
-            ;; committed text is NEVER truncated by `:max-preedit-chars`!
-            "ime-end"
-            (let [raw-text (resolve-text-value signals target-meta)
-                  full-val (let [v (payload-get signals "value" :value)]
-                             (when (string? v) v))
-                  aborted? (boolean (or (payload-get signals "aborted" :aborted?)
-                                        (payload-get signals "cancelled" :cancelled?)))
-                  active-ime (get-in session [:ephemeral :ime])
-                  matches-active? (and (not closed-comp?)
-                                       (map? active-ime)
-                                       (:composing? active-ime)
-                                       (= target-id (:node-id active-ime))
-                                       (or (nil? comp-id)
-                                           (= comp-id (:composition-id active-ime))))]
-              (cond
-                (not (string? raw-text))
-                {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
-
-                (not matches-active?)
-                (let [diag {:severity :warning
-                            :code (if closed-comp?
-                                    :yang.html.router/stale-ime-composition
-                                    :yang.html.router/unmatched-ime-end)
-                            :node-id target-id
-                            :composition-id comp-id}]
-                  {:ok? true
-                   :session (update session :diagnostics conj diag)
-                   :inputs []
-                   :diagnostics [diag]})
-
-                :else
-                (let [prev-preedit (or (:text active-ime) "")
-                      cid (:composition-id active-ime)
-                      eid (or edit-id (:edit-id active-ime))
-                      cleared-session (-> session
-                                          (assoc :input-seq next-seq)
-                                          (assoc-in [:ephemeral :ime] nil))]
-                  (if (or aborted? (empty? raw-text))
-                    {:ok? true
-                     :session (record-closed-composition cleared-session cid :cancelled)
-                     :inputs [(wrap-input cleared-session
-                                          (cond-> {:event/kind :ime-preedit
-                                                   :event/phase :cancel
-                                                   :node-id target-id
-                                                   :focus-id active-focus
-                                                   :composition-id cid
-                                                   :text prev-preedit
-                                                   :reason :composition-aborted
-                                                   :input-seq next-seq}
-                                            (some? eid) (assoc :edit-id eid)
-                                            (some? gui-id) (assoc :gui/id gui-id)))]
-                     :diagnostics []}
-                    {:ok? true
-                     :session (-> cleared-session
-                                  (record-closed-composition cid :committed)
-                                  (update-ephemeral-pending-text target-id (or full-val raw-text))
-                                  (update-ephemeral-last-commit target-id
-                                                                (cond-> {:text raw-text
-                                                                         :source :ime
-                                                                         :composition-id cid}
-                                                                  (some? eid) (assoc :edit-id eid)
-                                                                  (some? full-val) (assoc :value full-val))))
-                     :inputs [(wrap-input cleared-session
-                                          (cond-> {:event/kind :text-commit
-                                                   :event/phase :commit
-                                                   :node-id target-id
-                                                   :focus-id active-focus
-                                                   :composition-id cid
-                                                   :text raw-text
-                                                   :source :ime
-                                                   :input-seq next-seq}
-                                            (some? eid) (assoc :edit-id eid)
-                                            (some? gui-id) (assoc :gui/id gui-id)))]
-                     :diagnostics []}))))
-
-            "ime-cancel"
-            (let [reason-raw (payload-get signals "reason" :reason)
-                  reason (cond
-                           (keyword? reason-raw) reason-raw
-                           (and (string? reason-raw) (not (str/blank? reason-raw)))
-                           (keyword reason-raw)
-                           :else :composition-aborted)
-                  active-ime (get-in session [:ephemeral :ime])]
-              (if (and (map? active-ime) (= target-id (:node-id active-ime)))
-                (let [[s1 cancel-evs] (cancel-ephemeral-ime session reason)]
-                  {:ok? true
-                   :session s1
-                   :inputs cancel-evs
-                   :diagnostics []})
-                {:ok? true :session session :inputs [] :diagnostics []}))
-
-            ;; `text-input`: while composing updates provisional preedit only;
-            ;; deduplicates AT MOST ONE paired post-IME `input` whose value
-            ;; equals the post-composition value (ordinary typing ALWAYS commits!).
-            "text-input"
-            (let [raw-text (resolve-text-value signals target-meta)
-                  active-ime (get-in session [:ephemeral :ime])
-                  composing? (boolean (or (and (map? active-ime)
-                                               (:composing? active-ime)
-                                               (= target-id (:node-id active-ime)))
-                                          (payload-get signals "isComposing" :composing?)))
-                  last-c (get-in session [:ephemeral :last-commit target-id])
-                  post-ime-val (when (map? last-c) (or (:value last-c) (:text last-c)))
-                  dup-after-ime? (and (not composing?)
-                                      (map? last-c)
-                                      (= :ime (:source last-c))
-                                      (not (:input-deduped? last-c))
-                                      (= raw-text post-ime-val)
-                                      (or (nil? edit-id) (= edit-id (:edit-id last-c)))
-                                      (or (nil? comp-id) (= comp-id (:composition-id last-c))))]
-              (cond
-                (not (string? raw-text))
-                {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
-
-                (and composing? closed-comp?)
-                (let [diag {:severity :warning
-                            :code :yang.html.router/stale-ime-composition
-                            :node-id target-id
-                            :composition-id comp-id}]
-                  {:ok? true
-                   :session (update session :diagnostics conj diag)
-                   :inputs []
-                   :diagnostics [diag]})
-
-                composing?
-                (let [bounded-preedit (truncate-scalars raw-text (:max-preedit-chars session))
-                      sel (or (parse-selection bounded-preedit (payload-get signals "selection" :selection))
-                              {:start (scalar-count bounded-preedit) :length 0})
-                      cid (or (:composition-id active-ime) comp-id)
-                      eid (or (:edit-id active-ime) edit-id)
+            :else
+            (let [bounded-preedit (truncate-scalars raw-text (:max-preedit-chars session))
+                  sel (parse-selection bounded-preedit (payload-get signals "selection" :selection))]
+              (if (nil? sel)
+                {:ok? false :status 400 :code :yang.html.router/malformed-text-selection}
+                (let [next-comp (if (map? existing-ime) (or (:comp-seq session) 0) (inc (or (:comp-seq session) 0)))
+                      cid (or (:composition-id existing-ime) comp-id (str "comp-" next-comp))
+                      eid (or (:edit-id existing-ime) edit-id (str "edit-" next-comp))
                       ime-state {:node-id target-id
                                  :gui/id gui-id
                                  :focus-id active-focus
@@ -4504,29 +3226,232 @@
                                  :edit-id eid
                                  :text bounded-preedit
                                  :selection sel
-                                 :composing? true}]
+                                 :composing? true}
+                      ev (wrap-input session
+                                     (cond-> {:event/kind :ime-preedit
+                                              :event/phase :update
+                                              :node-id target-id
+                                              :focus-id active-focus
+                                              :composition-id cid
+                                              :edit-id eid
+                                              :text bounded-preedit
+                                              :selection sel
+                                              :input-seq next-seq}
+                                       (some? gui-id) (assoc :gui/id gui-id)))]
                   {:ok? true
                    :session (-> session
-                                (assoc :input-seq next-seq)
+                                (assoc :input-seq next-seq
+                                       :comp-seq next-comp)
                                 (assoc-in [:ephemeral :ime] ime-state))
-                   :inputs [(wrap-input session
-                                        (cond-> {:event/kind :ime-preedit
-                                                 :event/phase :update
-                                                 :node-id target-id
-                                                 :focus-id active-focus
-                                                 :text bounded-preedit
-                                                 :selection sel
-                                                 :input-seq next-seq}
-                                          (some? cid) (assoc :composition-id cid)
-                                          (some? eid) (assoc :edit-id eid)
-                                          (some? gui-id) (assoc :gui/id gui-id)))]
-                   :diagnostics []})
+                   :inputs [ev]
+                   :diagnostics []})))))
 
-                dup-after-ime?
+        ;; `ime-end` REQUIRES an active matching composition for this editor;
+        ;; records shared edit/composition identity + full editor value for dedup;
+        ;; committed text is NEVER truncated by `:max-preedit-chars`!
+        "ime-end"
+        (let [raw-text (resolve-text-value signals target-meta)
+              full-val (let [v (payload-get signals "value" :value)]
+                         (when (string? v) v))
+              aborted? (boolean (or (payload-get signals "aborted" :aborted?)
+                                    (payload-get signals "cancelled" :cancelled?)))
+              active-ime (get-in session [:ephemeral :ime])
+              matches-active? (and (not closed-comp?)
+                                   (map? active-ime)
+                                   (:composing? active-ime)
+                                   (= target-id (:node-id active-ime))
+                                   (or (nil? comp-id)
+                                       (= comp-id (:composition-id active-ime))))]
+          (cond
+            (not (string? raw-text))
+            {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+
+            (not matches-active?)
+            (let [diag {:severity :warning
+                        :code (if closed-comp?
+                                :yang.html.router/stale-ime-composition
+                                :yang.html.router/unmatched-ime-end)
+                        :node-id target-id
+                        :composition-id comp-id}]
+              {:ok? true
+               :session (update session :diagnostics conj diag)
+               :inputs []
+               :diagnostics [diag]})
+
+            :else
+            (let [prev-preedit (or (:text active-ime) "")
+                  cid (:composition-id active-ime)
+                  eid (or edit-id (:edit-id active-ime))
+                  cleared-session (-> session
+                                      (assoc :input-seq next-seq)
+                                      (assoc-in [:ephemeral :ime] nil))]
+              (if (or aborted? (empty? raw-text))
                 {:ok? true
-                 :session (assoc-in session [:ephemeral :last-commit target-id :input-deduped?] true)
-                 :inputs []
+                 :session (record-closed-composition cleared-session cid :cancelled)
+                 :inputs [(wrap-input cleared-session
+                                      (cond-> {:event/kind :ime-preedit
+                                               :event/phase :cancel
+                                               :node-id target-id
+                                               :focus-id active-focus
+                                               :composition-id cid
+                                               :text prev-preedit
+                                               :reason :composition-aborted
+                                               :input-seq next-seq}
+                                        (some? eid) (assoc :edit-id eid)
+                                        (some? gui-id) (assoc :gui/id gui-id)))]
                  :diagnostics []}
+                {:ok? true
+                 :session (-> cleared-session
+                              (record-closed-composition cid :committed)
+                              (update-ephemeral-pending-text target-id (or full-val raw-text))
+                              (update-ephemeral-last-commit target-id
+                                                            (cond-> {:text raw-text
+                                                                     :source :ime
+                                                                     :composition-id cid}
+                                                              (some? eid) (assoc :edit-id eid)
+                                                              (some? full-val) (assoc :value full-val))))
+                 :inputs [(wrap-input cleared-session
+                                      (cond-> {:event/kind :text-commit
+                                               :event/phase :commit
+                                               :node-id target-id
+                                               :focus-id active-focus
+                                               :composition-id cid
+                                               :text raw-text
+                                               :source :ime
+                                               :input-seq next-seq}
+                                        (some? eid) (assoc :edit-id eid)
+                                        (some? gui-id) (assoc :gui/id gui-id)))]
+                 :diagnostics []}))))
+
+        "ime-cancel"
+        (let [reason-raw (payload-get signals "reason" :reason)
+              reason (cond
+                       (keyword? reason-raw) reason-raw
+                       (and (string? reason-raw) (not (str/blank? reason-raw)))
+                       (keyword reason-raw)
+                       :else :composition-aborted)
+              active-ime (get-in session [:ephemeral :ime])]
+          (if (and (map? active-ime) (= target-id (:node-id active-ime)))
+            (let [[s1 cancel-evs] (cancel-ephemeral-ime session reason)]
+              {:ok? true
+               :session s1
+               :inputs cancel-evs
+               :diagnostics []})
+            {:ok? true :session session :inputs [] :diagnostics []}))
+
+        ;; `text-input`: while composing updates provisional preedit only;
+        ;; deduplicates AT MOST ONE paired post-IME `input` whose value
+        ;; equals the post-composition value (ordinary typing ALWAYS commits!).
+        "text-input"
+        (let [raw-text (resolve-text-value signals target-meta)
+              active-ime (get-in session [:ephemeral :ime])
+              composing? (boolean (or (and (map? active-ime)
+                                           (:composing? active-ime)
+                                           (= target-id (:node-id active-ime)))
+                                      (payload-get signals "isComposing" :composing?)))
+              last-c (get-in session [:ephemeral :last-commit target-id])
+              post-ime-val (when (map? last-c) (or (:value last-c) (:text last-c)))
+              dup-after-ime? (and (not composing?)
+                                  (map? last-c)
+                                  (= :ime (:source last-c))
+                                  (not (:input-deduped? last-c))
+                                  (= raw-text post-ime-val)
+                                  (or (nil? edit-id) (= edit-id (:edit-id last-c)))
+                                  (or (nil? comp-id) (= comp-id (:composition-id last-c))))]
+          (cond
+            (not (string? raw-text))
+            {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+
+            (and composing? closed-comp?)
+            (let [diag {:severity :warning
+                        :code :yang.html.router/stale-ime-composition
+                        :node-id target-id
+                        :composition-id comp-id}]
+              {:ok? true
+               :session (update session :diagnostics conj diag)
+               :inputs []
+               :diagnostics [diag]})
+
+            composing?
+            (let [bounded-preedit (truncate-scalars raw-text (:max-preedit-chars session))
+                  sel (or (parse-selection bounded-preedit (payload-get signals "selection" :selection))
+                          {:start (scalar-count bounded-preedit) :length 0})
+                  cid (or (:composition-id active-ime) comp-id)
+                  eid (or (:edit-id active-ime) edit-id)
+                  ime-state {:node-id target-id
+                             :gui/id gui-id
+                             :focus-id active-focus
+                             :composition-id cid
+                             :edit-id eid
+                             :text bounded-preedit
+                             :selection sel
+                             :composing? true}]
+              {:ok? true
+               :session (-> session
+                            (assoc :input-seq next-seq)
+                            (assoc-in [:ephemeral :ime] ime-state))
+               :inputs [(wrap-input session
+                                    (cond-> {:event/kind :ime-preedit
+                                             :event/phase :update
+                                             :node-id target-id
+                                             :focus-id active-focus
+                                             :text bounded-preedit
+                                             :selection sel
+                                             :input-seq next-seq}
+                                      (some? cid) (assoc :composition-id cid)
+                                      (some? eid) (assoc :edit-id eid)
+                                      (some? gui-id) (assoc :gui/id gui-id)))]
+               :diagnostics []})
+
+            dup-after-ime?
+            {:ok? true
+             :session (assoc-in session [:ephemeral :last-commit target-id :input-deduped?] true)
+             :inputs []
+             :diagnostics []}
+
+            :else
+            (let [origin-raw (payload-get signals "origin" :origin)
+                  origin (when (or (keyword? origin-raw) (string? origin-raw))
+                           (keyword (name origin-raw)))]
+              {:ok? true
+               :session (-> session
+                            (assoc :input-seq next-seq)
+                            (update-ephemeral-pending-text target-id raw-text)
+                            (update-ephemeral-last-commit target-id
+                                                          {:text raw-text :source :input}))
+               :inputs [(wrap-input session
+                                    (cond-> {:event/kind :text-commit
+                                             :event/phase :commit
+                                             :node-id target-id
+                                             :focus-id active-focus
+                                             :text raw-text
+                                             :source :input
+                                             :input-seq next-seq}
+                                      (some? gui-id) (assoc :gui/id gui-id)
+                                      (some? origin) (assoc :origin origin)))]
+               :diagnostics []})))
+
+        ;; `text-commit` (`change`): suppressed during active IME OR when
+        ;; value matches the already-committed value (changed text commits!).
+        "text-commit"
+        (let [active-ime (get-in session [:ephemeral :ime])
+              composing? (and (map? active-ime)
+                              (:composing? active-ime)
+                              (= target-id (:node-id active-ime)))]
+          (if composing?
+            {:ok? true :session session :inputs [] :diagnostics []}
+            (let [raw-text (resolve-text-value signals target-meta)
+                  last-c (get-in session [:ephemeral :last-commit target-id])
+                  last-val (when (map? last-c) (or (:value last-c) (:text last-c)))
+                  duplicate? (and (map? last-c)
+                                  (contains? #{:ime :input} (:source last-c))
+                                  (= raw-text last-val))]
+              (cond
+                (not (string? raw-text))
+                {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+
+                duplicate?
+                {:ok? true :session session :inputs [] :diagnostics []}
 
                 :else
                 (let [origin-raw (payload-get signals "origin" :origin)
@@ -4537,64 +3462,20 @@
                                 (assoc :input-seq next-seq)
                                 (update-ephemeral-pending-text target-id raw-text)
                                 (update-ephemeral-last-commit target-id
-                                                              {:text raw-text :source :input}))
+                                                              (cond-> {:text raw-text :source :change}
+                                                                (some? edit-id) (assoc :edit-id edit-id))))
                    :inputs [(wrap-input session
                                         (cond-> {:event/kind :text-commit
                                                  :event/phase :commit
                                                  :node-id target-id
                                                  :focus-id active-focus
                                                  :text raw-text
-                                                 :source :input
+                                                 :source :change
                                                  :input-seq next-seq}
+                                          (some? edit-id) (assoc :edit-id edit-id)
                                           (some? gui-id) (assoc :gui/id gui-id)
                                           (some? origin) (assoc :origin origin)))]
-                   :diagnostics []})))
-
-            ;; `text-commit` (`change`): suppressed during active IME OR when
-            ;; value matches the already-committed value (changed text commits!).
-            "text-commit"
-            (let [active-ime (get-in session [:ephemeral :ime])
-                  composing? (and (map? active-ime)
-                                  (:composing? active-ime)
-                                  (= target-id (:node-id active-ime)))]
-              (if composing?
-                {:ok? true :session session :inputs [] :diagnostics []}
-                (let [raw-text (resolve-text-value signals target-meta)
-                      last-c (get-in session [:ephemeral :last-commit target-id])
-                      last-val (when (map? last-c) (or (:value last-c) (:text last-c)))
-                      duplicate? (and (map? last-c)
-                                      (contains? #{:ime :input} (:source last-c))
-                                      (= raw-text last-val))]
-                  (cond
-                    (not (string? raw-text))
-                    {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
-
-                    duplicate?
-                    {:ok? true :session session :inputs [] :diagnostics []}
-
-                    :else
-                    (let [origin-raw (payload-get signals "origin" :origin)
-                          origin (when (or (keyword? origin-raw) (string? origin-raw))
-                                   (keyword (name origin-raw)))]
-                      {:ok? true
-                       :session (-> session
-                                    (assoc :input-seq next-seq)
-                                    (update-ephemeral-pending-text target-id raw-text)
-                                    (update-ephemeral-last-commit target-id
-                                                                  (cond-> {:text raw-text :source :change}
-                                                                    (some? edit-id) (assoc :edit-id edit-id))))
-                       :inputs [(wrap-input session
-                                            (cond-> {:event/kind :text-commit
-                                                     :event/phase :commit
-                                                     :node-id target-id
-                                                     :focus-id active-focus
-                                                     :text raw-text
-                                                     :source :change
-                                                     :input-seq next-seq}
-                                              (some? edit-id) (assoc :edit-id edit-id)
-                                              (some? gui-id) (assoc :gui/id gui-id)
-                                              (some? origin) (assoc :origin origin)))]
-                       :diagnostics []})))))))))
+                   :diagnostics []})))))))))
 
 
 (defn- normalize-scroll-obs
@@ -4609,9 +3490,9 @@
                   0)
         raw-anchor (payload-get signals "anchorRow" :anchor-row)
         raw-intra (or (payload-get signals "intraOffset" :intra-offset) 0)]
-    (if-not (and (finite-number? raw-x) (finite-number? raw-y)
+    (if-not (and (request/finite-number? raw-x) (request/finite-number? raw-y)
                  (>= (double raw-x) 0.0) (>= (double raw-y) 0.0)
-                 (finite-number? raw-intra) (>= (double raw-intra) 0.0))
+                 (request/finite-number? raw-intra) (>= (double raw-intra) 0.0))
       {:ok? false :status 400 :code :yang.html.router/malformed-scroll-payload}
       (let [ox (double raw-x)
             oy (double raw-y)
@@ -4672,8 +3553,8 @@
         frame-id (or (payload-get signals "frameId" :frame-id) 0)
         cs-id (or (payload-get signals "coordinateSpaceId" :coordinate-space-id) :viewport)
         time-us (or (payload-get signals "timeUs" :time-us) 0)]
-    (if-not (and (finite-number? dx) (finite-number? dy)
-                 (finite-number? px) (finite-number? py)
+    (if-not (and (request/finite-number? dx) (request/finite-number? dy)
+                 (request/finite-number? px) (request/finite-number? py)
                  (contains? allowed-delta-units delta-unit)
                  (contains? allowed-wheel-phases phase)
                  (some? mods)
@@ -4781,6 +3662,46 @@
 ;; Main HTTP Request Router (`handle-request`)
 ;; =============================================================================
 
+
+(defn- parse-query-params
+  "Local mirror of `yang.html.router.request`'s private strict RFC 3986
+   query-param parser (control-char & malformed-escape rejection; both
+   copies stay private because the request namespace exports exactly its
+   9 documented primitives and `handle-action-post` needs the decoded
+   `action`/`obs` params locally."
+  [query]
+  (cond
+    (or (nil? query) (= "" query))
+    {:ok? true :params {}}
+
+    (not (string? query))
+    {:ok? false :code :yang.html.router/malformed-request}
+
+    (request/contains-ascii-control? query)
+    {:ok? false :code :yang.html.router/control-char-injection}
+
+    :else
+    (reduce (fn [acc pair]
+              (if-not (:ok? acc)
+                acc
+                (if (str/blank? pair)
+                  acc
+                  (let [[rk rv] (str/split pair #"=" 2)
+                        dk (html/percent-decode rk)
+                        dv (if (some? rv) (html/percent-decode rv) "")]
+                    (cond
+                      (or (nil? dk) (nil? dv))
+                      {:ok? false :code :yang.html.router/malformed-percent-encoding}
+
+                      (or (request/contains-ascii-control? dk) (request/contains-ascii-control? dv))
+                      {:ok? false :code :yang.html.router/control-char-injection}
+
+                      :else
+                      (assoc-in acc [:params dk] dv))))))
+            {:ok? true :params {}}
+            (str/split query #"&"))))
+
+
 (defn- handle-action-post
   [session req opts]
   (let [o (if (map? opts) opts {})
@@ -4802,8 +3723,8 @@
       (error-reply session exchange 400 :yang.html.router/malformed-request
                    {:query query})
 
-      (or (contains-ascii-control? (:raw-path req))
-          (contains-ascii-control? query)
+      (or (request/contains-ascii-control? (:raw-path req))
+          (request/contains-ascii-control? query)
           (some (fn [[k v]] (or (contains-crlf-or-null? k) (contains-crlf-or-null? v))) headers))
       (error-reply session exchange 400 :yang.html.router/control-char-injection
                    {:path path})
@@ -4828,7 +3749,7 @@
             qres (parse-query-params query)]
         (cond
           (or (nil? raw-occ) (nil? decoded-occ) (str/blank? decoded-occ)
-              (contains-ascii-control? decoded-occ))
+              (request/contains-ascii-control? decoded-occ))
           (error-reply session exchange 400 :yang.html.router/malformed-url
                        {:path path})
 
@@ -4838,7 +3759,7 @@
           :else
           (let [params (:params qres)
                 raw-action (get params "action")
-                target-id (decode-target-id-strict raw-action)
+                target-id (request/decode-target-id-strict raw-action)
                 raw-obs (get params "obs")
                 obs-kind (if (or (nil? raw-obs) (str/blank? raw-obs))
                            "click"
@@ -4852,12 +3773,12 @@
                            {:action raw-action})
 
               :else
-              (let [sig-res (decode-signals-strict req (:max-body-bytes session))]
+              (let [sig-res (request/decode-signals-strict req (:max-body-bytes session))]
                 (if-not (:ok? sig-res)
                   (error-reply session exchange 400 (:code sig-res) {:path path})
                   (let [signals (:signals sig-res)
                         current-occ (:occurrence-id session)
-                        classified (classify-path (:facts-index session) (str "/k/" raw-occ) (:mount-path session))
+                        classified (ingress/classify-path (:facts-index session) (str "/k/" raw-occ) (:mount-path session))
                         consumed-here? (contains? (:consumed-occurrences session) decoded-occ)
                         stale-by-facts? (and (= :stale (:kind classified))
                                              (= (:lineage session) (:lineage classified)))
@@ -4943,7 +3864,7 @@
      (if (contains? #{:http/ended :http/closed} (:http/event http-req))
        (handle-terminal-event session http-req)
        (let [o (if (map? opts) opts {})
-             req (normalize-request http-req)
+             req (request/normalize-request http-req)
              exchange (:exchange req)
              method (:method req)
              path (:path req)
@@ -4958,8 +3879,8 @@
                (and (some? query) (not (string? query))))
            (error-reply session exchange 400 :yang.html.router/malformed-request {})
 
-           (or (contains-ascii-control? (:raw-path req))
-               (contains-ascii-control? query)
+           (or (request/contains-ascii-control? (:raw-path req))
+               (request/contains-ascii-control? query)
                (some (fn [[k v]] (or (contains-crlf-or-null? k) (contains-crlf-or-null? v))) headers))
            (error-reply session exchange 400 :yang.html.router/control-char-injection
                         {:path path})
@@ -4972,7 +3893,7 @@
              (let [resp-headers {"content-type" "application/javascript; charset=utf-8"
                                  "cache-control" "no-store"
                                  "x-content-type-options" "nosniff"}
-                   body (if (= :head method) "" adapter-script-source)
+                   body (if (= :head method) "" (adapter-script))
                    {:keys [response effects]} (http-response-bundle exchange 200 resp-headers body)]
                {:session session
                 :response response

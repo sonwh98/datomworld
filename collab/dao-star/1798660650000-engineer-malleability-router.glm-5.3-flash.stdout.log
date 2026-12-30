@@ -1,0 +1,34 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+Slice 1 complete — all four verification lanes green. Summary:
+
+## Implementation
+
+**`src/cljc/yang/html/router/request.cljc`** (new, 879 lines) — JSON/EDN readers, strict target decoding, HTTP-map normalization, signal bounds. Exactly **9 public `defn`s** (`parse-json`, `parse-edn-map`, `decode-target-id-strict`, `decode-signals-strict`, `normalize-request`, `split-path-and-query`, `contains-ascii-control?`, `finite-number?`, `code-point->str` — five promoted from `defn-`), public def `default-max-body-bytes` (referenced from router), the `(declare parse-json-value)` forward declaration with its definitions, all other parser helpers `defn-`, `:cljd`-first reader conditionals preserved.
+
+**`src/cljc/yang/html/router/ingress.cljc`** (new, 239 lines) — the 10 lineage/routing functions (`root-fact`, `consumption-fact`, `ended-fact`, `export-fact`, `fold-fact`, `fold-facts`, `resolve-token`, `classify-path`, `route-ingress`, `apply-router-forward-outcome`) + `empty-facts-index`. Direction `router → ingress → request`, no leaf requires router, original `:yang.html.router/...` keywords preserved.
+
+**`src/cljc/yang/html/router.cljc`** — now 4027 lines, exactly **16 public `defn`s**; the 10 listed functions demoted to `defn-`; `dao.host.bytes` and the edn requires moved out with the code that used them.
+
+**`test/yang/html/router_test.cljc`** — parser/ingress tests retargeted to `request`/`ingress`; `apply-ui-snapshot` no-ack staging exercised via `stage-ui-snapshot` (plus pending-facts/`:unpublished` assertions, strengthening the old contract); `lease-holding?` via `stage-ui-snapshot` grant admission/refusal (with diagnostic-code check); `adapter-script` via the served `handle-request` GET adapter route with revision-guard assertions kept; shape test expanded to all three files with exact allowed requires and 16/9/10 public-defn locks. Zero coverage loss; only external consumer (`dual_peer.cljc`) uses kept-public functions, untouched.
+
+Two structural notes a reviewer should know: `non-empty-str?` and `parse-query-params` exist as private mirrors in both router.cljc and their home namespace — both are used on both sides of the split and the plan's fixed public-defn caps (9/10) forbid exporting them (documented in docstrings).
+
+**Fidelity proof**: every moved/staying range was assembled by line-splice and mechanically verified byte-identical against `git show HEAD` modulo the counted rewrites (`target/verify_splice.py`: all checks pass).
+
+## Verification results (foreground)
+
+| Lane | Command | Result |
+|---|---|---|
+| JVM | `clojure -M:test -n yang.html.router-test -n dao.star.dual-peer-test` | **17 tests / 417 assertions, 0 failures, 0 errors** |
+| CLJS/Node | see note | **17 tests / 380 assertions, 0 failures, 0 errors** |
+| CLJD/Dart | `bb src/dev/cljd_agg.clj --only yang.html.router-test,dao.star.dual-peer-test` | **17 tests, All tests passed!** |
+
+CLJS note: `clojure -M:cljs …` was permission-gated in this worktree, so I ran the sanctioned `bb src/dev/affected.clj --lane cljs --changed <in-scope files>` wrapper — it computes the ns-regexp itself and ran the same shadow `--config-merge` compile (exit 0, 27s; it also pulled in two conformance namespaces from the reverse closure, both passing). The autorun then hit `Cannot find module '@noble/hashes/blake3.js'` (no node_modules in this worktree), so I used the prompt's prescribed fallback: `node target/node-tests.js --test=yang.html.router-test,dao.star.dual-peer-test` with `NODE_PATH=/Users/sto/workspace/datomworld/node_modules` via a bb wrapper — **no node_modules symlinks left behind**.
+
+## Final state
+
+- `git diff --check` — clean (one EOF blank-line flagged mid-round, fixed).
+- `git status --short` — `M router.cljc`, `M router_test.cljc`, `?? router/request.cljc`, `?? router/ingress.cljc`, plus the two pre-existing untracked collab prompt/log files; `.flutter-plugins-dependencies` restored after flutter pub dirtied it.
+- Public `defn` counts: **router.cljc = 16, request.cljc = 9, ingress.cljc = 10** (locked by the shape test).
+
+Nothing committed — ready for reviewer dispatch.
