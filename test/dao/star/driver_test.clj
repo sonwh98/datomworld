@@ -10,6 +10,7 @@
             [dao.star.driver :as driver]
             [dao.star.facts :as facts]
             [dao.star.lease :as lease]
+            [dao.star.lease.grantor :as grantor]
             [dao.star.router :as router]
             [dao.stream :as stream]
             [dao.stream.memory-log :as memory-log]
@@ -144,13 +145,13 @@
                             (swap! open disj id)
                             (stream/append! ingress {:http/exchange id
                                                      :http/event :http/closed})))
-         xl (lease/make-exchange-lease
+         xl (grantor/make-exchange-lease
               {:ingress ingress :egress egress :lease-medium exchange-lease
                :tick (:exchange ticks) :open-exchanges (fn [] @open)
                :close-exchange close-exchange :units units :duration dur
                :cadence {:ms 10} :tolerance {:ms 0} :capacity 256
                :subscription-max {:ms subscription-max-ms}})
-         ll (lease/make-lineage-lease
+         ll (grantor/make-lineage-lease
               {:facts raw-facts :lease-medium lineage-lease :tick (:lineage ticks)
                :retire! (fn [s] (when retire? (driver/retire! drv s)))
                :units units :duration dur :cadence {:ms 10} :tolerance {:ms 0}
@@ -184,8 +185,8 @@
   "Every stepped part once, three rounds so each hand-off lands."
   [w]
   (dotimes [_ 3]
-    (lease/exchange-lease-step! (:xl w))
-    (lease/lineage-lease-step! (:ll w))
+    (grantor/exchange-lease-step! (:xl w))
+    (grantor/lineage-lease-step! (:ll w))
     (router/router-step! (:router w))
     (driver/driver-step! (:driver w))
     (boundary-step! w)))
@@ -500,7 +501,7 @@
   (let [w (start! (world {:ingress-capacity 3}))
         ids (vec (for [_ (range 6)] (call! w :get "/unrouted")))
         x (:xl w)]
-    (lease/exchange-lease-step! x)
+    (grantor/exchange-lease-step! x)
     (is (= (set ids) @(:open w)))
     (is (= (set ids) (:leased @x)) "every open exchange is leased, the evicted ones afresh")
     (let [granted (filter #(= :dao.lease/accepted (:dao.lease/status %)) (values (:exchange-lease w)))]

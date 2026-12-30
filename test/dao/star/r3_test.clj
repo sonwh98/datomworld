@@ -7,6 +7,7 @@
             [dao.star.driver-test :as h]
             [dao.star.facts :as facts]
             [dao.star.lease :as lease]
+            [dao.star.lease.grantor :as grantor]
             [dao.star.router :as router]
             [dao.stream :as stream]))
 
@@ -44,21 +45,21 @@
                        :facts-declaration (lease/facts-declaration)}]
     (testing "the complete declaration assembles"
       (is (= :assembled (refused #(driver/make-driver driver-config))))
-      (is (= :assembled (refused #(lease/make-lineage-lease ll-config))))
+      (is (= :assembled (refused #(grantor/make-lineage-lease ll-config))))
       (is (= :assembled (refused #(router/make-router router-config)))))
     (testing "an :evict-oldest declaration is refused on the declaration"
       (is (= :session-facts (refused #(driver/make-driver
                                         (assoc driver-config :facts-declaration evicting)))))
-      (is (= :session-facts (refused #(lease/make-lineage-lease
+      (is (= :session-facts (refused #(grantor/make-lineage-lease
                                         (assoc ll-config :facts-declaration evicting)))))
       (is (= :session-facts (refused #(router/make-router
                                         (assoc router-config :facts-declaration evicting)))))
       (is (= :session-facts (refused #(router/make-router (dissoc router-config :facts-declaration))))))
     (testing "a subscription cap is required"
-      (is (= :assembled (refused #(lease/make-exchange-lease xl-config))))
-      (is (= :subscription-cap (refused #(lease/make-exchange-lease
+      (is (= :assembled (refused #(grantor/make-exchange-lease xl-config))))
+      (is (= :subscription-cap (refused #(grantor/make-exchange-lease
                                            (dissoc xl-config :subscription-max)))))
-      (is (= :subscription-cap (refused #(lease/make-exchange-lease
+      (is (= :subscription-cap (refused #(grantor/make-exchange-lease
                                            (assoc xl-config :subscription-max {:ms 0}))))))))
 
 

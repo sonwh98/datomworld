@@ -10,6 +10,7 @@
             [dao.star.driver :as driver]
             [dao.star.driver-test :as h]
             [dao.star.lease :as lease]
+            [dao.star.lease.grantor :as grantor]
             [dao.star.router :as router]
             [dao.stream :as stream]
             [dao.stream.http :as http]
@@ -49,7 +50,7 @@
                :exchange-renewal-interval interval
                :session-capacity 64 :lease-capacity 1024
                :facts-declaration (lease/facts-declaration)})
-        xl (lease/make-exchange-lease
+        xl (grantor/make-exchange-lease
              {:ingress ingress :egress egress :lease-medium exchange-lease
               :tick (:exchange ticks)
               :open-exchanges #(http/open-exchanges boundary)
@@ -57,7 +58,7 @@
               :units h/units :duration {:ms duration-ms} :cadence {:ms 10}
               :tolerance {:ms 0} :capacity 1024
               :subscription-max {:ms 100000000}})
-        ll (lease/make-lineage-lease
+        ll (grantor/make-lineage-lease
              {:facts facts :lease-medium lineage-lease :tick (:lineage ticks)
               :retire! #(driver/retire! drv %) :units h/units
               :duration {:ms duration-ms} :cadence {:ms 10} :tolerance {:ms 0}
@@ -75,8 +76,8 @@
                            (doseq [t (vals ticks)]
                              (stream/append! t (dl/tick {:ms now}))))
                          (try
-                           (lease/exchange-lease-step! xl)
-                           (lease/lineage-lease-step! ll)
+                           (grantor/exchange-lease-step! xl)
+                           (grantor/lineage-lease-step! ll)
                            (router/router-step! rt)
                            (driver/driver-step! drv)
                            (http/egress-step boundary)
