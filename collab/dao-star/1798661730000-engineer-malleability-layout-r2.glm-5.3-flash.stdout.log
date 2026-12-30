@@ -1,0 +1,28 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+All 3 Codex R1 findings are fixed and verified on all four lanes.
+
+## Fixes
+
+**MAJOR-1 — `pixel_grid.cljc` dead helpers** (routed, not removed): `snap-device-geometry` still builds the one-snap-per-distinct-boundary table with `snap-pixels`, but per-entry materialization now genuinely runs the whole retained chain — each axis-aligned entry goes through `snap-rect` → two `snap-edge-span` calls (which compose the canonical shared end boundary and read both boundaries from the table), and the baseline maps through `snap-coord`. The helpers take the `boundary-px` table directly (no optional arities), so there are zero unreachable branches left in the namespace. Outputs are bit-identical to the R1 implementation — composition and snapping expressions are unchanged, only the call routing.
+
+**MAJOR-2 — dead invalid-cap fallback** (`layout.cljc:1187`): consolidated into `cap-height-center-offset`. `cross-align-offset` now delegates `:optical-center` (and `:center` unless `:optical-center?` is explicitly `false`) unconditionally to `cap-height-center-offset`, which owns the `valid-cap-height?` check and the typographic fallback; the pre-check locals (`valid-cap?`/`optical?`) are gone. Numerically identical: the fallback formula `(c-ext − child-ext)/2` is the exact expression `cap-height-center-offset` computes with `fallback-height = child-ext`.
+
+**MINOR-1** — `build-index` 1-arity now forwards `(viewport/build-index extents)` so `viewport` owns the default options.
+
+## Verification
+
+Mutation probe (read-only `with-redefs-fn` on the JVM, the reviewer's own acceptance standard):
+- Snapping one entry `{:x 0.1 :y 0.0 :width 4.3 :height 2.0 :ascent 5.0}` at 1.25× executed `:snap-rect`, `:snap-edge-span`, `:snap-coord` and produced the correct `:px-bounds [0 0 6 2]`, `:px-baseline 6`, `:baseline-y 4.8`.
+- Redefining `cap-height-center-offset` to throw makes `cross-align-offset :optical-center` with `##NaN` cap throw **through the delegate** (previously it returned 6.0 without ever calling it); unmutated values stay exact: `6.0` invalid / `5.0` valid.
+- `(= (build-index [3 5 7]) (build-index [3 5 7] {}))` → true.
+
+Gates (foreground):
+
+| Lane | Result |
+|---|---|
+| JVM (`clojure -M:test -n …`, 6 namespaces) | **71 tests / 4041 assertions / 0 failures, 0 errors** |
+| CLJS/Node (shadow `compile test` + ns-regexp) | **68 tests / 3514 assertions / 0 failures, 0 errors**, 0 warnings |
+| CLJD/Dart (`bb src/dev/cljd_agg.clj --only …`) | **All tests passed!** (68 across 6 shards) |
+| `git diff --check` | clean |
+
+`.flutter-plugins-dependencies` was restored after `flutter pub get`; `git status` shows only the 4 in-scope modified files + 3 created files (plus the collab round artifacts). The exact 22-public-defn API, pixel-grid exports, dependency graph, and test retargeting are unchanged from R1; work remains uncommitted on `feat/malleability-layout`.

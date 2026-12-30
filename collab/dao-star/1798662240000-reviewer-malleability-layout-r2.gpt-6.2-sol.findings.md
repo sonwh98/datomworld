@@ -1,0 +1,5 @@
+**MAJOR — `snap-coord` still loses its negative half-pixel coverage.** The tie fixtures put signed coordinates in `:x`, which goes through `snap-edge-span`. `snap-coord` runs only for baselines. An in-memory mutation that made `snap-coord` return `0.0` for every negative coordinate left all 1,108 lowering assertions green. Route span offsets through `snap-coord` or add baseline assertions for the original signed tie cases. [Tie fixtures](/Users/sto/workspace/datomworld-malleability-layout/test/dao/gui/layout_lowering_test.cljc:452) · [Snapping call site](/Users/sto/workspace/datomworld-malleability-layout/src/cljc/dao/gui/layout/pixel_grid.cljc:143)
+
+The cap-height fallback and one-argument `build-index` fixes are verified. The JVM passed 71 tests and 4,041 assertions. The existing Node build passed 68 tests and 3,514 assertions. `git diff --check` passed. No files were edited.
+
+**REQUEST_CHANGES**

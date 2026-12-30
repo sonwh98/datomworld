@@ -1,0 +1,33 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+R3 fix complete and verified.
+
+## The fix
+
+`src/cljc/dao/gui/layout/pixel_grid.cljc` — `snap-edge-span`'s logical offsets now route through `snap-coord`:
+
+```clojure
+start' (snap-coord c0 s boundary-px)
+end'   (snap-coord c1 s boundary-px)
+```
+
+replacing the inline `(if (zero? p0) 0.0 (/ (double p0) s))` duplicates (`p0`/`p1` stay for `:px-start`/`:px-end`/`span-px`). Numerically identical — `snap-coord` computes exactly the expression that was inlined — so every signed `:x` tie fixture now genuinely exercises `snap-coord` on the public `snap-device-geometry` path.
+
+## Mutation proof (reviewer's exact scenario)
+
+With `snap-coord` mutated to return `0.0` for negative coordinates (the mutation that left all 1,108 lowering assertions green in R2), the tie-fixture assertion on the signed case flips from `−2.0` to `0.0` — an immediate failure:
+
+- unmutated: `:x` = **−2.0** (matches the k=−3 @ 1.0× fixture expectation)
+- mutated: `:x` = **0.0** → assertion killed
+- positive-coordinate paths unaffected (baseline-y stays 5.0), so only the signed fixtures kill it, as the finding demanded
+
+(One probe detour: the mutation check needs the `test/` classpath without triggering the full test runner — `clojure -M:test -e` launches the cognitect runner and trips on ungenerated ANTLR classes, and `-A:test` is permission-gated in this worktree. The probe runs under `clojure -M -e` by replaying the fixture's exact assertion expression against `snap-device-geometry` directly.)
+
+## Gates (foreground, per brief)
+
+| Lane | Result |
+|---|---|
+| JVM (`clojure -M:test -n dao.gui.layout-lowering-test -n dao.gui.layout-integration-test`) | **27 tests / 1658 assertions / 0 failures, 0 errors** |
+| Targeted CLJS/Node (six namespaces) | **68 tests / 3514 assertions / 0 failures, 0 errors**, 0 warnings |
+| `git diff --check` | clean |
+
+`git status` still shows exactly the 4 modified + 3 created in-scope files (plus collab round artifacts); the change is uncommitted on `feat/malleability-layout`, consistent with the earlier rounds.
