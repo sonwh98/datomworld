@@ -1,13 +1,11 @@
 (ns yang.postgraphics.wgpu
   "Portable material specialization and finite compilation stages."
-  (:require [clojure.string :as str]
-            [dao.host.bytes :as bytes]
-            [dao.host.float :as float]
-            [dao.host.hash :as hash]
-            [dao.host.integer :as integer]
+  (:require [dao.host.bytes :as bytes]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
-            [yang.postgraphics.wgpu.shaders.source :as source]
+            [dao.postgraphics.uast :as uast]
+            [dao.postgraphics.world :as world]
+            [yang.postgraphics.wgpu.uast :as wgpu-uast]
             [yang.postgraphics.wgpu.draw2d :as ui]
             [yang.postgraphics.wgpu.text :as text]
             [yang.postgraphics.wgpu.packing :as packing]
@@ -20,25 +18,19 @@
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
 
 
-(defn- normalized
-  [v]
-  (cond
-    (number? v)
-    (do (check (and (float/finite? (double v)) (<= -9007199254740991 v 9007199254740991)) :number)
-        (if (float/integral? (double v)) (integer/trunc-native (double v)) v))
-    (vector? v) (mapv normalized v)
-    (or (set? v) (map? v))
-    (let [result (if (map? v)
-                   (into {} (map (fn [[k value]] [(normalized k) (normalized value)])) v)
-                   (into #{} (map normalized) v))]
-      (check (= (count result) (count v)) :duplicate-key)
-      result)
-    :else v))
-
-
 (defn address
   [value]
-  (jing/segment-key (normalized value)))
+  (try
+    (world/address value)
+    (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+      (let [r (world/refusal-reason e)
+            mapped (case r
+                     (:nonfinite :unsafe-integer :unsupported-number) :number
+                     (:duplicate-key :duplicate-element) :duplicate-key
+                     r)]
+        (if mapped
+          (throw (ex-info (name mapped) (assoc (ex-data e) :reason mapped)))
+          (throw e))))))
 
 
 (defn- program
@@ -52,175 +44,207 @@
    :dao.nao.wgpu/vertex []})
 
 
-(defn- type-name
-  [t]
-  (cond
-    (#{:f32 :i32 :u32 :bool} t) (name t)
-    (and (vector? t) (= 3 (count t)) (= :f32 (second t)) (#{2 3 4} (last t)))
-    (case (first t)
-      :vec (str "vec" (last t) "<f32>")
-      :mat (str "mat" (last t) "x" (last t) "<f32>")
-      (check false :type))
-    :else (check false :type)))
-
-
-(defn- literal
-  [t x]
-  (case t
-    :f32 (do (check (and (number? x) (<= -3.40282346e38 x 3.40282346e38)) :literal)
-             (if (zero? x) "0.0f"
-                 (let [[digits exp] (float/float-digits (double x))]
-                   (str (when (neg? x) "-") digits "e" (- (inc exp) (count digits)) "f"))))
-    :bool (do (check (boolean? x) :literal) (str x))
-    (:i32 :u32) (do (check (and (integer? x) (if (= t :i32) (<= -2147483648 x 2147483647)
-                                                 (<= 0 x 4294967295))) :literal)
-                    (str x (if (= t :i32) "i" "u")))
-    (let [ty (type-name t)]
-      (check (and (vector? x) (= (count x) (if (= :mat (first t)) (* (last t) (last t)) (last t)))) :literal)
-      (str ty "(" (str/join ", " (map #(literal :f32 %) x)) ")"))))
+(def ^:private allowed-admitted-key-keys
+  #{:graph :stage :uniformity :constants})
 
 
 (defn specialization-key
-  "Use normalized admission data. Runtime field and parameter values are absent."
-  [{:keys [key graph status]} {:keys [manifest entry attribute-signature precision features]}]
-  (check (and (= status :admitted) (= (:graph key) (address graph))
-              (= (:stage graph) (:stage key)) (:uniformity key)
-              (= (:constants key) (into {} (map (fn [c] [(:name c) (select-keys c [:type :value])])) (:constants graph)))
-              manifest entry (= :f32 precision) (set? features)
-              (= attribute-signature (mapv (juxt :name :type :uniform) (:inputs graph))))
-         :specialization-pins)
-  (let [basis (normalized (-> key (dissoc :constants)
-                              (assoc :manifest manifest :entry entry :attribute-signature attribute-signature
-                                     :precision precision :features features :typed-constants (:constants key))))]
-    {:address (jing/segment-key basis) :basis basis
-     :digest (bytes/to-vector (hash/blake3-bytes (jing/canonical-bytes basis)))}))
+  "Use normalized admission data via `dao.postgraphics.uast/specialization-key`.
+   Locked strictly to `:legacy-material-v1` (P1-03). Runtime field and
+   parameter values are absent. Preserves the 32-byte vector `:digest` view
+   converted explicitly from canonical lowercase hex."
+  [admitted options]
+  (let [plain-opts? (wgpu-uast/plain-map? options)
+        _ (when (and plain-opts?
+                     (contains? options :binding-realization)
+                     (not= :legacy-material-v1 (:binding-realization options)))
+            (throw (ex-info "interface" {:reason :interface
+                                         :binding-realization (:binding-realization options)})))
+        ok-maps? (and (wgpu-uast/plain-map? admitted)
+                      plain-opts?
+                      (wgpu-uast/plain-map? (:graph admitted))
+                      (wgpu-uast/plain-map? (:key admitted)))
+        {:keys [key graph status]} (when ok-maps? admitted)
+        {:keys [manifest entry attribute-signature precision features]} (when ok-maps? options)
+        ;; P2-04: bounded structural validation over the ENTIRE graph, key, and
+        ;; options BEFORE any world/address or world/normalize call!
+        bounded-ok? (and ok-maps?
+                         (= :ok (:status (wgpu-uast/check-graph-envelope graph)))
+                         (nil? (wgpu-uast/bounded-value-check key))
+                         (nil? (wgpu-uast/bounded-value-check options)))
+        consts-vec? (and bounded-ok?
+                         (vector? (get graph :constants []))
+                         (every? #(and (wgpu-uast/plain-map? %) (keyword? (:name %)))
+                                 (get graph :constants [])))
+        inputs-vec? (and bounded-ok?
+                         (vector? (:inputs graph))
+                         (every? wgpu-uast/plain-map? (:inputs graph)))
+        norm-key-consts (when bounded-ok?
+                          (try (world/normalize (:constants key))
+                               (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+                                 ::invalid)))
+        norm-graph-consts (when consts-vec?
+                            (try (world/normalize (uast/constants-of (get graph :constants [])))
+                                 (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+                                   ::invalid)))
+        graph-addr (when bounded-ok?
+                     (try (world/address graph)
+                          (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+                            nil)))]
+    (check (and bounded-ok?
+                consts-vec?
+                inputs-vec?
+                (= status :admitted)
+                (= allowed-admitted-key-keys (set (keys key)))
+                (some? graph-addr)
+                (= (:graph key) graph-addr)
+                (= (:stage graph) (:stage key))
+                (wgpu-uast/plain-map? (:uniformity key))
+                (not= ::invalid norm-key-consts)
+                (= norm-key-consts norm-graph-consts)
+                (or (keyword? manifest) (and (string? manifest) (pos? (count manifest))))
+                entry (= :f32 precision) (set? features) (every? keyword? features)
+                (= attribute-signature (mapv (juxt :name :type :uniform) (:inputs graph))))
+           :specialization-pins)
+    (let [raw-ir (get options :input-realizations {})
+          norm-ir (when (map? raw-ir)
+                    (into {} (remove (fn [[_ v]] (= :linear v))) raw-ir))
+          sk-opts (cond-> (assoc (select-keys options [:manifest :entry :attribute-signature
+                                                       :precision :features])
+                                 :binding-realization :legacy-material-v1
+                                 :output-transfer (get options :output-transfer :linear)
+                                 :alpha-mode (get options :alpha-mode :premultiplied))
+                    (seq norm-ir) (assoc :input-realizations norm-ir))
+          canonical-admitted (assoc admitted
+                                    :key {:graph graph-addr
+                                          :stage (:stage key)
+                                          :uniformity (:uniformity key)
+                                          :constants norm-key-consts})
+          sk (uast/specialization-key canonical-admitted sk-opts)]
+      {:address (:address sk)
+       :basis (:basis sk)
+       :digest (wgpu-uast/hex->bytes (:digest sk))})))
 
 
-(def ^:private binary
-  {:add "+" :sub "-" :mul "*" :div "/" :less "<" :greater ">" :equal "==" :less-equal "<=" :greater-equal ">="})
+(def ^:private legacy-binary-ops
+  #{:add :sub :mul :div :less :greater :equal :less-equal :greater-equal})
 
 
-(defn- primitive
-  [op args]
-  (let [[a b c] (map first args)
-        [x y] (map second args)
-        n (count args)
-        same? (and (= 2 n) (= a b))
-        scalar? (#{:f32 :i32 :u32} a)
-        vector? (and (vector? a) (= :vec (first a)))
-        builtin #(vector % (str (name op) "(" (str/join ", " (map second args)) ")"))]
-    (cond
-      (binary op)
-      (let [cmp? (not (#{:add :sub :mul :div} op))]
-        (check (and same? (or scalar? (and (not cmp?) vector?))) :operand-types)
-        [(if cmp? :bool a) (str "(" x " " (binary op) " " y ")")])
-      (and (= :neg op) (= 1 n) (or vector? (#{:i32 :f32} a))) [a (str "(-" x ")")]
-      (and (= :f32 op) scalar? (= 1 n)) (builtin :f32)
-      (and (#{:min :max :pow} op) same? (or (= a :f32) vector?)) (builtin a)
-      (and (#{:clamp :mix} op) (= 3 n) (= a b) (or vector? (= a :f32))
-           (or (= a c) (and (= op :mix) (= c :f32)))) (builtin a)
-      (and (= :dot op) same? vector?) (builtin :f32)
-      (and (#{:abs :normalize} op) (= 1 n) (or vector? (and (= :abs op) (= :f32 a)))) (builtin a)
-      :else (check false :unsupported-primitive))))
+(defn- map-args-reason
+  [node-type op]
+  (cond
+    (= :call node-type)
+    (if (contains? legacy-binary-ops op)
+      :operand-types
+      :unsupported-primitive)
+
+    (= :invoke node-type)
+    :call
+
+    :else :call))
 
 
-(defn- emit-expression
-  "Inline named calls. Specialization-time unrolling keeps field indices literal.
-   Bound expansion even when a caller supplies a malformed admission proof."
-  [graph params]
-  (let [constants (into {} (map (juxt :name identity)) (:constants graph))
-        fields (into {} (map-indexed (fn [i f] [(:name f) (assoc f :id (str "field" i))]) (:fields graph)))
-        work (atom 0)
-        lines (atom [])
-        scalar (fn [node]
-                 (if (= :constant (:type node)) (constants (:name node))
-                     (when (= :literal (:type node)) node)))]
-    (letfn [(read-at
-              [field i]
-              (let [{:keys [id type length]} (fields field)]
-                (check (and id (integer? i) (<= 0 i) (< i length)) :field-bounds)
-                [type (str id "[" i "]")]))
-            (emit
-              [{:keys [type args op] :as node} env depth]
-              (check (and (< depth 96) (<= (swap! work inc) 4096)) :work-limit)
-              (let [child #(emit % env (inc depth))
-                    k (:name node)
-                    [t expr]
-                    (case type
-                      :param (get-in env [:params k])
-                      :constant (let [{:keys [type value]} (constants k)] [type (literal type value)])
-                      :literal [(:value-type node) (literal (:value-type node) (:value node))]
-                      :call (primitive op (mapv child args))
-                      :read (read-at (:field node) (:value (scalar (:index node))))
-                      :component (let [[vt v] (child (:of node)) i (:index node)]
-                                   (check (and (vector? vt) (= :vec (first vt)) (integer? i) (<= 0 i) (< i (last vt))) :component)
-                                   [:f32 (str v "[" i "]")])
-                      :combine (let [xs (mapv child (:of node)) vt [:vec :f32 (count xs)]]
-                                 (check (every? #(= :f32 (first %)) xs) :component)
-                                 [vt (str (type-name vt) "(" (str/join ", " (map second xs)) ")")])
-                      :if (let [[test pred] (child (:test node))
-                                [a x] (child (:then node)) [b y] (child (:else node))]
-                            (check (and (= :bool test) (= a b)) :branch-type)
-                            [a (str "select(" y ", " x ", " pred ")")])
-                      :invoke (let [{:keys [params body]} (get-in graph [:functions k])]
-                                (check (and body (= (count args) (count params)) (not (contains? (:stack env) k))) :call)
-                                (emit body (-> env (assoc :params (zipmap params (mapv child args)))
-                                               (update :stack conj k)) (inc depth)))
-                      :fold (let [n (:value (scalar (:count node))) field (:over node)]
-                              (check (and (integer? n) (fields field) (<= 0 n (min 64 (:length (fields field))))) :loop-bound)
-                              (reduce (fn [acc i]
-                                        (let [result (emit (:body node)
-                                                           (assoc env :fold/acc acc :fold/index [:i32 (literal :i32 i)]
-                                                                  :fold/element (read-at field i)) (inc depth))]
-                                          (check (= (first acc) (first result)) :fold-type)
-                                          result))
-                                      (child (:init node)) (range n)))
-                      (:fold/acc :fold/element :fold/index) (env type)
-                      (check false :unsupported-node))]
-                (check (and t expr) :unbound)
-                (let [id (str "v" (count @lines))]
-                  (swap! lines conj (str "  let " id ": " (type-name t) " = " expr ";\n"))
-                  [t id])))]
-      (let [output (first (:outputs graph))
-            [t id] (emit (get-in graph [:bodies (:name output)]) {:params params :stack #{}} 0)]
-        (check (= t (:type output)) :output)
-        [(apply str @lines) id]))))
+(defn- map-admission-reason
+  "Translate `dao.postgraphics.uast/admit` diagnostics back to the historical
+   `yang.postgraphics.wgpu` refusal vocabulary while retaining full UAST
+   diagnostics in `ex-data` (P2-03)."
+  [admission-reason diagnostics node-type node-op]
+  (let [d (first diagnostics)
+        req (:requirement d)
+        path (or (:node-path d) (:path d))
+        op (or (get-in d [:evidence :op]) node-op)]
+    (case admission-reason
+      (:effect :captured-function :dynamic-allocation :indirect-call :unknown-node)
+      :unsupported-node
+
+      :unbound-field
+      (if (= :over req) :loop-bound :field-bounds)
+
+      (:index-integer-required :field-required)
+      (cond
+        (= :over req) :loop-bound
+        (= :args req) (map-args-reason node-type op)
+        :else :field-bounds)
+
+      :unproven-index
+      (if (contains? (:evidence d) :of) :component :field-bounds)
+
+      (:recursion :function-unresolved :inline-depth-exceeded)
+      :call
+
+      (:fold-field-bound :loop-bound :unproven-bound :count-integer-required)
+      :loop-bound
+
+      (:work-exceeded :depth-exceeded :complexity-budget)
+      :work-limit
+
+      (:unbound-param :unbound-constant :unbound-binding)
+      :unbound
+
+      (:unknown-op :derivative-stage :derivative-in-divergent)
+      :unsupported-primitive
+
+      :boolean-test
+      :branch-type
+
+      (:type :arity :type-mismatch :scalar-required :vector-required)
+      (cond
+        (= :op req) (if (contains? legacy-binary-ops op)
+                      :operand-types
+                      :unsupported-primitive)
+        (= :test req) :branch-type
+        (= :body req) :fold-type
+        (= :of req) :component
+        (= :args req) (map-args-reason node-type op)
+        (and (vector? path) (= 2 (count path)) (= :bodies (first path))) :output
+        :else :operand-types)
+
+      :literal-invalid
+      :literal
+
+      (or admission-reason :specialization-pins))))
+
+
+(defn- map-refusal-reason
+  [{:keys [reason admission-reason admission-node-type admission-node-op diagnostics]}]
+  (case reason
+    (:unapproved-specialization :invalid-uniform-array-stride
+                                :invalid-stage-interface :unsupported-integer-interpolation
+                                :non-host-shareable-type :invalid-input-realizations
+                                :invalid-compute-option :invalid-workgroup-size)
+    :interface
+
+    :unverified-admission
+    (map-admission-reason admission-reason diagnostics admission-node-type admission-node-op)
+
+    reason))
 
 
 (defn specialize
-  "Compile an admitted single-output fragment closure. An explicit group
-   zero supplies uniform parameters and read-only fields. Other inputs are
-   location arguments. The approval pins come from the local generator."
-  [{:keys [graph] :as admitted} {:keys [entry layout approved] :as options}]
+  "Compile an admitted single-output fragment closure through
+   `yang.postgraphics.wgpu.uast/compile-wgsl` locked strictly to
+   `:legacy-material-v1` (P1-03). An explicit group zero supplies uniform
+   parameters and read-only fields. Other inputs are location arguments. The
+   approval pins come from the local generator."
+  [admitted options]
   (let [key (specialization-key admitted options)
-        {:keys [inputs fields outputs stage]} graph
-        params (mapv (fn [i input] (assoc input :id (str "arg" i))) (range) inputs)
-        attrs (vec (remove :uniform params))
-        uniforms (filterv :uniform params)
-        bindings (into uniforms (map-indexed (fn [i f] (assoc f :id (str "field" i))) fields))
-        result (:type (first outputs))]
-    (check (and (= approved [(:graph (:key admitted)) (:manifest options)])
-                (= :fragment stage) (= 1 (count outputs)) (empty? (:textures graph))
-                (= entry :material) (vector? layout) (= layout (mapv :name bindings))
-                (<= (count bindings) 32) (<= (count attrs) 16)
-                (every? #(or (= :f32 %) (and (vector? %) (= :vec (first %))))
-                        (conj (mapv :type attrs) result))) :interface)
-    (let [[body id] (emit-expression graph (into {} (map (juxt :name (juxt :type :id))) params))
-          decls (map-indexed (fn [i {:keys [id type length]}]
-                               (when length (check (and (integer? length) (<= 1 length 65536)) :field-bounds))
-                               (str "@group(0) @binding(" i ") var"
-                                    (if length "<storage, read>" "<uniform>") " " id ": "
-                                    (if length (str "array<" (type-name type) ", " length ">") (type-name type)) ";\n"))
-                             bindings)
-          args (map-indexed (fn [i {:keys [id type]}] (str "@location(" i ") " id ": " (type-name type))) attrs)
-          wgsl (str (apply str decls) "@fragment fn material(" (str/join ", " args)
-                    ") -> @location(0) " (type-name result) " {\n" body "  return " id ";\n}\n")]
+        compiled (wgpu-uast/compile-wgsl
+                   admitted
+                   (assoc options :binding-realization :legacy-material-v1))]
+    (when-not (= :ok (:status compiled))
+      (let [reason (map-refusal-reason compiled)]
+        (throw (ex-info (name reason)
+                        (cond-> {:reason reason
+                                 :diagnostics (:diagnostics compiled)}
+                          (:admission-reason compiled)
+                          (assoc :admission-reason (:admission-reason compiled)))))))
+    (let [wgsl (:wgsl compiled)
+          cmd-bindings (mapv (fn [{:keys [group binding kind stage]}]
+                               [[group binding] kind #{stage} {}])
+                             (:bindings compiled))]
       {:key key
-       :freeze (source/content-hash wgsl)
-       :program (program (jing/segment-key key) wgsl
-                         (mapv (fn [i b]
-                                 [[0 i] (if (:length b) :read-only-storage :uniform) #{:fragment} {}])
-                               (range) bindings))})))
+       :freeze (:content-hash compiled)
+       :program (program (jing/segment-key key) wgsl cmd-bindings)})))
 
 
 (defn- compile-member

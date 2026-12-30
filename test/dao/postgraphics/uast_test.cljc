@@ -1122,13 +1122,11 @@
   (is (refused? (u/admit (probe :i32 (call :div (lits -2147483648 :i32) (lits -1 :i32))))
                 :integer-overflow)
       "signed INT_MIN / -1 is refused statically")
-  (let [admitted (u/admit (probe :i32 (call :div (lits 7 :i32) (param :sim/d))
-                                 :inputs [{:name :sim/d :type :i32
-                                           :units :n :domain :probe}]))]
-    (is (= :admitted (:status admitted)))
-    (is (= :division-by-zero
-           (refusal-reason-of #(u/evaluate admitted {:params {:sim/d 0} :fields {}})))
-        "a runtime zero divisor is refused cleanly"))
+  (is (refused? (u/admit (probe :i32 (call :div (lits 7 :i32) (param :sim/d))
+                                :inputs [{:name :sim/d :type :i32
+                                          :units :n :domain :probe}]))
+                :division-by-zero)
+      "P1-06: an unproved runtime integer divisor without a nonzero range is refused statically")
   (let [ranged (u/admit (probe :i32 (call :div (lits 7 :i32) (param :sim/d))
                                :inputs [{:name :sim/d :type :i32 :range [1 5]
                                          :units :n :domain :probe}]))]
@@ -1807,3 +1805,132 @@
            (refusal-reason-of #(u/evaluate admitted {:params {:sim/heat "hot"} :fields {}})))
         "a value of the wrong type is refused")
     (is (= {:material/out 0.5} (evaluate admitted {:sim/heat 0.5} {})))))
+
+
+;; -----------------------------------------------------------------------------
+;; wgsl-3 R2 regressions: P0-02 specialization options & P1-06 integer div/mod
+;; -----------------------------------------------------------------------------
+
+(deftest specialization-key-folds-all-code-generating-options-p0-02
+  (let [hot (u/admit heat-ramp)
+        basis {:manifest (w/digest {:m 1})
+               :entry :shader/main
+               :attribute-signature [[:sim/heat :f32 false]]
+               :precision :f32
+               :features #{}}
+        base-key (u/specialization-key hot basis)
+        digest (fn [b] (:digest (u/specialization-key hot b)))]
+    (testing "each of :input-realizations, :count-param, :output-length, :index-param changes the digest"
+      (doseq [[k v] [[:input-realizations {:sim/heat :encoded-srgb-unorm}]
+                     [:input-realizations {:sim/heat :hardware-srgb}]
+                     [:count-param :sim/count]
+                     [:output-length 64]
+                     [:index-param :sim/idx]]]
+        (is (not= (:digest base-key) (digest (assoc basis k v)))
+            (str k " = " v " must change specialization digest"))))
+    (testing "pairwise distinct values for each option produce distinct digests"
+      (is (not= (digest (assoc basis :output-length 2))
+                (digest (assoc basis :output-length 3))))
+      (is (not= (digest (assoc basis :output-length 2))
+                (digest (assoc basis :count-param :sim/count))))
+      (is (not= (digest (assoc basis :input-realizations {:sim/heat :encoded-srgb-unorm}))
+                (digest (assoc basis :input-realizations {:sim/heat :hardware-srgb}))))
+      (is (not= (digest (assoc basis :index-param :sim/a))
+                (digest (assoc basis :index-param :sim/b)))))
+    (testing "default normalization: empty {} and explicit :linear match omitted"
+      (is (= (:digest base-key) (digest (assoc basis :input-realizations {}))))
+      (is (= (:digest base-key) (digest (assoc basis :input-realizations {:sim/heat :linear}))))
+      (is (= (:digest base-key) (digest (assoc basis :output-length nil :count-param nil :index-param nil)))))
+    (testing "unknown extra fields on (:key admitted) do not leak into canonical basis"
+      (is (= base-key (u/specialization-key (assoc-in hot [:key :extra] :bad) basis))))))
+
+
+(deftest integer-div-and-mod-component-aware-soundness-p1-06
+  (testing "vector integer :div and :mod refuse statically zero lanes"
+    (let [v78 {:type :literal :value [7 8] :value-type [:vec :i32 2]}
+          v02 {:type :literal :value [0 2] :value-type [:vec :i32 2]}
+          u78 {:type :literal :value [7 8] :value-type [:vec :u32 2]}
+          u20 {:type :literal :value [2 0] :value-type [:vec :u32 2]}]
+      (is (refused? (u/admit (probe [:vec :i32 2] (call :div v78 v02))) :division-by-zero))
+      (is (refused? (u/admit (probe [:vec :i32 2] (call :mod v78 v02))) :division-by-zero))
+      (is (refused? (u/admit (probe [:vec :u32 2] (call :div u78 u20))) :division-by-zero))
+      (is (refused? (u/admit (probe [:vec :u32 2] (call :mod u78 u20))) :division-by-zero))))
+
+  (testing "signed INT_MIN / -1 and INT_MIN % -1 refused on both scalar and vector lanes"
+    (let [vmin {:type :literal :value [-2147483648 5] :value-type [:vec :i32 2]}
+          vneg {:type :literal :value [-1 2] :value-type [:vec :i32 2]}]
+      (is (refused? (u/admit (probe :i32 (call :mod (lits -2147483648 :i32) (lits -1 :i32))))
+                    :integer-overflow))
+      (is (refused? (u/admit (probe [:vec :i32 2] (call :div vmin vneg))) :integer-overflow))
+      (is (refused? (u/admit (probe [:vec :i32 2] (call :mod vmin vneg))) :integer-overflow))
+      (is (refused? (u/admit (probe :i32 (call :div (param :sim/a) (lits -1 :i32))
+                                    :inputs [{:name :sim/a :type :i32 :units :n :domain :probe}]))
+                    :integer-overflow)
+          "unranged dividend with divisor -1 could be INT_MIN")))
+
+  (testing "unproved runtime scalar and vector divisors are refused; proved nonzero divisors are admitted"
+    (is (refused? (u/admit (probe :i32 (call :mod (lits 7 :i32) (param :sim/d))
+                                  :inputs [{:name :sim/d :type :i32 :units :n :domain :probe}]))
+                  :division-by-zero))
+    (is (refused? (u/admit (probe :i32 (call :div (lits 7 :i32) (param :sim/d))
+                                  :inputs [{:name :sim/d :type :i32 :range [-2 2] :units :n :domain :probe}]))
+                  :division-by-zero))
+    (is (refused? (u/admit (probe [:vec :i32 2]
+                                  (call :div {:type :literal :value [7 8] :value-type [:vec :i32 2]}
+                                        (param :sim/vd))
+                                  :inputs [{:name :sim/vd :type [:vec :i32 2] :units :n :domain :probe}]))
+                  :division-by-zero))
+    ;; Proved strictly negative divisor + bounded dividend excluding INT_MIN -> admitted
+    (let [neg-div (u/admit (probe :i32 (call :div (param :sim/a) (param :sim/d))
+                                  :inputs [{:name :sim/a :type :i32 :range [-100 100] :units :n :domain :probe}
+                                           {:name :sim/d :type :i32 :range [-5 -1] :units :n :domain :probe}]))
+          vec-mod (u/admit (probe [:vec :i32 2]
+                                  (call :mod {:type :literal :value [-7 7] :value-type [:vec :i32 2]}
+                                        {:type :literal :value [3 -2] :value-type [:vec :i32 2]})))
+          vec-ranged (u/admit (probe [:vec :i32 2]
+                                     (call :div {:type :literal :value [7 8] :value-type [:vec :i32 2]}
+                                           (param :sim/vd))
+                                     :inputs [{:name :sim/vd :type [:vec :i32 2] :range [1 4]
+                                               :units :n :domain :probe}]))]
+      (is (= :admitted (:status neg-div)))
+      (is (= {:material/out -3} (evaluate neg-div {:sim/a 7 :sim/d -2} {})))
+      (is (= :admitted (:status vec-mod)))
+      (is (= {:material/out [2 -1]} (evaluate vec-mod {} {})))
+      (is (= :admitted (:status vec-ranged)))
+      (is (= {:material/out [3 2]} (evaluate vec-ranged {:sim/vd [2 4]} {})))))
+
+  (testing "R2-P0 & P1-06: ranged vec2 parameter replicates [lo hi] across every lane (never singleton [lo lo] / [hi hi])"
+    ;; Codex R2-P0 counterexample: [:vec :i32 2] with :range [0 1] indexing a length-1 field via component 0 MUST refuse!
+    (is (refused? (u/admit (probe :i32 {:type :read :field :p/f
+                                        :index {:type :component
+                                                :of (param :p/d)
+                                                :index 0}}
+                                  :inputs [{:name :p/d :type [:vec :i32 2] :range [0 1]
+                                            :uniform true :units :n :domain :test}]
+                                  :fields [{:name :p/f :type :i32 :length 1}]))
+                  :unproven-index)
+        "R2-P0: component 0 of [:vec :i32 2] :range [0 1] ranges over [0 1], exceeding length-1 field")
+    ;; Codex R2 P1-06 counterexample: [:vec :i32 2] divisor with :range [-2 2] spans 0 on every lane -> MUST refuse!
+    (is (refused? (u/admit (probe [:vec :i32 2]
+                                  (call :div {:type :literal :value [7 8] :value-type [:vec :i32 2]}
+                                        (param :p/d))
+                                  :inputs [{:name :p/d :type [:vec :i32 2] :range [-2 2]
+                                            :uniform true :units :n :domain :test}]))
+                  :division-by-zero)
+        "R2 P1-06: [:vec :i32 2] divisor with :range [-2 2] spans 0 on both lanes")
+    (is (refused? (u/admit (probe [:vec :i32 2]
+                                  (call :mod {:type :literal :value [7 8] :value-type [:vec :i32 2]}
+                                        (param :p/d))
+                                  :inputs [{:name :p/d :type [:vec :i32 2] :range [-2 2]
+                                            :uniform true :units :n :domain :test}]))
+                  :division-by-zero)
+        "R2 P1-06: [:vec :i32 2] mod divisor with :range [-2 2] spans 0 on both lanes")
+    ;; Positive contrast: [:vec :i32 2] with :range [0 0] safely indexes length-1 field
+    (is (= :admitted
+           (:status (u/admit (probe :i32 {:type :read :field :p/f
+                                          :index {:type :component
+                                                  :of (param :p/d)
+                                                  :index 0}}
+                                    :inputs [{:name :p/d :type [:vec :i32 2] :range [0 0]
+                                              :uniform true :units :n :domain :test}]
+                                    :fields [{:name :p/f :type :i32 :length 1}])))))))
