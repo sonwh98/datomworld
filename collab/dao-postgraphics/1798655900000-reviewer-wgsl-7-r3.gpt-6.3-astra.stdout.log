@@ -1,0 +1,818 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-7
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c81b-5fa8-7df0-a347-1da6058ef4c0
+--------
+user
+Perform a focused read-only R3 final sign-off check of branch feat/wgsl-7-gui-surface in /Users/sto/workspace/datomworld-wgsl-7. Read /Users/sto/workspace/datomworld-wgsl-7/collab/dao-postgraphics/1798655200000-reviewer-wgsl-7-r2.gpt-6.3-astra.findings.md and verify that the final 2 custody-seal checks in src/cljc/yang/postgraphics/surface.cljc and their regression tests in test/yang/postgraphics/surface_wgsl7_test.cljc completely close P1-2 (same-tick predecessor buffer substitution refused via sealed :previous-buffer-seal-id) and P1-4 (retained buffer seal ID strictly checked against lease :seal-id) with zero regressions. All 4 runtimes (CLJ 45/1782, Jolt 14/716, CLJS 14/716, CLJD 14/14) and clj-kondo (0/0) are already verified green. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+2026-12-30T17:59:31.867803Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+codex
+I’ll read the R2 findings and trace both custody checks through the implementation and regression tests. I’ll keep the review read-only and use your reported runtime and lint results.
+exec
+/bin/zsh -lc "git --no-optional-locks status -sb; git log -3 --oneline; wc -l docs/design/datom.world.md; rg -n '"'^##|reviewer'"' docs/design/datom.world.md | tail -55; cat collab/dao-postgraphics/1798655200000-reviewer-wgsl-7-r2.gpt-6.3-astra.findings.md" in /Users/sto/workspace/datomworld-wgsl-7
+ succeeded in 7002ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-jXcETld0' (errno=Operation not permitted)
+2026-12-31 00:59:41.111 xcodebuild[61743:61537087]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 00:59:41.412 xcodebuild[61743:61537085] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-mpKEkb50' (errno=Operation not permitted)
+2026-12-31 00:59:42.267 xcodebuild[61751:61537156]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 00:59:42.450 xcodebuild[61751:61537154] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-7-gui-surface
+ M src/cljc/yang/gui.cljc
+ M src/cljc/yang/postgraphics/surface.cljc
+ M test/yang/postgraphics/surface_test.cljc
+?? collab/dao-postgraphics/1798652500000-graphics-engineer-wgsl-7-gui-surface.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798652500000-graphics-engineer-wgsl-7-gui-surface.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798652500000-graphics-engineer-wgsl-7-gui-surface.prompt.md
+?? collab/dao-postgraphics/1798653800000-reviewer-wgsl-7-gui-surface.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798653800000-reviewer-wgsl-7-gui-surface.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798653800000-reviewer-wgsl-7-gui-surface.prompt.md
+?? collab/dao-postgraphics/1798654500000-graphics-engineer-wgsl-7-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798654500000-graphics-engineer-wgsl-7-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798655200000-reviewer-wgsl-7-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798655200000-reviewer-wgsl-7-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798655500000-graphics-engineer-wgsl-7-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798655900000-reviewer-wgsl-7-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798655900000-reviewer-wgsl-7-r3.gpt-6.3-astra.stdout.log
+?? test/yang/postgraphics/surface_wgsl7_test.cljc
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-Qd6JyY8P' (errno=Operation not permitted)
+2026-12-31 00:59:44.344 xcodebuild[61773:61537375]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 00:59:44.566 xcodebuild[61773:61537373] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-roPSp72V' (errno=Operation not permitted)
+2026-12-31 00:59:45.380 xcodebuild[61776:61537408]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 00:59:45.588 xcodebuild[61776:61537404] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+e54e3dfd4 Merge branch 'feat/wgsl-6-hooks-and-compute' (wgsl-6)
+1cd582176 docs(collab): archive wgsl-6 implementation and GLM-5.3 R1-R2 sign-off artifacts
+f16257411 feat(yang.postgraphics): add semantic paint ref, 2D/3D hooks, and migrate compute advect-wgsl (wgsl-6)
+     147 docs/design/datom.world.md
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+## R2 sign-off review
+
+**Five findings resolved. Two P1 custody gaps remain.**
+
+| R1 finding | Status |
+|---|---|
+| P1-1 Compute count sealing and parity | Resolved |
+| P1-2 Previous-buffer custody continuity | **Incomplete** |
+| P1-3 Straight-alpha RGB preservation | Resolved |
+| P1-4 Presentation identity and lease validation | **Incomplete** |
+| P1-5 GUI WGSL EDN rejection | Resolved |
+| P2-6 Fragment manifest stage | Resolved |
+| P2-7 Compute dispatch limit | Resolved |
+
+### Remaining blockers
+
+**P1-2 — Same-tick predecessor substitution succeeds.** [surface.cljc:1198–1220](src/cljc/yang/postgraphics/surface.cljc#L1198)
+
+An independent JVM probe substituted a separately sealed buffer with identical field, owner, dimensions, encoding and tick, but different pixels. Evaluation returned `:ok` and linked the tick-8 buffer to the substitute. Require an authoritative predecessor buffer seal and reject mismatches.
+
+**P1-4 — Historical lease seal is unchecked.** [surface.cljc:1533–1562](src/cljc/yang/postgraphics/surface.cljc#L1533)
+
+Replacing a retained revision with a different valid sealed buffer while preserving its lease allowed `correlate-presented-hit` to return `:ok` with substituted white pixels. Validate the retained buffer against the lease’s recorded `:seal-id` before sampling.
+
+### Verification
+
+- Independently reran both JVM surface suites. **14 tests, 819 assertions, zero failures or errors.**
+- Both additional adversarial probes reproduced the remaining defects.
+- Accepted the supplied cross-runtime and lint results. Chrome GPU execution was not independently repeated.
+- No tracked files modified.
+
+All seven original reproduction cases are addressed, but the two remaining custody gaps prevent final sign-off.
+
+VERDICT: CHANGES REQUESTED
+exec
+/bin/zsh -lc "sed -n '24,33p;112,"'$p'"' docs/design/datom.world.md; rg -n 'seal-id|previous-buffer|correlate-presented-hit|lease-valid' src/cljc/yang/postgraphics/surface.cljc test/yang/postgraphics/surface_wgsl7_test.cljc" in /Users/sto/workspace/datomworld-wgsl-7
+ succeeded in 0ms:
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+test/yang/postgraphics/surface_wgsl7_test.cljc:249:                             pixel-size slot-data previous-buffer previous-buffer-seal-id count-param]
+test/yang/postgraphics/surface_wgsl7_test.cljc:275:                (some? previous-buffer) (assoc :previous-buffer previous-buffer)
+test/yang/postgraphics/surface_wgsl7_test.cljc:276:                (some? previous-buffer-seal-id) (assoc :previous-buffer-seal-id previous-buffer-seal-id)
+test/yang/postgraphics/surface_wgsl7_test.cljc:546:                                               :previous-buffer (:buffer sw)})
+test/yang/postgraphics/surface_wgsl7_test.cljc:676:    (testing "P1-2 regression: :previous-buffer substitution across field, owner, size, encoding, or tick continuity refused"
+test/yang/postgraphics/surface_wgsl7_test.cljc:682:                                                   {:field-id :other :tick 8 :previous-buffer buf-7})
+test/yang/postgraphics/surface_wgsl7_test.cljc:688:                                                    :previous-buffer buf-7})
+test/yang/postgraphics/surface_wgsl7_test.cljc:694:                                                  :previous-buffer buf-7})
+test/yang/postgraphics/surface_wgsl7_test.cljc:699:                                                     :previous-buffer buf-7})
+test/yang/postgraphics/surface_wgsl7_test.cljc:707:                                                   :previous-buffer buf-7})]
+test/yang/postgraphics/surface_wgsl7_test.cljc:719:                                                  :previous-buffer buf-7})
+test/yang/postgraphics/surface_wgsl7_test.cljc:732:          (is (= (:id buf-7) (get-in valid-req-8 [:revision :previous-buffer-seal-id])))
+test/yang/postgraphics/surface_wgsl7_test.cljc:737:                           (assoc valid-req-8 :previous-buffer forged-buf-7)))))
+test/yang/postgraphics/surface_wgsl7_test.cljc:738:          ;; Substituted buffer keeping explicit :previous-buffer-seal-id from buf-7 -> refused by seal-id equality check!
+test/yang/postgraphics/surface_wgsl7_test.cljc:742:                                  :previous-buffer-seal-id (:id buf-7)
+test/yang/postgraphics/surface_wgsl7_test.cljc:743:                                  :previous-buffer forged-buf-7)))))
+test/yang/postgraphics/surface_wgsl7_test.cljc:744:          ;; Unsealed revision (no :previous-buffer-seal-id) cannot accept an injected :previous-buffer
+test/yang/postgraphics/surface_wgsl7_test.cljc:747:                           (assoc unsealed-req-8 :previous-buffer forged-buf-7))))))))
+test/yang/postgraphics/surface_wgsl7_test.cljc:835:          (is (= (:id buf1) (:seal-id rd1)))
+test/yang/postgraphics/surface_wgsl7_test.cljc:858:            (is (= (:id buf3) (:authoritative-seal-id diag0)))
+test/yang/postgraphics/surface_wgsl7_test.cljc:873:              (is (= (:id buf3) (:seal-id recovered-read))))))))
+test/yang/postgraphics/surface_wgsl7_test.cljc:897:                      :presented-seal-id (:id buf2)}]
+test/yang/postgraphics/surface_wgsl7_test.cljc:899:        (let [hit (surface/correlate-presented-hit c2-ret base-hit)]
+test/yang/postgraphics/surface_wgsl7_test.cljc:903:          (is (= (:id buf2) (:seal-id hit)))
+test/yang/postgraphics/surface_wgsl7_test.cljc:906:        (let [bl (surface/correlate-presented-hit c2-ret (assoc base-hit :origin :bottom-left))
+test/yang/postgraphics/surface_wgsl7_test.cljc:907:              dpi-contain (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:909:              crop (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:911:              lin (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:913:              xform (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:921:        (is (= :out-of-bounds (:status (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:925:               (reason (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:929:               (reason (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:930:                         c2-ret (assoc base-hit :presented-seal-id (:id buf1))))))
+test/yang/postgraphics/surface_wgsl7_test.cljc:932:        (let [retired-hit (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:934:                                          :presented-seal-id (:id buf1)))]
+test/yang/postgraphics/surface_wgsl7_test.cljc:941:        (let [omitted (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:945:              stale-no-lease (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:949:                                            :presented-seal-id (:id buf1)})
+test/yang/postgraphics/surface_wgsl7_test.cljc:950:              hist-with-lease (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:954:                                             :presented-seal-id (:id buf1)
+test/yang/postgraphics/surface_wgsl7_test.cljc:962:          (is (= (:id buf1) (:seal-id hist-with-lease)))
+test/yang/postgraphics/surface_wgsl7_test.cljc:976:                tampered-hit (surface/correlate-presented-hit
+test/yang/postgraphics/surface_wgsl7_test.cljc:980:                                                 :presented-seal-id (:id forged-buf1)
+test/yang/postgraphics/surface_wgsl7_test.cljc:985:            (is (= (:id buf1) (get-in tampered-read [:diagnostics 0 :expected-seal-id])))
+test/yang/postgraphics/surface_wgsl7_test.cljc:986:            (is (= (:id forged-buf1) (get-in tampered-read [:diagnostics 0 :observed-seal-id])))
+src/cljc/yang/postgraphics/surface.cljc:135:(defn- seal-id
+src/cljc/yang/postgraphics/surface.cljc:143:       (some? (:id seal)) (= (:id seal) (seal-id seal))))
+src/cljc/yang/postgraphics/surface.cljc:332:        {:status :ok :revision (assoc seal :id (seal-id seal))}))))
+src/cljc/yang/postgraphics/surface.cljc:604:(defn- buffer-seal-id
+src/cljc/yang/postgraphics/surface.cljc:617:       (some? id) (= id (buffer-seal-id buffer))))
+src/cljc/yang/postgraphics/surface.cljc:622:  {:status :ok :buffer (assoc buffer :id (buffer-seal-id buffer))})
+src/cljc/yang/postgraphics/surface.cljc:733:            (assoc batch :revision revision :seal-id id :node-id (get-in slot [:op/meta :node-id])
+src/cljc/yang/postgraphics/surface.cljc:755:(defn- request-previous-buffer-seal-id
+src/cljc/yang/postgraphics/surface.cljc:756:  [{:keys [previous-buffer-seal-id previous-buffer]}]
+src/cljc/yang/postgraphics/surface.cljc:757:  (or previous-buffer-seal-id
+src/cljc/yang/postgraphics/surface.cljc:758:      (when (map? previous-buffer) (:id previous-buffer))))
+src/cljc/yang/postgraphics/surface.cljc:763:  (let [prev-buf-seal-id (request-previous-buffer-seal-id request)]
+src/cljc/yang/postgraphics/surface.cljc:773:      (some? prev-buf-seal-id) (assoc :previous-buffer-seal-id prev-buf-seal-id))))
+src/cljc/yang/postgraphics/surface.cljc:788:   `:previous-buffer-seal-id` (from `:previous-buffer-seal-id` or `:previous-buffer`),
+src/cljc/yang/postgraphics/surface.cljc:799:        prev-buf (:previous-buffer request)
+src/cljc/yang/postgraphics/surface.cljc:800:        explicit-prev-seal (:previous-buffer-seal-id request)
+src/cljc/yang/postgraphics/surface.cljc:801:        prev-buf-seal-id (request-previous-buffer-seal-id request)
+src/cljc/yang/postgraphics/surface.cljc:822:      (refuse :stale-revision {:expected-previous-buffer-seal-id explicit-prev-seal
+src/cljc/yang/postgraphics/surface.cljc:823:                               :observed-previous-buffer-seal-id (:id prev-buf)})
+src/cljc/yang/postgraphics/surface.cljc:825:      (and (some? prev-buf-seal-id) (not (world/content-address? prev-buf-seal-id)))
+src/cljc/yang/postgraphics/surface.cljc:826:      (refuse :unverified-pixel-buffer {:previous-buffer-seal-id prev-buf-seal-id})
+src/cljc/yang/postgraphics/surface.cljc:865:                   (some? prev-buf-seal-id)
+src/cljc/yang/postgraphics/surface.cljc:866:                   (assoc :previous-buffer-seal-id prev-buf-seal-id))]
+src/cljc/yang/postgraphics/surface.cljc:867:        {:status :ok :revision (assoc seal :id (seal-id seal))}))))
+src/cljc/yang/postgraphics/surface.cljc:880:       (= (:previous-buffer-seal-id revision) (request-previous-buffer-seal-id request))
+src/cljc/yang/postgraphics/surface.cljc:1224:  [previous-buffer {:keys [field-id owner-id pixel-size encoding revision]}]
+src/cljc/yang/postgraphics/surface.cljc:1225:  (let [expected-seal-id (:previous-buffer-seal-id revision)]
+src/cljc/yang/postgraphics/surface.cljc:1227:      (not (sealed-buffer? previous-buffer))
+src/cljc/yang/postgraphics/surface.cljc:1230:      (or (nil? expected-seal-id)
+src/cljc/yang/postgraphics/surface.cljc:1231:          (not= expected-seal-id (:id previous-buffer)))
+src/cljc/yang/postgraphics/surface.cljc:1232:      (refuse :stale-revision {:expected-previous-buffer-seal-id expected-seal-id
+src/cljc/yang/postgraphics/surface.cljc:1233:                               :observed-previous-buffer-seal-id (:id previous-buffer)})
+src/cljc/yang/postgraphics/surface.cljc:1235:      (not= field-id (:field-id previous-buffer))
+src/cljc/yang/postgraphics/surface.cljc:1236:      (refuse :field-mismatch {:expected field-id :observed (:field-id previous-buffer)})
+src/cljc/yang/postgraphics/surface.cljc:1238:      (not= owner-id (:owner-id previous-buffer))
+src/cljc/yang/postgraphics/surface.cljc:1239:      (refuse :wrong-owner {:expected owner-id :observed (:owner-id previous-buffer)})
+src/cljc/yang/postgraphics/surface.cljc:1241:      (not= pixel-size (:pixel-size previous-buffer))
+src/cljc/yang/postgraphics/surface.cljc:1242:      (refuse :pixel-size-mismatch {:expected pixel-size :observed (:pixel-size previous-buffer)})
+src/cljc/yang/postgraphics/surface.cljc:1244:      (not= encoding (:encoding previous-buffer))
+src/cljc/yang/postgraphics/surface.cljc:1245:      (refuse :encoding-mismatch {:expected encoding :observed (:encoding previous-buffer)})
+src/cljc/yang/postgraphics/surface.cljc:1247:      (not (> (:tick revision) (:tick previous-buffer)))
+src/cljc/yang/postgraphics/surface.cljc:1250:      (not= (:previous-tick revision) (:tick previous-buffer))
+src/cljc/yang/postgraphics/surface.cljc:1252:                               :observed-previous-tick (:tick previous-buffer)})
+src/cljc/yang/postgraphics/surface.cljc:1262:   `:previous-buffer` if provided after verifying field, owner, pixel-size,
+src/cljc/yang/postgraphics/surface.cljc:1265:  [{:keys [revision pixel-size previous-buffer] :as request}]
+src/cljc/yang/postgraphics/surface.cljc:1272:            prev-check (when (some? previous-buffer)
+src/cljc/yang/postgraphics/surface.cljc:1274:                           previous-buffer {:field-id field-id
+src/cljc/yang/postgraphics/surface.cljc:1304:                    sealed-buf (if (some? previous-buffer)
+src/cljc/yang/postgraphics/surface.cljc:1305:                                 (seal-pixel-buffer-tick previous-buffer
+src/cljc/yang/postgraphics/surface.cljc:1308:                                                          :expected-id (:id previous-buffer)
+src/cljc/yang/postgraphics/surface.cljc:1363:                  :authoritative-seal-id (:current-id custody)
+src/cljc/yang/postgraphics/surface.cljc:1439:        :seal-id (:id next-buffer)}))))
+src/cljc/yang/postgraphics/surface.cljc:1476:                             :seal-id (:id buf)}
+src/cljc/yang/postgraphics/surface.cljc:1595:            (not= (:id buf) (:seal-id lease))
+src/cljc/yang/postgraphics/surface.cljc:1598:                                     :expected-seal-id (:seal-id lease)
+src/cljc/yang/postgraphics/surface.cljc:1599:                                     :observed-seal-id (:id buf)})
+src/cljc/yang/postgraphics/surface.cljc:1605:             :seal-id (:id buf)
+src/cljc/yang/postgraphics/surface.cljc:1619:             :seal-id (:id buf)
+src/cljc/yang/postgraphics/surface.cljc:1758:(defn correlate-presented-hit
+src/cljc/yang/postgraphics/surface.cljc:1761:   (`:presented-revision` or `:presented-seal-id`). Without an explicit active
+src/cljc/yang/postgraphics/surface.cljc:1767:  [custody {:keys [presented-revision presented-seal-id lease-id now-tick] :as hit-request}]
+src/cljc/yang/postgraphics/surface.cljc:1772:    (and (nil? presented-revision) (nil? presented-seal-id))
+src/cljc/yang/postgraphics/surface.cljc:1775:                             :authoritative-seal-id (:current-id custody)})
+src/cljc/yang/postgraphics/surface.cljc:1784:              lease-seal-id (get-in read-res [:lease :seal-id])
+src/cljc/yang/postgraphics/surface.cljc:1787:            (not (and (sealed-buffer? buf) (= expected-seal lease-seal-id)))
+src/cljc/yang/postgraphics/surface.cljc:1789:                                     :expected-seal-id lease-seal-id
+src/cljc/yang/postgraphics/surface.cljc:1790:                                     :observed-seal-id expected-seal
+src/cljc/yang/postgraphics/surface.cljc:1792:                                     :authoritative-seal-id (:current-id custody)})
+src/cljc/yang/postgraphics/surface.cljc:1794:            (and (some? presented-seal-id) (not= presented-seal-id expected-seal))
+src/cljc/yang/postgraphics/surface.cljc:1795:            (refuse :stale-revision {:expected-seal-id expected-seal
+src/cljc/yang/postgraphics/surface.cljc:1796:                                     :presented-seal-id presented-seal-id
+src/cljc/yang/postgraphics/surface.cljc:1798:                                     :authoritative-seal-id (:current-id custody)})
+src/cljc/yang/postgraphics/surface.cljc:1803:                            (dissoc :presented-seal-id :lease-id :now-tick)
+src/cljc/yang/postgraphics/surface.cljc:1809:                (assoc hit :field-revision (:revision buf) :seal-id expected-seal)
+src/cljc/yang/postgraphics/surface.cljc:1822:                                 :authoritative-seal-id auth-seal})
+src/cljc/yang/postgraphics/surface.cljc:1824:        (and (some? presented-seal-id) (not= presented-seal-id auth-seal))
+src/cljc/yang/postgraphics/surface.cljc:1825:        (refuse :stale-revision {:expected-seal-id auth-seal
+src/cljc/yang/postgraphics/surface.cljc:1826:                                 :presented-seal-id presented-seal-id
+src/cljc/yang/postgraphics/surface.cljc:1828:                                 :authoritative-seal-id auth-seal})
+src/cljc/yang/postgraphics/surface.cljc:1834:                        (dissoc :presented-seal-id :lease-id :now-tick)
+src/cljc/yang/postgraphics/surface.cljc:1840:            (assoc hit :field-revision auth-rev :seal-id auth-seal)
+
+exec
+/bin/zsh -lc "sed -n '135,144p;604,622p;809,827p;869,903p;1265,1287p;1303,1331p;1560,1622p;1776,1812p' src/cljc/yang/postgraphics/surface.cljc; sed -n '535,563p;716,748p;956,991p' test/yang/postgraphics/surface_wgsl7_test.cljc" in /Users/sto/workspace/datomworld-wgsl-7
+ succeeded in 0ms:
+(defn- seal-id
+  [seal]
+  (address (dissoc seal :id)))
+
+
+(defn- verified-seal?
+  [seal]
+  (and (map? seal) (positive-u32? (:tick seal))
+       (some? (:id seal)) (= (:id seal) (seal-id seal))))
+
+(defn- buffer-seal-id
+  [{:keys [pixels] :as buffer}]
+  (address (-> buffer
+               (dissoc :pixels :id)
+               (assoc :pixel-digest (jing/blake3-bytes (bytes/from-vector pixels))))))
+
+
+(defn- sealed-buffer?
+  [{:keys [id field-id owner-id tick revision pixel-size encoding pixels] :as buffer}]
+  (and (map? buffer)
+       (portable-id? field-id) (portable-id? owner-id) (positive-u32? tick)
+       (= revision [field-id tick]) (pixel-size? pixel-size) (encodings encoding)
+       (pixel-bytes? pixels (byte-count pixel-size))
+       (some? id) (= id (buffer-seal-id buffer))))
+
+
+(defn- seal-buffer
+  [buffer]
+  {:status :ok :buffer (assoc buffer :id (buffer-seal-id buffer))})
+      (not (valid-workgroup-size? wg))
+      (refuse :invalid-workgroup-size {:workgroup-size wg})
+
+      (not (and (portable-id? field-id) (portable-id? owner-id)
+                (slot? (:slot request)) (compute-pixel-size? pixel-size)
+                basis))
+      (refuse :invalid-snapshot)
+
+      (and (some? prev-buf) (not (sealed-buffer? prev-buf)))
+      (refuse :unverified-pixel-buffer)
+
+      (and (some? prev-buf) (some? explicit-prev-seal)
+           (not= explicit-prev-seal (:id prev-buf)))
+      (refuse :stale-revision {:expected-previous-buffer-seal-id explicit-prev-seal
+                               :observed-previous-buffer-seal-id (:id prev-buf)})
+
+      (and (some? prev-buf-seal-id) (not (world/content-address? prev-buf-seal-id)))
+      (refuse :unverified-pixel-buffer {:previous-buffer-seal-id prev-buf-seal-id})
+
+
+(defn- verified-compute-revision?
+  [{:keys [field-id revision pins] :as request}]
+  (and (verified-seal? revision)
+       (= :compute-surface (:kind revision))
+       (= (:id revision) (:revision pins))
+       (= (:field-id revision) field-id)
+       (= (:owner-id revision) (compute-owner-id request))
+       (= (:revision revision) [field-id (:tick revision)])
+       (= (:slot revision) (select-keys (:op/meta (:slot request)) [:node-id :surface/kind]))
+       (= (:workgroup-size revision) (compute-workgroup-size request))
+       (= (:previous-buffer-seal-id revision) (request-previous-buffer-seal-id request))
+       (= (:basis revision) (address (compute-payload request)))
+       (word/u32? (:previous-tick revision))
+       (< (:previous-tick revision) (:tick revision))))
+
+
+(defn- compute-manifest-role-ok?
+  [role lowering-manifest]
+  (let [mrole (:role lowering-manifest)
+        mstage (:stage lowering-manifest)]
+    (and (case role
+           :wgpu (contains? #{:wgpu :compute-wgpu} mrole)
+           :software (contains? #{:software :compute-software} mrole)
+           false)
+         (or (nil? mstage) (= :compute mstage)))))
+
+
+(defn- compute-pin-for-role
+  [role pins]
+  (case role
+    :wgpu (or (:wgpu pins) (:compute-wgpu pins))
+    :software (or (:software pins) (:compute-software pins))
+    nil))
+
+  [{:keys [revision pixel-size previous-buffer] :as request}]
+  (let [{:keys [status admitted params index-name output-name output-color-space
+                workgroup-size manifest-pin field-id owner-id] :as prepared}
+        (prepare-compute-surface :software request)]
+    (if (not= :ok status)
+      prepared
+      (let [encoding (if (= :srgb output-color-space) :rgba8unorm-srgb :rgba8unorm)
+            prev-check (when (some? previous-buffer)
+                         (validate-previous-compute-buffer
+                           previous-buffer {:field-id field-id
+                                            :owner-id owner-id
+                                            :pixel-size pixel-size
+                                            :encoding encoding
+                                            :revision revision}))]
+        (if (and prev-check (not= :ok (:status prev-check)))
+          prev-check
+          (let [[w h] pixel-size
+                n (* w h)
+                output-transfer (if (= :srgb output-color-space) :srgb-unorm :linear)
+                dispatch (cond-> {:count n :params params}
+                           (some? index-name) (assoc :index-param index-name))
+                sw-opts {:manifest manifest-pin
+                         :lowering manifest-pin
+                    rgba8-bytes (rgba-floats->u8-bytes pixels)
+                    sealed-buf (if (some? previous-buffer)
+                                 (seal-pixel-buffer-tick previous-buffer
+                                                         {:owner-id owner-id
+                                                          :tick (:tick revision)
+                                                          :expected-id (:id previous-buffer)
+                                                          :pixels rgba8-bytes})
+                                 (create-pixel-buffer {:field-id field-id
+                                                       :owner-id owner-id
+                                                       :tick (:tick revision)
+                                                       :pixel-size pixel-size
+                                                       :encoding encoding
+                                                       :pixels rgba8-bytes}))]
+                (if (not= :ok (:status sealed-buf))
+                  sealed-buf
+                  {:status :ok
+                   :pixels pixels
+                   :rgba8-bytes rgba8-bytes
+                   :buffer (:buffer sealed-buf)
+                   :revision revision
+                   :field-id field-id
+                   :tick (:tick revision)
+                   :field-revision [field-id (:tick revision)]
+                   :pixel-size pixel-size
+                   :workgroup-size workgroup-size
+                   :manifest-id manifest-pin
+                   :output-color-space output-color-space
+                   :alpha-mode :straight
+                   :specialization-key (:specialization-key computed)
+    (refuse :invalid-custody)
+
+    (and (some? now-tick) (not (positive-u32? now-tick)))
+    (refuse :invalid-tick {:now-tick now-tick})
+
+    (some? lease-id)
+    (let [lease (get-in custody [:leases lease-id])]
+      (cond
+        (nil? lease)
+        (if (and (some? revision) (contains? (:retired custody) revision))
+          (delayed-reader-refusal custody :revision-retired revision {:lease-id lease-id})
+          (delayed-reader-refusal custody :lease-expired (or revision (:current-revision custody))
+                                  {:lease-id lease-id}))
+
+        (and (some? revision) (not= revision (:revision lease)))
+        (refuse :lease-revision-mismatch {:lease-id lease-id
+                                          :requested-revision revision
+                                          :leased-revision (:revision lease)})
+
+        (and (some? now-tick) (some? (:expires-at lease)) (<= (:expires-at lease) now-tick))
+        (delayed-reader-refusal custody :revision-retired (:revision lease)
+                                {:lease-id lease-id :expired? true})
+
+        :else
+        (let [buf (get (:revisions custody) (:revision lease))]
+          (cond
+            (nil? buf)
+            (delayed-reader-refusal custody :revision-retired (:revision lease)
+                                    {:lease-id lease-id})
+
+            (not (and (sealed-buffer? buf)
+                      (= (:revision buf) (:revision lease))))
+            (refuse :unverified-pixel-buffer {:lease-id lease-id
+                                              :revision (:revision lease)})
+
+            (not= (:id buf) (:seal-id lease))
+            (refuse :stale-revision {:lease-id lease-id
+                                     :revision (:revision lease)
+                                     :expected-seal-id (:seal-id lease)
+                                     :observed-seal-id (:id buf)})
+
+            :else
+            {:status :ok
+             :buffer buf
+             :revision (:revision buf)
+             :seal-id (:id buf)
+             :lease lease
+             :authoritative? (= (:revision buf) (:current-revision custody))}))))
+
+    :else
+    (let [target-rev (or revision (:current-revision custody))]
+      (cond
+        (contains? (:revisions custody) target-rev)
+        (let [buf (get (:revisions custody) target-rev)]
+          (if-not (and (sealed-buffer? buf) (= (:revision buf) target-rev))
+            (refuse :unverified-pixel-buffer {:revision target-rev})
+            {:status :ok
+             :buffer buf
+             :revision (:revision buf)
+             :seal-id (:id buf)
+             :authoritative? (= target-rev (:current-revision custody))}))
+
+        (contains? (:retired custody) target-rev)
+
+    (some? lease-id)
+    (let [read-res (read-surface-revision custody {:revision presented-revision
+                                                   :lease-id lease-id
+                                                   :now-tick now-tick})]
+      (if (not= :ok (:status read-res))
+        read-res
+        (let [buf (:buffer read-res)
+              lease-seal-id (get-in read-res [:lease :seal-id])
+              expected-seal (:id buf)]
+          (cond
+            (not (and (sealed-buffer? buf) (= expected-seal lease-seal-id)))
+            (refuse :stale-revision {:lease-id lease-id
+                                     :expected-seal-id lease-seal-id
+                                     :observed-seal-id expected-seal
+                                     :authoritative-revision (:current-revision custody)
+                                     :authoritative-seal-id (:current-id custody)})
+
+            (and (some? presented-seal-id) (not= presented-seal-id expected-seal))
+            (refuse :stale-revision {:expected-seal-id expected-seal
+                                     :presented-seal-id presented-seal-id
+                                     :authoritative-revision (:current-revision custody)
+                                     :authoritative-seal-id (:current-id custody)})
+
+            :else
+            (let [hit (local-position->texel
+                        (-> hit-request
+                            (dissoc :presented-seal-id :lease-id :now-tick)
+                            (assoc :pixel-size (or (:pixel-size hit-request) (:pixel-size buf))
+                                   :presented-revision expected-seal
+                                   :expected-revision expected-seal
+                                   :buffer buf)))]
+              (if (= :ok (:status hit))
+                (assoc hit :field-revision (:revision buf) :seal-id expected-seal)
+                hit))))))
+
+    :else
+        (is (not (contains? (:derivation sw) :dao.postgraphics.derivation/wgsl-hash)))
+        ;; Software peer seals resulting [field-id tick] RGBA8 pixel buffer
+        (is (= 16 (count (:rgba8-bytes sw))))
+        (is (= [64 64 128 191] (subvec (:rgba8-bytes sw) 0 4)))
+        (is (= [:field/compute-heatmap 7] (get-in sw [:buffer :revision])))
+        (is (= :rgba8unorm (get-in sw [:buffer :encoding])))
+        ;; Monotonic tick advancement chains :previous-id cleanly
+        (let [sw-req-8 (build-compute-request :software :linear-srgb
+                                              {:tick 8
+                                               :previous (:revision sw-req)
+                                               :slot-data {:heat/blue 1.0}
+                                               :previous-buffer (:buffer sw)})
+              sw-8 (surface/evaluate-compute-surface-software sw-req-8)]
+          (is (= :ok (:status sw-8)) (pr-str (:diagnostics sw-8)))
+          (is (= [:field/compute-heatmap 8] (:field-revision sw-8)))
+          (is (= (get-in sw [:buffer :id]) (get-in sw-8 [:buffer :previous-id])))
+          (is (= [64 64 255 191] (subvec (:rgba8-bytes sw-8) 0 4))))))
+
+    (testing "sRGB compute [field-id tick] contributor passes SDR parity against fragment peer"
+      (let [gpu (surface/lower-compute-surface-wgpu
+                  (build-compute-request :wgpu :srgb {:tick 9 :workgroup-size [32 1 1]}))
+            sw (surface/evaluate-compute-surface-software
+                 (build-compute-request :software :srgb {:tick 9 :workgroup-size [32 1 1]}))
+            parity (surface/verify-sdr-parity (:pixels frag-sw-srgb) (:pixels sw))]
+        (is (= :ok (:status gpu)) (pr-str (:diagnostics gpu)))
+        (is (= :ok (:status sw)) (pr-str (:diagnostics sw)))
+        (is (= :ok (:status parity)) (pr-str parity))
+        (is (str/includes? (:blit-wgsl gpu) "fn srgb_encode("))
+        (is (not (str/includes? (:blit-wgsl gpu) "pow(")))
+                                                 {:field-id :field/compute-heatmap
+                                                  :tick 8
+                                                  :previous (:revision sw-req-7)
+                                                  :previous-buffer buf-7})
+              unsealed-req-8 (build-compute-request :software :linear-srgb
+                                                    {:field-id :field/compute-heatmap
+                                                     :tick 8
+                                                     :previous (:revision sw-req-7)})
+              forged-buf-7 (:buffer (surface/create-pixel-buffer
+                                      {:field-id :field/compute-heatmap
+                                       :owner-id :compute-heatmap
+                                       :tick 7
+                                       :pixel-size [2 2]
+                                       :encoding :rgba8unorm
+                                       :pixels [1 2 3 4   5 6 7 8
+                                                9 10 11 12  13 14 15 16]}))]
+          (is (= (:id buf-7) (get-in valid-req-8 [:revision :previous-buffer-seal-id])))
+          (is (not= (:id buf-7) (:id forged-buf-7)))
+          ;; Substituted buffer without updating explicit seal ID -> refused by verified-compute-revision?
+          (is (= :unverified-revision
+                 (reason (surface/evaluate-compute-surface-software
+                           (assoc valid-req-8 :previous-buffer forged-buf-7)))))
+          ;; Substituted buffer keeping explicit :previous-buffer-seal-id from buf-7 -> refused by seal-id equality check!
+          (is (= :stale-revision
+                 (reason (surface/evaluate-compute-surface-software
+                           (assoc valid-req-8
+                                  :previous-buffer-seal-id (:id buf-7)
+                                  :previous-buffer forged-buf-7)))))
+          ;; Unsealed revision (no :previous-buffer-seal-id) cannot accept an injected :previous-buffer
+          (is (= :unverified-revision
+                 (reason (surface/evaluate-compute-surface-software
+                           (assoc unsealed-req-8 :previous-buffer forged-buf-7))))))))
+
+          (is (= :stale-revision (reason omitted)))
+          (is (= :missing-presentation-identity (get-in omitted [:diagnostics 0 :reason-detail])))
+          (is (= :stale-revision (reason stale-no-lease)))
+          (is (= [:field/heatmap 2] (get-in stale-no-lease [:diagnostics 0 :authoritative-revision])))
+          (is (= :ok (:status hist-with-lease)))
+          (is (= [:field/heatmap 1] (:field-revision hist-with-lease)))
+          (is (= (:id buf1) (:seal-id hist-with-lease)))
+          (is (= [1.0 0.0 0.0 1.0] (:rgba hist-with-lease)))
+          ;; R3 P1-4 regression: retained buffer substitution with different seal ID MUST refuse in both read & correlate!
+          (let [forged-buf1 (:buffer (surface/create-pixel-buffer
+                                       {:field-id :field/heatmap
+                                        :owner-id :owner/a
+                                        :tick 1
+                                        :pixel-size [2 2]
+                                        :encoding :rgba8unorm
+                                        :pixels [9 9 9 255   9 9 9 255
+                                                 9 9 9 255   9 9 9 255]}))
+                tampered-custody (assoc-in c2-retained [:revisions [:field/heatmap 1]] forged-buf1)
+                tampered-read (surface/read-surface-revision
+                                tampered-custody {:lease-id :lease/hist :revision [:field/heatmap 1]})
+                tampered-hit (surface/correlate-presented-hit
+                               tampered-custody {:logical-size [200 100]
+                                                 :local-position [0 0]
+                                                 :presented-revision [:field/heatmap 1]
+                                                 :presented-seal-id (:id forged-buf1)
+                                                 :lease-id :lease/hist})
+                corrupted-custody (assoc-in c2-retained [:revisions [:field/heatmap 1] :pixels 0] 0)]
+            (is (not= (:id buf1) (:id forged-buf1)))
+            (is (= :stale-revision (reason tampered-read)))
+            (is (= (:id buf1) (get-in tampered-read [:diagnostics 0 :expected-seal-id])))
+            (is (= (:id forged-buf1) (get-in tampered-read [:diagnostics 0 :observed-seal-id])))
+            (is (= :stale-revision (reason tampered-hit)))
+            (is (= :unverified-pixel-buffer
+                   (reason (surface/read-surface-revision
+                             corrupted-custody {:lease-id :lease/hist :revision [:field/heatmap 1]}))))))))))
+
+
+exec
+/bin/zsh -lc "sed -n '760,808p;828,867p;1256,1266p;1548,1559p' src/cljc/yang/postgraphics/surface.cljc; sed -n '246,295p' test/yang/postgraphics/surface_wgsl7_test.cljc; rg -n 'P1-2|predecessor|previous-buffer' collab/dao-postgraphics/1798653800000-reviewer-wgsl-7-gui-surface.gpt-6.3-astra.findings.md" in /Users/sto/workspace/datomworld-wgsl-7
+ succeeded in 0ms:
+
+(defn- compute-payload
+  [{:keys [field-id slot definition pixel-size pins count-param] :as request}]
+  (let [prev-buf-seal-id (request-previous-buffer-seal-id request)]
+    (cond-> {:field-id field-id
+             :owner-id (compute-owner-id request)
+             :slot (select-keys (:op/meta slot) [:node-id :surface/kind :surface/data])
+             :rect (:rect slot)
+             :definition definition
+             :pixel-size pixel-size
+             :workgroup-size (compute-workgroup-size request)
+             :semantic (:semantic pins)}
+      (some? count-param) (assoc :count-param count-param)
+      (some? prev-buf-seal-id) (assoc :previous-buffer-seal-id prev-buf-seal-id))))
+
+
+(defn- compute-dispatch-x
+  [[w h] workgroup-size]
+  (let [n (* w h)
+        wg-x (nth workgroup-size 0)]
+    (quot (+ n (dec wg-x)) wg-x)))
+
+
+(defn seal-compute-surface-revision
+  "Seal a `[field-id tick]` compute-generated surface snapshot for both peers.
+   Binds `:field-id`, single-owner `:owner-id` (defaults to slot `:node-id`),
+   strictly monotonic `:tick`, `:slot`, `:pixel-size`, `:definition`,
+   `:semantic` pin, optional `:count-param` (must match `(* w h)`), optional
+   `:previous-buffer-seal-id` (from `:previous-buffer-seal-id` or `:previous-buffer`),
+   and `:workgroup-size` (default `[64 1 1]`).
+   Rejects untrusted raw WGSL/EDN, mismatched `[field-id slot owner-id]`,
+   unverified previous seals/buffers, invalid workgroup bounds, count mismatches,
+   and non-monotonic ticks."
+  [request previous tick]
+  (let [field-id (:field-id request)
+        owner-id (compute-owner-id request)
+        wg (compute-workgroup-size request)
+        count-param (:count-param request)
+        pixel-size (:pixel-size request)
+        prev-buf (:previous-buffer request)
+        explicit-prev-seal (:previous-buffer-seal-id request)
+        prev-buf-seal-id (request-previous-buffer-seal-id request)
+        payload (compute-payload request)
+        identity (select-keys (:slot payload) [:node-id :surface/kind])
+        basis (address payload)]
+    (cond
+      (untrusted-wgsl-input? (:definition request))
+      (refuse :untrusted-input)
+
+      (and (some? count-param)
+           (let [expected (* (first pixel-size) (second pixel-size))
+                 observed (get-in (:slot request) [:op/meta :surface/data count-param])]
+             (not (and (keyword? count-param)
+                       (integer/exact-integer? observed)
+                       (= expected observed)))))
+      (refuse :count-mismatch {:count-param count-param
+                               :expected (* (first pixel-size) (second pixel-size))
+                               :observed (get-in (:slot request) [:op/meta :surface/data count-param])})
+
+      (and (some? previous)
+           (not (and (verified-seal? previous)
+                     (= :compute-surface (:kind previous)))))
+      (refuse :unverified-revision)
+
+      (and (some? previous) (not= owner-id (:owner-id previous)))
+      (refuse :wrong-owner)
+
+      (and (some? previous)
+           (or (not= field-id (:field-id previous))
+               (not= identity (:slot previous))))
+      (refuse :field-mismatch)
+
+      (not (and (positive-u32? tick) (> tick (get previous :tick 0))))
+      (refuse :non-monotonic-revision)
+
+      :else
+      (let [seal (cond-> {:kind :compute-surface
+                          :field-id field-id
+                          :owner-id owner-id
+                          :slot identity
+                          :tick tick
+                          :revision [field-id tick]
+                          :workgroup-size wg
+                          :basis basis
+                          :previous-id (:id previous)
+                          :previous-tick (get previous :tick 0)}
+                   (some? prev-buf-seal-id)
+                   (assoc :previous-buffer-seal-id prev-buf-seal-id))]
+        {:status :ok :revision (assoc seal :id (seal-id seal))}))))
+
+(defn evaluate-compute-surface-software
+  "Independently evaluate a compute-generated `[field-id tick]` `:gui/surface`
+   definition via `yang.postgraphics.software/evaluate-visual-compute` across
+   all `(* w h)` elements, applying the declared output transfer, quantizing
+   to RGBA8 bytes, sealing the resulting `[field-id tick]` pixel buffer (advancing
+   `:previous-buffer` if provided after verifying field, owner, pixel-size,
+   encoding, and revision continuity), and attaching verified Stage-1 + Stage-2
+   software derivation provenance (`:backend :software`, omitting `:wgsl-hash`)."
+  [{:keys [revision pixel-size previous-buffer] :as request}]
+  (let [{:keys [status admitted params index-name output-name output-color-space
+
+
+(defn read-surface-revision
+  "Read a `[field-id tick]` revision from custody, either by active `:lease-id`
+   or by `:revision` (defaulting to the current authoritative revision).
+   If a delayed reader requests a retired revision or presents an expired/unknown
+   lease after retirement, refuses cleanly with `:revision-retired` and a
+   `:delayed-reader-recovery` payload carrying the current authoritative
+   presented `[field-id tick]` seal."
+  [custody {:keys [revision lease-id now-tick]}]
+  (cond
+    (not (valid-custody? custody))
+  ([role color-space]
+   (build-compute-request role color-space {}))
+  ([role color-space {:keys [definition field-id owner-id tick previous workgroup-size
+                             pixel-size slot-data previous-buffer previous-buffer-seal-id count-param]
+                      :or {definition compute-definition
+                           field-id :field/compute-heatmap
+                           owner-id :compute-heatmap
+                           tick 7
+                           workgroup-size [64 1 1]
+                           pixel-size [2 2]}}]
+   (let [adm (uast/admit definition {:stage :compute})
+         graph-addr (get-in adm [:key :graph])
+         semantic {:role :semantic :stage :compute :surface/kind :app/compute-heatmap
+                   :meaning "Compute UV heat ramp"
+                   :input-schema (:inputs definition) :output-color-space color-space
+                   :alpha-mode :straight :revision 1}
+         semantic-id (surface/manifest-id semantic)
+         lowering {:role role :stage :compute :semantic-id semantic-id :revision 2
+                   :coverage (if graph-addr #{graph-addr} #{})}
+         base (cond-> {:field-id field-id
+                       :owner-id owner-id
+                       :slot (compute-slot slot-data)
+                       :definition definition
+                       :pixel-size pixel-size
+                       :workgroup-size workgroup-size
+                       :gpu gpu-context
+                       :semantic-manifest semantic
+                       :lowering-manifest lowering
+                       :pins {:semantic semantic-id role (surface/manifest-id lowering)}}
+                (some? previous-buffer) (assoc :previous-buffer previous-buffer)
+                (some? previous-buffer-seal-id) (assoc :previous-buffer-seal-id previous-buffer-seal-id)
+                (some? count-param) (assoc :count-param count-param))
+         sealed (surface/seal-compute-surface-revision base previous tick)]
+     (if (= :ok (:status sealed))
+       (-> base
+           (assoc :revision (:revision sealed))
+           (assoc-in [:pins :revision] (get-in sealed [:revision :id])))
+       sealed))))
+
+
+;; =============================================================================
+;; 1. Negative-Contract Audit (`dao.gui` + `surface.cljc` Zero Raw WGSL)
+;; =============================================================================
+
+(deftest negative-contract-dao-gui-and-surface-wgsl-audit
+  (testing "dao.gui :gui/surface admits zero WGSL, pixel, GPU, or foreign-surface fields"
+    (let [compiled (gui/compile compute-tree nil nil {})
+          world (:world compiled)
+          region (slot-from compiled :app/compute-heatmap)]
+      (is (empty? (:diagnostics compiled)))
+13:   **Fix:** Verify predecessor field, owner, dimensions, encoding and revision continuity before advancing the buffer.
+
+codex
+## R3 final sign-off
+
+Both remaining R2 blockers are resolved.
+
+| Finding | Status | Verification |
+|---|---|---|
+| P1-2 | **Closed** | Sealed predecessor identity rejects same-tick substitution, explicit seal mismatch, and injected predecessors. |
+| P1-4 | **Closed** | Retained buffers must match the lease’s `:seal-id` before reading or sampling. |
+
+Regression tests cover both substitution attacks and preserve valid predecessor advancement and historical lease sampling.
+
+No regressions identified in the focused review. Accepted the supplied green results for CLJ, Jolt, CLJS, CLJD, and clj-kondo without rerunning them.
+
+No files modified.
+
+**VERDICT: APPROVED**
+tokens used
+17,111
+## R3 final sign-off
+
+Both remaining R2 blockers are resolved.
+
+| Finding | Status | Verification |
+|---|---|---|
+| P1-2 | **Closed** | Sealed predecessor identity rejects same-tick substitution, explicit seal mismatch, and injected predecessors. |
+| P1-4 | **Closed** | Retained buffers must match the lease’s `:seal-id` before reading or sampling. |
+
+Regression tests cover both substitution attacks and preserve valid predecessor advancement and historical lease sampling.
+
+No regressions identified in the focused review. Accepted the supplied green results for CLJ, Jolt, CLJS, CLJD, and clj-kondo without rerunning them.
+
+No files modified.
+
+**VERDICT: APPROVED**
