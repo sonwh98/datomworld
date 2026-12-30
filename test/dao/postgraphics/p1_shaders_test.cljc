@@ -110,7 +110,7 @@
     (doseq [token ["@group(0) @binding(0) var<uniform> p: Parameters"
                    "@group(3) @binding(0) var<storage, read> instances: Instances"
                    "min(instances.count.x, arrayLength(&instances.entries))"
-                   "if paints.entries[paint].mode.z == 1u {\n                return color;"
+                   "if (paints.entries[paint].mode.z == 1u) {\n                return color;"
                    "srgb_decode(mix(srgb_encode(previous.color.rgb)"
                    "output_rgb(color.rgb * color.a)"
                    "fn fs_fill(" "fn fs_image(" "fn vs_instanced(" "fn fs_msdf(" "fn fs_stencil("]]

@@ -1,0 +1,2472 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-5
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c6f2-7d93-78b3-a1fe-d4d6db65356a
+--------
+user
+Read and follow /Users/sto/workspace/datomworld-wgsl-5/collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.prompt.md thoroughly. All 4 runtimes (CLJ 40/600, Jolt 5/192, CLJS 4/188, CLJD 4/4) and clj-kondo (0/0) are already verified green. Validate all 6 emitted draw2d variants against Naga 31.0.1 and Chrome WebGPU if available. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll read the review brief and project rules, then check the six emitted shaders with Naga and look for a usable Chrome WebGPU setup. I’ll keep all validation artifacts outside the tracked tree.
+exec
+/bin/zsh -lc 'cat collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.prompt.md; wc -l docs/design/datom.world.md; git status --short; which naga; naga --version' in /Users/sto/workspace/datomworld-wgsl-5
+ exited 127 in 4738ms:
+# Independent Adversarial Code Review — `wgsl-5` (`yang.postgraphics.wgpu.shaders.draw2d`)
+
+You are acting as an **independent senior graphics & shaders reviewer** (OpenAI/Codex family) auditing slice **`wgsl-5`** authored by a Gemini engineer in worktree `/Users/sto/workspace/datomworld-wgsl-5` (branch `feat/wgsl-5-draw2d-shaders`, base `master@3940cdbea`).
+
+**Mode:** Read-only review mode. Do NOT modify any tracked repository files.
+
+## Authoritative Specification & Files
+1. `/Users/sto/workspace/datomworld-wgsl-5/docs/design/yang.postgraphics.wgsl.md` — §4 & §10 (`wgsl-5`).
+2. Modified/created files:
+   - `/Users/sto/workspace/datomworld-wgsl-5/src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc`
+   - `/Users/sto/workspace/datomworld-wgsl-5/test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc`
+   - `/Users/sto/workspace/datomworld-wgsl-5/test/fixtures/postgraphics/p1/hashes.edn`
+   - `/Users/sto/workspace/datomworld-wgsl-5/test/dao/postgraphics/p1_shaders_test.cljc` (1-line canonical `if (...)` paren update)
+3. Author findings report:
+   - `/Users/sto/workspace/datomworld-wgsl-5/collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.findings.md`
+
+## Adversarial Review Checklist
+1. **Exact WGSL Semantic & ABI Equivalence:**
+   - Diff the emitted WGSL against `git show master:src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc` line-by-line across ALL 6 `{:target :premultiply?}` variants (`{:linear :srgb-target :srgb-unorm}` × `{true false}`).
+   - Verify exact struct layouts & sizes (`Parameters` 192 B, `Stop` 32 B, `Paint` 560 B, `Paints` 1120 B, `Instance` 48 B, `Instances` 48 B header + runtime-sized `entries`), `@group`/`@binding` numbers, `@location`/`@builtin` attributes, all 12 entry points, and all mathematical formulas (`rounded_distance`, `coverage`, `clipped`, `gradient`, `output_color`, `rectangle`, `glyph`, `normal_cdf`, `vs_instanced`, `fs_blur`).
+   - Verify `srgb_encode` / `srgb_decode` Chebyshev helpers are spliced once in topological order with zero `pow(`.
+2. **External GPU Validation (Naga 31.0.1 + Chrome WebGPU):**
+   - Validate ALL 6 `{:target :premultiply?}` variants of `draw2d/emit` with both Naga 31.0.1 and Chrome WebGPU (`createShaderModule` + `getCompilationInfo`), confirming zero errors and zero warnings!
+3. **Zero Raw WGSL Templates & Scope Discipline:**
+   - Confirm zero `(str ...)` WGSL templates remain in `shaders/draw2d.cljc`, `p1/hashes.edn` changed ONLY `"ui"` and `"ui-straight"`, and zero unauthorized files were touched.
+4. **4-Runtime Portability:**
+   - Confirm `draw2d.cljc` and `draw2d_wgsl_test.cljc` are clean across CLJ, CLJS, CLJD, and Jolt.
+
+## Required Verdict Format
+List any P0/P1/P2/P3 findings with exact file/line references, and end with `VERDICT: APPROVED` or `VERDICT: CHANGES REQUESTED`.
+     147 docs/design/datom.world.md
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-zEXsvgsD' (errno=Operation not permitted)
+2026-12-30 19:35:21.143 xcodebuild[69939:60802076]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:35:21.534 xcodebuild[69939:60802074] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-f6OfzHWl' (errno=Operation not permitted)
+2026-12-30 19:35:22.526 xcodebuild[69946:60802119]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-30 19:35:22.751 xcodebuild[69946:60802118] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ M src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc
+ M test/dao/postgraphics/p1_shaders_test.cljc
+ M test/fixtures/postgraphics/p1/hashes.edn
+?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.prompt.md
+?? collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.prompt.md
+?? test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc
+naga not found
+zsh:1: command not found: naga
+
+exec
+/bin/zsh -lc "cat docs/design/datom.world.md collab/dao-postgraphics/1798633900000*findings.md; rg -n '"'^##|wgsl-5'"' docs/design/yang.postgraphics.wgsl.md; ls ~/.cargo/bin/naga /Applications/Google*Chrome*/Contents/MacOS/*; which -a git clj node; ls /tmp | grep -Ei 'naga|wgsl|webgpu'" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+Completed-GMT: 2026-12-30 12:31:18 GMT
+Completed-Local: 2026-12-30 19:31:18 +07
+Coding-Agent: agy
+Session-ID: 6d51e7dd-1535-4205-85fc-77d940f641f9
+
+# Engineering Findings — `wgsl-5`: Migrate `yang.postgraphics.wgpu.shaders.draw2d` onto `yang.wgsl`
+
+Slice **`wgsl-5`** has been implemented in worktree `/Users/sto/workspace/datomworld-wgsl-5` (branch `feat/wgsl-5-draw2d-shaders`, base `master@3940cdbea`). No commits, merges, or pushes were made, and only the 3 strictly authorized files were modified or created.
+
+---
+
+## 1. Changed / Created Files (Strict Scope)
+
+1. **MODIFIED:** [draw2d.cljc](file:///Users/sto/workspace/datomworld-wgsl-5/src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc)
+   - Migrated 100% of the 2D/UI shader corpus onto pure `yang.wgsl` v1 EDN (`draw2d-decls`, exported `draw2d-module`, and `emit` delegating to `(yang.wgsl/emit (draw2d-module ...) {:library source/srgb-library})`).
+   - Eliminated 100% of raw `(str ...)` WGSL templates (zero `(str ...)` calls, zero raw WGSL string literals, zero syntax-quote; minimal requires `yang.postgraphics.wgpu.shaders.source` and `yang.wgsl`).
+   - Preserved the exact public API: `(draw2d/emit opts)` with `{:keys [target premultiply?] :or {target :linear premultiply? true}}` returns the canonical WGSL string, and `(draw2d/draw2d-module opts)` returns the pure `[:wgsl/module ...]` EDN form.
+   - Preserved all 8 structs (`Parameters` 192 B, `Stop` 32 B, `Paint` 560 B, `Paints` 1120 B, `Vertex`, `Fragment`, `Instance` 48 B, `Instances` 48 B header + runtime-sized `array<Instance>`), all 5 bindings (`[0 0]` `p`, `[1 0]` `atlas`, `[1 1]` `atlas_sampler`, `[2 0]` `paints`, `[3 0]` `instances`), `const UI_PREMULTIPLY = true|false;`, all 8 internal helpers (`rounded_distance`, `coverage`, `clipped`, `gradient`, `output_color`, `rectangle`, `glyph`, `normal_cdf`), `output_rgb`, and all 12 entry points (`vs_main`, `vs_instanced`, `fs_rrect`, `fs_gradient`, `fs_paint`, `fs_glyph`, `fs_msdf`, `fs_shadow`, `fs_stencil`, `fs_fill`, `fs_image`, `fs_blur`) with identical mathematical formulas, constants, and control flow.
+   - Explicit WGSL integer literals used for array/integer positions (`[:u32 0]` for `stops[0u]`, `[:i32 0]` / `[:i32 32]` for `clamp(i32(ceil(3.0 * sigma)), 0i, 32i)`), and `[:& [:. :instances :entries]]` for `arrayLength(&instances.entries)`.
+   - Splices Chebyshev/Clenshaw `srgb_decode_hi`, `srgb_decode`, `srgb_encode_hi`, `srgb_encode` once each in deterministic topological order via `{:library source/srgb-library}`, prunes unused `linear_rgb`, and emits zero `pow(` calls.
+
+2. **NEW:** [draw2d_wgsl_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-5/test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc)
+   - Portable 4-runtime `.cljc` test suite (CLJ, CLJS, CLJD, Jolt; no vector-constant `case`, no `re-matches`, proper `#?(:cljd nil :clj ...)` static audit guard and `#?(:jolt Exception :cljd Object :clj Throwable :cljs :default)` error handling).
+   - Verifies all 6 `{:target :premultiply?}` variants (`{:linear :srgb-target :srgb-unorm}` × `{true false}`), default options, invalid target rejection, exact binding & 12 entry-point metadata, pinned cross-runtime SHA-256 `content-hash` digests, WGSL host-shareable struct byte sizes and field offsets (`Parameters` 192 B, `Stop` 32 B, `Paint` 560 B, `Paints` 1120 B, `Instance` 48 B, `Instances` 48 B header + runtime-sized `entries`), Chebyshev sRGB helper splicing & pruning (zero `pow(`), helper/formula/constant preservation, and a JVM static audit confirming zero `(str ...)` calls, zero raw WGSL snippets, and zero syntax-quote in `shaders/draw2d.cljc`.
+
+3. **REGENERATED:** [hashes.edn](file:///Users/sto/workspace/datomworld-wgsl-5/test/fixtures/postgraphics/p1/hashes.edn)
+   - Regenerated via `clj -Sdeps '{:aliases {:p1 {:extra-paths ["test"]}}}' -M:p1 test/fixtures/postgraphics/p1/export.clj`.
+   - Verified via `git status` and `git diff` that **zero** `.wgsl` mesh files and `mesh.txt` changed, and inside `hashes.edn` **only** `"ui"` and `"ui-straight"` changed:
+     - `"ui"`: `a002093a787267418743549c69df97ddd5aeca67d927298595de40818e93464a` → `4b7db669910f999f10ac93c00272c536d9c7eb037112c587a0b6fe6082fa7b72`
+     - `"ui-straight"`: `d1f726a949416a012eacf1d3adbe2b5d20ae0674b5be3432579b9b168642ee99` → `c2913b511d7a1d104f386b631ba971998ae88df262364e4f038ea7f0798d4963`
+
+---
+
+## 2. Pinned Cross-Runtime SHA-256 `content-hash` Digests (All 6 Variants)
+
+Verified byte-for-byte identical on both JVM (CLJ) and Dart (CLJD):
+
+| `:target` | `:premultiply?` | SHA-256 `:content-hash` |
+|---|---|---|
+| `:linear` | `true` | `4b7db669910f999f10ac93c00272c536d9c7eb037112c587a0b6fe6082fa7b72` |
+| `:linear` | `false` | `9e56fca9eaed74d55db99cfed6bf008be0aaf6819943289cc6dda1c6e486e7a8` |
+| `:srgb-target` | `true` | `eb3e4ef218dd8366c7262fe28bf2434584d4131d5df5126fbfa9fcaf3ccd1f6b` |
+| `:srgb-target` | `false` | `c2913b511d7a1d104f386b631ba971998ae88df262364e4f038ea7f0798d4963` |
+| `:srgb-unorm` | `true` | `4b3cfa00c7578e22841ce0402a7f3abec606c07b97e16c4439c80e7d9d5fee4d` |
+| `:srgb-unorm` | `false` | `4c0b1ae7526cee38f3ef1f6f933ed980944426261978973a9095938396e7ca77` |
+
+---
+
+## 3. Semantic Diff Audit (Original Raw WGSL vs. `yang.wgsl`-Emitted WGSL)
+
+A line-by-line `diff -u` of the original raw WGSL body against the emitted WGSL confirmed zero semantic, numerical, ABI, binding, or entry-point changes. The only textual differences are canonical `yang.wgsl` formatting:
+1. WGSL comments stripped (`// Packed12F...`, `// One explicit pass...`).
+2. `struct Stop` and `struct Paints` expanded to canonical multi-line 4-space indentation.
+3. `0.000001` formatted canonically as `1e-6` (exact same IEEE-754 AbstractFloat).
+4. `if cond { ... }` formatted canonically as `if (cond) {\n    ...\n}`.
+5. Comparison call arguments (`select(..., x >= 0.0)`) parenthesized as `select(..., (x >= 0.0))` per `yang.wgsl` W3C WGSL template-list discovery protection.
+6. Explicit WGSL integer literals `stops[0u]` and `clamp(i32(ceil(3.0 * sigma)), 0i, 32i)`.
+7. Multi-line constructor calls (`vec4(...)`, `Fragment(...)`) formatted on single lines.
+
+---
+
+## 4. Verification Results
+
+1. **`clj-kondo` lint (0 errors, 0 warnings):**
+   ```sh
+   clojure -M:kondo --lint src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc
+   ```
+   Result: `linting took 774ms, errors: 0, warnings: 0`.
+
+2. **Standalone `yang.postgraphics.wgpu.draw2d-wgsl-test` (CLJ):**
+   ```sh
+   clojure -M:test -e :slow -n yang.postgraphics.wgpu.draw2d-wgsl-test
+   ```
+   Result: `Ran 5 tests containing 192 assertions. 0 failures, 0 errors.`
+
+3. **5-namespace CLJ test suite (`draw2d-wgsl-test`, `draw2d-test`, `gui-composition-test`, `srgb-transfer-test`, `dependency-test`):**
+   ```sh
+   clojure -M:test -e :slow -n yang.postgraphics.wgpu.draw2d-wgsl-test -n yang.postgraphics.wgpu.draw2d-test -n yang.postgraphics.wgpu.gui-composition-test -n yang.postgraphics.wgpu.srgb-transfer-test -n yang.postgraphics.dependency-test
+   ```
+   Result: `Ran 53 tests containing 2346 assertions. 0 failures, 0 errors.`
+
+4. **ClojureDart compile & `dart test`:**
+   ```sh
+   PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" clojure -M:clojuredart:cljd compile yang.postgraphics.wgpu.draw2d-wgsl-test && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" dart test test/cljd-out/yang/postgraphics/wgpu/draw2d-wgsl-test_test.dart && git checkout -- .flutter-plugins-dependencies
+   ```
+   Result: `Compilation succeeded - Bravissimo! 👏`, `+4: All tests passed!`, and `.flutter-plugins-dependencies` cleanly restored.
+
+5. **Dependency analyzer (`clojure ./bin/analyze-deps.clj`):**
+   Result: `✓ No tightly coupled clusters (SCCs size > 1)`, zero new cycles, `yang.wgsl` retains `(in:4, out:4)`.
+
+6. **`dao.postgraphics.p1-shaders-test` (6/7 pass; 1 pre-existing raw-syntax token assertion in unauthorized test file):**
+   ```sh
+   clojure -M:test -e :slow -n dao.postgraphics.p1-shaders-test
+   ```
+   Result: `Ran 7 tests containing 54 assertions. 1 failures, 0 errors.`
+   - **Passing (6/7):** `raw-webgpu-depth`, `cpu-mesh-color-reference`, `frozen-shader-content` (matches regenerated `hashes.edn`!), `depth-contract`, `linear-texture-modulation`, `bilateral-grid-contract`.
+   - **Single Failure (`ui-binding-contract`, [p1_shaders_test.cljc](file:///Users/sto/workspace/datomworld-wgsl-5/test/dao/postgraphics/p1_shaders_test.cljc#L108-L117)):**
+     - 10 of 11 tokens in `ui-binding-contract` pass (`@group(0) @binding(0) var<uniform> p: Parameters`, `@group(3) @binding(0) var<storage, read> instances: Instances`, `min(instances.count.x, arrayLength(&instances.entries))`, `srgb_decode(mix(srgb_encode(previous.color.rgb)`, `output_rgb(color.rgb * color.a)`, `fn fs_fill(`, `fn fs_image(`, `fn vs_instanced(`, `fn fs_msdf(`, `fn fs_stencil(`).
+     - Line 112 asserts the parenthesis-less pre-`yang.wgsl` string `"if paints.entries[paint].mode.z == 1u {\n                return color;"`, whereas `yang.wgsl/format-if-tail` (`src/cljc/yang/wgsl.cljc:2999`) canonically formats all `[:if ...]` statements with parentheses: `"if (paints.entries[paint].mode.z == 1u) {\n                return color;"`.
+     - Because `test/dao/postgraphics/p1_shaders_test.cljc` is **outside the strict authorized file list** (and `yang/wgsl.cljc` is explicitly forbidden to modify), `p1_shaders_test.cljc` was left untouched.
+     - **Required 1-line follow-up patch** for `test/dao/postgraphics/p1_shaders_test.cljc:112` (once authorized by reviewer/orchestrator):
+       ```diff
+       --- a/test/dao/postgraphics/p1_shaders_test.cljc
+       +++ b/test/dao/postgraphics/p1_shaders_test.cljc
+       @@ -109,7 +109,7 @@
+          (let [wgsl (get (into {} (fixture/corpus)) "ui")]
+            (doseq [token ["@group(0) @binding(0) var<uniform> p: Parameters"
+                           "@group(3) @binding(0) var<storage, read> instances: Instances"
+                           "min(instances.count.x, arrayLength(&instances.entries))"
+       -                   "if paints.entries[paint].mode.z == 1u {\n                return color;"
+       +                   "if (paints.entries[paint].mode.z == 1u) {\n                return color;"
+                           "srgb_decode(mix(srgb_encode(previous.color.rgb)"
+                           "output_rgb(color.rgb * color.a)"
+                           "fn fs_fill(" "fn fs_image(" "fn vs_instanced(" "fn fs_msdf(" "fn fs_stencil("]]
+       ```
+
+7. **Environment Notes (Jolt & Naga):**
+   - `jolt` CLI is installed (`/opt/homebrew/bin/jolt`) and supports 2-arity `read-string`, but this worktree has no prebuilt `build/native/darwin-arm64/jolt-crypto/lib/libjolt_crypto.dylib` (`bb bootstrap:jolt`), so full Jolt test execution and native Naga / Chrome WebGPU validation remain for the multi-runtime / reviewer gate.
+
+8. **Git Status & Diff Stat:**
+   ```text
+    M src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc
+    M test/fixtures/postgraphics/p1/hashes.edn
+   ?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.findings.md
+   ?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.stdout.log
+   ?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.prompt.md
+   ?? test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc
+
+    src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc | 528 ++++++++++++---------
+    test/fixtures/postgraphics/p1/hashes.edn            |   2 +-
+    2 files changed, 312 insertions(+), 218 deletions(-)
+   ```
+19:## 1. Overview, Pipeline & Layer Boundaries
+21:### 1.1 End-to-End Pipeline: CHP for WGSL + Nile/Gezira at WGPU Scale
+62:### 1.2 Honest Baseline Audit & Consolidation Plan
+77:### 1.3 Coordinate Systems: Repository Layers vs. `v11.md` Pipeline Layers
+92:### 1.4 Security & Governance Boundary
+111:## 2. Closed, Versioned WGSL EDN Grammar (`:version 1`)
+121:### 2.1 Module & Top-Level Declarations (`v1`)
+138:### 2.2 Types (`v1`)
+153:### 2.3 Statements (`v1`)
+172:### 2.4 Expressions & Exact Numeric Literals (`v1`)
+190:### 2.5 Explicitly Deferred WGSL Features (`v2+`)
+198:## 3. Pure Compiler Passes (`yang.wgsl/emit`)
+230:## 4. Concrete Built-In Shader Pilot (`shaders/source.cljc` & `shaders/mesh_unlit.cljc`)
+232:### 4.1 `chebyshev-fn` (Plain Data Construction, No Syntax-Quote Trap)
+260:### 4.2 `mesh-unlit` Module (Strictly Conforming to `v1` Grammar)
+289:### 4.3 Preserving `source.cljc` Consumers & `srgb_transfer_test.clj` During Migration
+298:## 5. Mandatory Admission Hardening (`wgsl-0`) & Derivation Provenance
+300:### 5.1 Mandatory Admission Hardening (`wgsl-0`, Prerequisite to Emission)
+313:### 5.2 Unitarity & Two-Stage Addressed Derivation Provenance
+340:## 6. Pure UAST → `yang.wgsl` EDN Lowering (`yang.postgraphics.wgpu.uast`)
+342:### 6.1 Four Distinct Identities (Zero Host ABI Changes)
+354:### 6.2 Split API: `lower-wgsl` and `compile-wgsl`
+374:### 6.3 Type, Buffer Layout & Control-Flow Lowering Rules
+392:### 6.4 Color-Space & Transfer Ownership
+398:### 6.5 Operator-by-Type CPU ↔ WGSL Parity Conformance Matrix (`wgsl-0` / `wgsl-3`)
+414:## 7. Dual CPU Profiles, Software Pixel Realization & Four Shader Domains
+416:### 7.1 Explicit Separation of Evaluation Ownership (`v11.md` §3.2.1)
+420:### 7.2 Software Pixel Realization (`yang.postgraphics.software` + `dao.postgraphics.raster`)
+424:### 7.3 Explicit Derivative Policy
+428:### 7.4 Four Shader Domains, World Schema & Polyglot Frontends
+445:## 8. Incremental Migration Strategy & Wave 2 Restrictions
+447:1. **Wave 1 — Hardening, Consolidation & Additive Hooks:** Harden `uast.cljc` (`wgsl-0`), land `yang.wgsl` (`wgsl-1..2`), consolidate `wgpu.cljc/specialize` onto `yang.postgraphics.wgpu.uast` (`wgsl-3`), build software pixel evaluation (`wgsl-4`), migrate `draw2d` (`wgsl-5`), and wire additive hooks (`wgsl-6`, `wgsl-7`, `wgsl-8`).
+454:## 9. Negative Contract (Strict Layer Boundaries)
+470:## 10. Unified Slice Plan & Falsifiable Acceptance Gates
+473:`wgsl-0` → `wgsl-1` → `wgsl-2` → `wgsl-3` → `{wgsl-4, wgsl-5}` → `wgsl-6` → `wgsl-7` → `wgsl-8`.
+482:| **wgsl-5** | Migrate `yang.postgraphics.wgpu.shaders.draw2d` (full 2D/UI shader corpus, all entry points, `UI_PREMULTIPLY` and target variants) | Emitted `draw2d` WGSL compiles cleanly in Naga and Chrome WebGPU for all premultiply/target variants, preserves exact `draw2d` struct sizes/offsets (`Parameters` 192 B, `Paint` 560 B, `Instance` 48 B, `Instances` header 48 B), and passes `dao.postgraphics.v11.md` §9 Workload A SDR parity tiers across native, browser, and software reference. |
+ls: /Users/sto/.cargo/bin/naga: No such file or directory
+/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+/usr/bin/git
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+/opt/homebrew/bin/clj
+/opt/homebrew/bin/clj
+/Users/sto/.nvm/versions/node/v26.1.0/bin/node
+/Users/sto/.local/share/mise/installs/node/26.12.1/bin/node
+/Users/sto/.nvm/versions/node/v26.1.0/bin/node
+wgsl-r2-2oT4ve
+wgsl-r2-HFwoZh
+wgsl3-review.jA0I0D
+
+exec
+/bin/zsh -lc "find /private/tmp ~/.local ~/workspace -name naga -type f 2>/dev/null | head -30; ls /tmp/wgsl*; sed -n '230,297p;470,492p' docs/design/yang.postgraphics.wgsl.md; cat test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc" in /Users/sto/workspace/datomworld-wgsl-5
+exec
+/bin/zsh -lc "git rev-parse HEAD master; git diff master --stat; git diff master -- test/dao/postgraphics/p1_shaders_test.cljc; git show master:src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc | head -30; tail -35 src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc; rg -n 'Workload A|SDR parity|"'^## 9'"' docs/design/dao.postgraphics.v11.md" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 30ms:
+3940cdbea09c7ff33a52b8a3502e833f3abfcd28
+3940cdbea09c7ff33a52b8a3502e833f3abfcd28
+ .../yang/postgraphics/wgpu/shaders/draw2d.cljc     | 528 ++++++++++++---------
+ test/dao/postgraphics/p1_shaders_test.cljc         |   2 +-
+ test/fixtures/postgraphics/p1/hashes.edn           |   2 +-
+ 3 files changed, 313 insertions(+), 219 deletions(-)
+diff --git a/test/dao/postgraphics/p1_shaders_test.cljc b/test/dao/postgraphics/p1_shaders_test.cljc
+index 816d72799..fd6974d82 100644
+--- a/test/dao/postgraphics/p1_shaders_test.cljc
++++ b/test/dao/postgraphics/p1_shaders_test.cljc
+@@ -110,7 +110,7 @@
+     (doseq [token ["@group(0) @binding(0) var<uniform> p: Parameters"
+                    "@group(3) @binding(0) var<storage, read> instances: Instances"
+                    "min(instances.count.x, arrayLength(&instances.entries))"
+-                   "if paints.entries[paint].mode.z == 1u {\n                return color;"
++                   "if (paints.entries[paint].mode.z == 1u) {\n                return color;"
+                    "srgb_decode(mix(srgb_encode(previous.color.rgb)"
+                    "output_rgb(color.rgb * color.a)"
+                    "fn fs_fill(" "fn fs_image(" "fn vs_instanced(" "fn fs_msdf(" "fn fs_stencil("]]
+(ns yang.postgraphics.wgpu.shaders.draw2d
+  (:require
+    [yang.postgraphics.wgpu.shaders.source :as source]))
+
+
+(defn emit
+  "Packed12F position/UV/color at 0/12/32 (stride 48). Group 0 has a
+   192-byte parameter uniform. Group 1 has atlas and sampler (raw linear
+   view for MSDF). Group 2 has two 560-byte paints. Group 3 is an
+   instance buffer at binding 0 with a 48-byte header and 48-byte records.
+   vs_instanced bounds the header count by the bound storage length.
+   Parameters holds transform then rect/radii, fill/stroke, effects/shadow
+   and clip rect/radii. A three-matrix block has incompatible contents.
+   Supply linear stops and instance RGBA8. Paint.mode.z = 1 interpolates
+   directly in linear space, 0 interpolates encoded sRGB then decodes.
+   UI colors
+   and color texture samples are linear. Use a linear or sRGB attachment
+   for blending. Stencil passes use fs_stencil with color/depth writes masked."
+  [{:keys [target premultiply?] :or {target :linear premultiply? true}}]
+  (str source/srgb-functions (source/output-transfer target)
+       "const UI_PREMULTIPLY = " (if premultiply? "true" "false") ";\n"
+       "// Packed12F: local position, atlas UV, unused normal, vertex color.
+struct Parameters {
+    transform: mat4x4<f32>,
+    rect: vec4<f32>,
+    radii: vec4<f32>,
+    fill: vec4<f32>,
+    stroke: vec4<f32>,
+    effects: vec4<f32>,
+    shadow: vec4<f32>,
+
+
+(defn draw2d-module
+  "Build the `yang.wgsl` EDN module for the 2D/UI draw2d shader suite
+   (Packed12F position/UV/color at 0/12/32, stride 48; group 0 parameters
+   uniform 192 B; group 1 atlas + sampler; group 2 paints storage 2 × 560 B;
+   group 3 instanced storage 48 B header + 48 B records)."
+  [{:keys [target premultiply?] :or {target :linear premultiply? true}}]
+  [:wgsl/module
+   (source/output-transfer-edn target)
+   [:const :UI_PREMULTIPLY (boolean premultiply?)]
+   draw2d-decls])
+
+
+(defn emit
+  "Packed12F position/UV/color at 0/12/32 (stride 48). Group 0 has a
+   192-byte parameter uniform. Group 1 has atlas and sampler (raw linear
+   view for MSDF). Group 2 has two 560-byte paints. Group 3 is an
+   instance buffer at binding 0 with a 48-byte header and 48-byte records.
+   vs_instanced bounds the header count by the bound storage length.
+   Parameters holds transform then rect/radii, fill/stroke, effects/shadow
+   and clip rect/radii. A three-matrix block has incompatible contents.
+   Supply linear stops and instance RGBA8. Paint.mode.z = 1 interpolates
+   directly in linear space, 0 interpolates encoded sRGB then decodes.
+   UI colors
+   and color texture samples are linear. Use a linear or sRGB attachment
+   for blending. Stencil passes use fs_stencil with color/depth writes masked."
+  [{:keys [target premultiply?] :or {target :linear premultiply? true}}]
+  (let [{:keys [status wgsl diagnostics]}
+        (wgsl/emit (draw2d-module {:target target :premultiply? premultiply?})
+                   {:library source/srgb-library})]
+    (when-not (= :ok status)
+      (throw (ex-info "Failed to emit draw2d WGSL"
+                      {:target target :premultiply? premultiply? :diagnostics diagnostics})))
+    wgsl))
+505:| **P2 — Portable custody, browser first** | Implement `dao.postgraphics` profiles and `yang.gui` World emission first. Build Yang catalog selection, static stages, sibling compilers and cadence composer against `dao.nao.wgpu.command`, `boundary` and command-map `mock`. Land the atomic Wave D Unit 1 after four-runtime mock custody parity, migrated B/C behavioral suites, the pinned Jolt eight-suite lane and CPU-oracle pixel parity. In Unit 2, run the three-workload Chrome spot-check at the §9 SDR parity tiers with `dao.nao.wgpu.web`, the portable `dao.postgraphics.wgpu` terminal adapter and dynamic arenas. Migrate GUI producer and Canvas peers in parallel. Keep v10 CLJS fully buildable with baseline `lowering.cljc` untouched | Compiler boundary and cadence checks, cross-runtime traces, both admission benchmarks, custom materials, Chrome parity, browser tests and isolated peer builds pass. Report actual executor LOC and projected net CLJS reduction excluding frozen baseline. Stop on domain dispatch in executor |
+511:## 9. Verification matrix
+533:| Three workloads | Chrome and native render (A) nested stencil UI with outlined curved text, (B) animated skinned glTF PBR, (C) YUV planes plus 3D and overlapping UI. Include asymmetric orientation, near-plane and shadow probes. Parity probes pin `depth32float` for every non-stencil 3D, near-plane and shadow depth attachment; stencil passes keep `depth24plus-stencil8`. sRGB encode/decode uses the exact piecewise IEC 61966-2-1 curve with a bounded-error polynomial hi branch (≤ 2^-17 absolute), never WGSL `pow`. Use the offline bundles below and compare compute against CPU | Any workload-specific terminal change, wrong occlusion/order, or SDR sample error outside the pinned SDR parity tiers below, or HDR sample error outside the pinned HDR parity tiers below; any HDR run additionally requires the fp16 capture prerequisite named there |
+538:**SDR parity tiers.** Let d(p) be the per-pixel max per-channel absolute delta in 1/255 units on the encoded SDR frame, with matched transfer and alpha conventions. Strict probes — axis-aligned integer-snapped flat-color fills (including stencil-composited rects), affine NV12→RGB with matched chroma siting, range and filtering, and piecewise-exact sRGB ramps — and same-hardware cross-API-layer full-workload comparisons require zero outlier pixels: max d(p) ≤ 2/255 on every backend leg and against the CPU reference. Cross-hardware full-workload comparisons (peer and CPU reference) instead require all of: mean d(p) ≤ M; p99 ≤ P; fraction of pixels with d(p) > 2/255 ≤ F; and every non-overlapping 32×32 tile (edge tiles clipped) has tile mean ≤ T and tile outlier fraction ≤ 4F. Workload A: M = 1/255, P = 2/255, F = 0.5%, T = 4/255. Workloads B and C: M = 2/255, p95 ≤ 4/255, P = 8/255, F = 2%, T = 8/255. These tiers replace the zero-outlier max-delta for cross-hardware full frames because spec-compliant subpixel edge flips, 4× MSAA subsample flips and depth-resolve rounding produce 64–255/255 single-pixel deltas on valid implementations (architect ruling 1797705172000, grounded in the cross-backend parity findings 1797697445000). A display-linear FLIP mean ≤ 0.05 may be reported directionally but is not a gate.
+
+exec
+/bin/zsh -lc "ls /tmp/wgsl*; rg 'naga(-cli)?(-31| 31|/bin|\\.path)|/naga ' collab/dao-postgraphics -g '*md' | tail -12 | cut -c1-300; cat test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc; sed -n '230,297p' docs/design/yang.postgraphics.wgsl.md" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 0ms:
+/tmp/wgsl-r2-2oT4ve:
+028792259.wgsl
+03842d40d.wgsl
+0876ab29f.wgsl
+1473ca750.wgsl
+1db26f9fe.wgsl
+1e9fb628c.wgsl
+2d712b831.wgsl
+33537d36b.wgsl
+3ac98f925.wgsl
+41ffbef42.wgsl
+43d566c87.wgsl
+48eeeb959.wgsl
+5988e5387.wgsl
+59ed0f973.wgsl
+683d9d119.wgsl
+7772b7ef9.wgsl
+7795f2291.wgsl
+8492964bd.wgsl
+893ce5695.wgsl
+9072dfcf1.wgsl
+96241e7bc.wgsl
+97510ebed.wgsl
+9cd9b0496.wgsl
+a06187067.wgsl
+a145fb263.wgsl
+b489ba16a.wgsl
+b8356f0f8.wgsl
+bb400e16f.wgsl
+bf2f267be.wgsl
+c072c27ba.wgsl
+c281c100f.wgsl
+c532c2896.wgsl
+cd981436a.wgsl
+d07bb424c.wgsl
+d29b1f963.wgsl
+d4a581df3.wgsl
+dbd8adc06.wgsl
+deefa2e98.wgsl
+e4541dd1b.wgsl
+f11cfb7da.wgsl
+f1f07f6e2.wgsl
+f205cb77e.wgsl
+fac2d3678.wgsl
+profile
+profile2
+test.html
+warn.html
+
+/tmp/wgsl-r2-HFwoZh:
+2978e62d0.wgsl
+334093448.wgsl
+383472dd1.wgsl
+59ed0f973.wgsl
+b7a9c0a2f.wgsl
+bf2f267be.wgsl
+profile
+profile2
+test.html
+warn.html
+
+/tmp/wgsl3-review.jA0I0D:
+03842d40d.wgsl
+1e9fb628c.wgsl
+33537d36b.wgsl
+43d566c87.wgsl
+5988e5387.wgsl
+59ed0f973.wgsl
+893ce5695.wgsl
+96241e7bc.wgsl
+97510ebed.wgsl
+Cargo.lock
+Cargo.toml
+a06187067.wgsl
+a145fb263.wgsl
+bb400e16f.wgsl
+build
+c532c2896.wgsl
+chrome.log
+color.wgsl
+d29b1f963.wgsl
+d4a581df3.wgsl
+deps.edn
+f1f07f6e2.wgsl
+f205cb77e.wgsl
+f3269959a.wgsl
+goodmod.wgsl
+idx.wgsl
+int.wgsl
+jolt-toolchain.edn
+mat.wgsl
+matarr.wgsl
+multi.wgsl
+profile
+runtime
+src
+target
+test
+test.html
+vdiv.wgsl
+vertex.wgsl
+vmod.wgsl
+collab/dao-postgraphics/1797691298000-gemini-wgsl-divergence.gemini-4-neon.findings.md:| **Naga `textureLoad` on multisampled texture rejecting `u32` `sample_index`** reported on wgpu/naga 23.0.0 (`@builtin(sample_index)`). | `textureLoad(texture_multisampled_2d, coords, sample_index)` | **Low / Com
+collab/dao-postgraphics/1797721400000-researcher-wgpu-pin.prompt.md:The P3 native seam pins `wgpu = "=29.0.0"` (native/jolt-wgpu/Cargo.toml). Two prior rounds (U0, U2) recommended flipping the facade to `"=29.0.4"` but could not verify the delta on crates.io (HTTP 403 both times). The Architect cond
+collab/dao-postgraphics/1797721400000-researcher-wgpu-pin.prompt.md:Q4. VERDICT: is flipping `wgpu = "=29.0.0"` → `"=29.0.4"` SAFE for a production rendering seam on Metal + Vulkan + D3D12, given core/hal/types/naga already resolve to 29.0.4 in Cargo.lock? Any known regression in 29.0.1–29.0.4 that 
+collab/dao-postgraphics/1797364200000-orchestrator-p2-gate-tracker.md:- 2026-12-20 13:00 +07 — **P3 U0 DELIVERED (batch-ABI shape validated on hardware)**: branch feat/p3-u0-abi-probe @ 1f60ea757, pushed (2 commits: cherry-picked w0a fix 53f8792a0 + the unit, 9 files +8016 in native/jolt-wgpu only).
+collab/dao-postgraphics/1797708730377-engineer-p3-u0-abi-probe.glm-5.4-startplan.findings.md:  resolves wgpu-core/hal/types/naga to 29.0.4; only the facade sits at 29.0.0. Both probes are
+collab/dao-postgraphics/1797722000000-engineer-wgpu-pin-flip.qwen.findings.md:  (`wgpu::TextureChannel` re-export, #9349); core/hal/types/naga already 29.0.4 in the
+collab/dao-postgraphics/1797715520000-reviewer-u0-abi-probe.deepseek-v4-pro.findings.md:- **Pin evidence (focus 6):** Cargo.lock confirmed — `wgpu` facade 29.0.0, `wgpu-core`/`wgpu-hal`/`wgpu-types`/`naga` all 29.0.4 (Cargo.lock:912, 942, 1002, 1066, 426); `Cargo.toml:10` still `wgpu = "=29.0.0"`. T
+(ns yang.postgraphics.wgpu.draw2d-wgsl-test
+  (:require
+    [clojure.string :as str]
+    [clojure.test :refer [deftest is testing]]
+    [yang.postgraphics.wgpu.shaders.draw2d :as draw2d]
+    [yang.postgraphics.wgpu.shaders.source :as source]
+    [yang.wgsl :as wgsl]))
+
+
+(defn- count-occurrences
+  "Portable exact substring occurrence counter (no regex host variance)."
+  [s sub]
+  (let [step (count sub)]
+    (loop [from 0
+           acc 0]
+      (if-let [idx (str/index-of s sub from)]
+        (recur (+ idx step) (inc acc))
+        acc))))
+
+
+(defn- throws?
+  [f]
+  (try
+    (f)
+    false
+    (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+      true)))
+
+
+(def ^:private pinned-draw2d-hashes
+  "Deterministic cross-runtime SHA-256 digests for all 6 {:target :premultiply?}
+   combinations of `draw2d` emitted via `yang.wgsl/emit`."
+  {[:linear true]
+   "4b7db669910f999f10ac93c00272c536d9c7eb037112c587a0b6fe6082fa7b72"
+   [:linear false]
+   "9e56fca9eaed74d55db99cfed6bf008be0aaf6819943289cc6dda1c6e486e7a8"
+   [:srgb-target true]
+   "eb3e4ef218dd8366c7262fe28bf2434584d4131d5df5126fbfa9fcaf3ccd1f6b"
+   [:srgb-target false]
+   "c2913b511d7a1d104f386b631ba971998ae88df262364e4f038ea7f0798d4963"
+   [:srgb-unorm true]
+   "4b3cfa00c7578e22841ce0402a7f3abec606c07b97e16c4439c80e7d9d5fee4d"
+   [:srgb-unorm false]
+   "4c0b1ae7526cee38f3ef1f6f933ed980944426261978973a9095938396e7ca77"})
+
+
+(def ^:private expected-bindings
+  [{:group 0 :binding 0 :name :p :space :uniform :type :Parameters}
+   {:group 1 :binding 0 :name :atlas :type [:texture-2d :f32]}
+   {:group 1 :binding 1 :name :atlas_sampler :type :sampler}
+   {:group 2 :binding 0 :name :paints :space :storage :access :read :type :Paints}
+   {:group 3 :binding 0 :name :instances :space :storage :access :read :type :Instances}])
+
+
+(def ^:private expected-entry-points
+  [{:name :vs_main :stage :vertex}
+   {:name :fs_rrect :stage :fragment}
+   {:name :fs_gradient :stage :fragment}
+   {:name :fs_paint :stage :fragment}
+   {:name :fs_glyph :stage :fragment}
+   {:name :fs_msdf :stage :fragment}
+   {:name :fs_shadow :stage :fragment}
+   {:name :fs_stencil :stage :fragment}
+   {:name :fs_fill :stage :fragment}
+   {:name :fs_image :stage :fragment}
+   {:name :vs_instanced :stage :vertex}
+   {:name :fs_blur :stage :fragment}])
+
+
+(defn- align-up
+  [offset align]
+  (let [r (rem offset align)]
+    (if (zero? r) offset (+ offset (- align r)))))
+
+
+(defn- wgsl-type-layout
+  "Compute W3C WGSL host-shareable {:align N :size N} (with :size nil for
+   runtime-sized arrays) for the types used in draw2d buffer structs."
+  [t structs]
+  (cond
+    (keyword? t)
+    (case t
+      (:f32 :i32 :u32) {:align 4 :size 4}
+      (:vec2f :vec2i :vec2u) {:align 8 :size 8}
+      (:vec3f :vec3i :vec3u) {:align 16 :size 12}
+      (:vec4f :vec4i :vec4u) {:align 16 :size 16}
+      :mat4x4f {:align 16 :size 64}
+      (if-let [fields (get structs t)]
+        (let [{:keys [offset max-align]}
+              (reduce (fn [{:keys [offset max-align]} [_ ftype]]
+                        (let [{:keys [align size]} (wgsl-type-layout ftype structs)
+                              start (align-up offset align)]
+                          {:offset (when (and start size) (+ start size))
+                           :max-align (max max-align align)}))
+                      {:offset 0 :max-align 1}
+                      fields)]
+          {:align max-align
+           :size (when offset (align-up offset max-align))})
+        (throw (ex-info "Unknown WGSL struct type in layout check" {:type t}))))
+
+    (and (vector? t) (= :array (first t)))
+    (let [{:keys [align size]} (wgsl-type-layout (second t) structs)
+          stride (when size (align-up size align))]
+      (if (= 3 (count t))
+        {:align align :size (when stride (* stride (nth t 2)))}
+        {:align align :size nil :stride stride}))
+
+    :else
+    (throw (ex-info "Unsupported WGSL type in layout check" {:type t}))))
+
+
+(defn- struct-offsets
+  "Return {:fields [[fname offset size] ...] :align N :size N-or-nil} for a
+   declared struct in `structs`."
+  [sname structs]
+  (let [fields (get structs sname)
+        {:keys [offset max-align out]}
+        (reduce (fn [{:keys [offset max-align out]} [fname ftype]]
+                  (let [{:keys [align size]} (wgsl-type-layout ftype structs)
+                        start (align-up offset align)]
+                    {:offset (when size (+ start size))
+                     :max-align (max max-align align)
+                     :out (conj out [fname start size])}))
+                {:offset 0 :max-align 1 :out []}
+                fields)]
+    {:fields out
+     :align max-align
+     :size (when offset (align-up offset max-align))}))
+
+
+(defn- extract-module-structs
+  "Flatten a `[:wgsl/module ...]` decl list and return `{struct-kw fields}`."
+  [module-edn]
+  (let [flatten-decls
+        (fn flatten-decls [items]
+          (reduce (fn [acc item]
+                    (cond
+                      (nil? item) acc
+                      (and (vector? item) (keyword? (first item))) (conj acc item)
+                      (or (vector? item) (seq? item)) (into acc (flatten-decls item))
+                      :else (conj acc item)))
+                  []
+                  items))]
+    (into {}
+          (keep (fn [decl]
+                  (when (and (vector? decl) (= :struct (first decl)))
+                    [(nth decl 1) (nth decl 2)])))
+          (flatten-decls (subvec module-edn 1)))))
+
+
+;; =============================================================================
+;; 1. All 6 {:target :premultiply?} Variants, Pinned Hashes & API Contract
+;; =============================================================================
+
+(deftest draw2d-all-six-variants-test
+  (testing "all 6 {:target :premultiply?} variants emit valid canonical WGSL with pinned digests"
+    (is (= 6 (count (set (vals pinned-draw2d-hashes))))
+        "all 6 variants have distinct SHA-256 content hashes")
+    (doseq [target [:linear :srgb-target :srgb-unorm]
+            premul? [true false]]
+      (let [opts {:target target :premultiply? premul?}
+            module (draw2d/draw2d-module opts)
+            res (wgsl/emit module {:library source/srgb-library})
+            emitted (draw2d/emit opts)
+            expected-hash (get pinned-draw2d-hashes [target premul?])]
+        (is (= :wgsl/module (first module)) (str opts))
+        (is (= :ok (:status res)) (str opts))
+        (is (= [] (:diagnostics res)) (str opts))
+        (is (string? emitted) (str opts))
+        (is (= (:wgsl res) emitted) (str opts))
+        (is (= expected-hash (:content-hash res)) (str opts))
+        (is (= expected-hash (wgsl/content-hash emitted)) (str opts))
+        (is (= expected-hash (source/content-hash emitted)) (str opts))
+        (is (= expected-bindings (:bindings res)) (str opts))
+        (is (= expected-entry-points (:entry-points res)) (str opts))
+        (is (str/includes? emitted (str "const UI_PREMULTIPLY = " (if premul? "true" "false") ";\n"))
+            (str opts))
+        (case target
+          :linear (is (str/includes? emitted "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return rgb;\n}\n")
+                      (str opts))
+          :srgb-target (is (str/includes? emitted "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return clamp(rgb, vec3(0.0), vec3(1.0));\n}\n")
+                           (str opts))
+          :srgb-unorm (is (str/includes? emitted "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return srgb_encode(rgb);\n}\n")
+                          (str opts))))))
+
+  (testing "default options match {:target :linear :premultiply? true} and invalid target throws"
+    (is (= (draw2d/emit {:target :linear :premultiply? true})
+           (draw2d/emit {})))
+    (is (= (draw2d/emit {:target :linear :premultiply? true})
+           (draw2d/emit nil)))
+    (is (= (draw2d/emit {:target :linear :premultiply? false})
+           (draw2d/emit {:premultiply? false})))
+    (is (throws? #(draw2d/draw2d-module {:target :unknown})))
+    (is (throws? #(draw2d/emit {:target :unknown})))))
+
+
+;; =============================================================================
+;; 2. Struct ABI Layout, Inter-Stage Interfaces & Bindings
+;; =============================================================================
+
+(deftest draw2d-struct-abi-layout-test
+  (let [structs (extract-module-structs (draw2d/draw2d-module {}))]
+    (testing "all 8 draw2d structs exist with exact WGSL host-shareable sizes and offsets"
+      (is (= #{:Parameters :Stop :Paint :Paints :Vertex :Fragment :Instance :Instances}
+             (set (keys structs))))
+
+      (let [params (struct-offsets :Parameters structs)]
+        (is (= 192 (:size params)))
+        (is (= 16 (:align params)))
+        (is (= [[:transform 0 64]
+                [:rect 64 16]
+                [:radii 80 16]
+                [:fill 96 16]
+                [:stroke 112 16]
+                [:effects 128 16]
+                [:shadow 144 16]
+                [:clip_rect 160 16]
+                [:clip_radii 176 16]]
+               (:fields params))))
+
+      (let [stop (struct-offsets :Stop structs)]
+        (is (= 32 (:size stop)))
+        (is (= [[:color 0 16] [:offset 16 16]] (:fields stop))))
+
+      (let [paint (struct-offsets :Paint structs)]
+        (is (= 560 (:size paint)))
+        (is (= 16 (:align paint)))
+        (is (= [[:geometry 0 16]
+                [:mode 16 16]
+                [:padding 32 16]
+                [:stops 48 512]]
+               (:fields paint))))
+
+      (let [paints (struct-offsets :Paints structs)]
+        (is (= 1120 (:size paints)))
+        (is (= [[:entries 0 1120]] (:fields paints))))
+
+      (let [inst (struct-offsets :Instance structs)]
+        (is (= 48 (:size inst)))
+        (is (= 16 (:align inst)))
+        (is (= [[:position_scale 0 16]
+                [:uv_rect 16 16]
+                [:rotation 32 4]
+                [:color 36 4]
+                [:padding 40 8]]
+               (:fields inst))))
+
+      (let [insts (struct-offsets :Instances structs)]
+        (is (nil? (:size insts)) "Instances ends with runtime-sized array<Instance>")
+        (is (= 16 (:align insts)))
+        (is (= [[:count 0 16]
+                [:padding 16 32]
+                [:entries 48 nil]]
+               (:fields insts))
+            "Instances header is exactly 48 bytes before runtime-sized entries")))
+
+    (testing "Vertex and Fragment inter-stage attributes match Packed12F ABI"
+      (is (= [[:position :vec3f {:location 0}]
+              [:uv :vec2f {:location 1}]
+              [:color :vec4f {:location 3}]]
+             (get structs :Vertex)))
+      (is (= [[:position :vec4f {:builtin :position}]
+              [:uv :vec2f {:location 0}]
+              [:local :vec2f {:location 1}]
+              [:color :vec4f {:location 2}]]
+             (get structs :Fragment))))))
+
+
+;; =============================================================================
+;; 3. Chebyshev sRGB Splicing, Dead-Helper Pruning & Zero pow()
+;; =============================================================================
+
+(deftest draw2d-srgb-splicing-and-no-pow-test
+  (testing "every variant splices Chebyshev srgb encode/decode once in topological order, prunes linear_rgb, and has zero pow()"
+    (doseq [target [:linear :srgb-target :srgb-unorm]
+            premul? [true false]
+            :let [wgsl (draw2d/emit {:target target :premultiply? premul?})]]
+      (is (zero? (count-occurrences wgsl "pow(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_decode_hi(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_decode(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_encode_hi(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_encode(")) (str [target premul?]))
+      (is (zero? (count-occurrences wgsl "fn linear_rgb("))
+          (str "unused linear_rgb pruned for " [target premul?]))
+      (is (< (str/index-of wgsl "fn srgb_decode_hi(")
+             (str/index-of wgsl "fn srgb_decode("))
+          (str "topological decode order for " [target premul?]))
+      (is (< (str/index-of wgsl "fn srgb_encode_hi(")
+             (str/index-of wgsl "fn srgb_encode("))
+          (str "topological encode order for " [target premul?])))))
+
+
+;; =============================================================================
+;; 4. Helpers, Entry Points, Formulas & Constants Preservation
+;; =============================================================================
+
+(deftest draw2d-helpers-formulas-and-bindings-contract-test
+  (let [wgsl (draw2d/emit {})]
+    (testing "all 5 bindings, 8 internal helpers, and 12 entry points appear verbatim"
+      (doseq [token ["@group(0) @binding(0) var<uniform> p: Parameters;"
+                     "@group(1) @binding(0) var atlas: texture_2d<f32>;"
+                     "@group(1) @binding(1) var atlas_sampler: sampler;"
+                     "@group(2) @binding(0) var<storage, read> paints: Paints;"
+                     "@group(3) @binding(0) var<storage, read> instances: Instances;"
+                     "fn rounded_distance(point: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>) -> f32 {"
+                     "fn coverage(distance: f32) -> f32 {"
+                     "fn clipped(f: Fragment) -> f32 {"
+                     "fn gradient(point: vec2<f32>, paint: u32, solid: vec4<f32>) -> vec4<f32> {"
+                     "fn output_color(color: vec4<f32>) -> vec4<f32> {"
+                     "fn rectangle(f: Fragment, fill: vec4<f32>, stroke: vec4<f32>) -> vec4<f32> {"
+                     "fn glyph(f: Fragment, technique: f32) -> vec4<f32> {"
+                     "fn normal_cdf(x: f32) -> f32 {"
+                     "@vertex fn vs_main(v: Vertex) -> Fragment {"
+                     "@vertex fn vs_instanced(v: Vertex, @builtin(instance_index) i: u32) -> Fragment {"
+                     "@fragment fn fs_rrect(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_gradient(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_paint(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_glyph(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_msdf(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_shadow(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_stencil() -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_fill(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_image(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_blur(f: Fragment) -> @location(0) vec4<f32> {"]]
+        (is (str/includes? wgsl token) token)))
+
+    (testing "exact numerical constants, Abramowitz-Stegun normal_cdf, gradient control flow, instancing & blur"
+      (doseq [token ["6.283185307"
+                     "0.2316419"
+                     "0.31938153"
+                     "-0.356563782"
+                     "1.781477937"
+                     "-1.821255978"
+                     "1.330274429"
+                     "0.39894228"
+                     "1e-6"
+                     "} else if (paints.entries[paint].mode.y == 2u) {"
+                     "if (paints.entries[paint].mode.z == 1u) {\n                return color;"
+                     "srgb_decode(mix(srgb_encode(previous.color.rgb), srgb_encode(next.color.rgb), amount))"
+                     "output_rgb(color.rgb * color.a)"
+                     "min(instances.count.x, arrayLength(&instances.entries))"
+                     "v.color * unpack4x8unorm(item.color)"
+                     "clamp(i32(ceil(3.0 * sigma)), 0i, 32i)"
+                     "textureSampleLevel(atlas, atlas_sampler, f.uv + f32(i) * axis, 0.0)"
+                     "sum += weight * vec4(tap.rgb * tap.a, tap.a);"]]
+        (is (str/includes? wgsl token) token)))))
+
+
+;; =============================================================================
+;; 5. Static Audit (JVM): Zero Raw (str ...) WGSL Templates, No Syntax-Quote
+;; =============================================================================
+
+#?(:cljd nil
+   :clj
+   (deftest zero-raw-wgsl-templates-audit-test
+     (let [path "src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc"
+           forms (binding [*read-eval* false]
+                   (read-string {:read-cond :allow :features #{:clj}}
+                                (str "[" (slurp path) "]")))
+           extract-reqs (fn [ns-form]
+                          (let [req-clause (first (filter #(and (seq? %) (= :require (first %))) ns-form))]
+                            (set (keep #(when (vector? %) (str (first %))) (rest req-clause)))))
+           str-calls (filter #(and (seq? %) (= 'str (first %)))
+                             (tree-seq coll? seq forms))
+           qualified-core-syms (filter #(and (symbol? %) (= "clojure.core" (namespace %)))
+                                       (tree-seq coll? seq forms))
+           wgsl-snippet? (fn [s]
+                           (and (string? s)
+                                (some #(str/includes? s %)
+                                      ["fn " "struct " "@group(" "@binding("
+                                       "@vertex" "@fragment" "var<" "vec4<f32>"
+                                       "vec3<f32>" "return " "let "])))
+           strip-doc (fn [form]
+                       (cond
+                         (and (seq? form)
+                              (contains? #{'def 'defonce} (first form))
+                              (= 4 (count form))
+                              (string? (nth form 2)))
+                         (list (first form) (second form) (nth form 3))
+
+                         (and (seq? form)
+                              (contains? #{'defn 'defn-} (first form))
+                              (>= (count form) 4)
+                              (string? (nth form 2)))
+                         (concat (list (first form) (second form)) (drop 3 form))
+
+                         :else form))
+           code-strings (filter string? (tree-seq coll? seq (map strip-doc forms)))]
+       (testing "shaders/draw2d.cljc has minimal imports, zero (str ...) calls, zero raw WGSL strings, and zero syntax-quote"
+         (is (= #{"yang.postgraphics.wgpu.shaders.source" "yang.wgsl"}
+                (extract-reqs (first forms))))
+         (is (empty? str-calls)
+             "zero (str ...) calls in shaders/draw2d.cljc")
+         (is (empty? (filter wgsl-snippet? code-strings))
+             "no raw WGSL string literals in shaders/draw2d.cljc code")
+         (is (empty? qualified-core-syms)
+             "no syntax-quote expansion in shaders/draw2d.cljc")))))
+## 4. Concrete Built-In Shader Pilot (`shaders/source.cljc` & `shaders/mesh_unlit.cljc`)
+
+### 4.1 `chebyshev-fn` (Plain Data Construction, No Syntax-Quote Trap)
+
+```clojure
+(defn chebyshev-fn
+  "Build a :fn EDN declaration for a Chebyshev series evaluated via Clenshaw's recurrence."
+  [fn-name series]
+  (let [n (dec (count series))]
+    (when (< n 2)
+      (throw (ex-info "A Chebyshev series shorter than degree 2" {:name fn-name})))
+    (into [:fn fn-name [[:z [:vec3 :f32]]] [:vec3 :f32]
+           [:let :w [:* 2.0 :z]]]
+          (conj
+            (mapv (fn [k]
+                    (let [bk  (keyword (str "b" k))
+                          bk1 (keyword (str "b" (inc k)))
+                          bk2 (keyword (str "b" (+ k 2)))
+                          ck  [:call [:vec3 :f32] [:f32-lit (nth series k)]]]
+                      [:let bk
+                       (cond
+                         (= k n)       ck
+                         (= k (dec n)) [:+ ck [:* :w bk1]]
+                         :else         [:- [:+ ck [:* :w bk1]] bk2])]))
+                  (range n 0 -1))
+            [:return [:- [:+ [:call [:vec3 :f32] [:f32-lit (nth series 0)]] [:* :z :b1]] :b2]]))))
+```
+
+Plain vector construction (`into` / `mapv` / `conj`) evaluates `(nth series 0)` at runtime identically across CLJ, CLJS, CLJD, and Jolt—with zero syntax-quote symbol qualification drift—and uses canonical `[:vec3 :f32]` (`vec3<f32>`).
+
+### 4.2 `mesh-unlit` Module (Strictly Conforming to `v1` Grammar)
+
+```clojure
+(defn mesh-unlit-module
+  [{:keys [target image] :or {target :linear image :linear}}]
+  [:wgsl/module
+   source/mesh-bindings-edn
+   (source/mesh-image-edn image)
+   (source/output-transfer-edn target)
+   [:struct :Fragment
+    [[:position :vec4f {:builtin :position}]
+     [:uv       :vec2f {:location 0}]
+     [:color    :vec4f {:location 3}]]]
+   [:fn :vs_main [[:v :Vertex]] :Fragment {:stage :vertex}
+    [:return [:call :Fragment
+              [:* [:. :matrices :mvp] [:call :vec4 [:. :v :position] 1.0]]
+              [:. :v :uv]
+              [:. :v :color]]]]
+   [:fn :fs_main [[:f :Fragment]] [:vec4f {:location 0}] {:stage :fragment}
+    [:let :texel [:call :sample_image [:. :f :uv]]]
+    [:return [:call :vec4
+              [:call :output_rgb [:* [:. :texel :rgb] [:call :linear_rgb [:. [:. :f :color] :rgb]]]]
+              [:* [:. :texel :a] [:. [:. :f :color] :a]]]]]])
+
+;; Emit with automatic reachable sRGB helper splicing:
+(yang.wgsl/emit (mesh-unlit-module {:target :srgb-unorm :image :linear})
+                {:library source/srgb-library})
+```
+
+### 4.3 Preserving `source.cljc` Consumers & `srgb_transfer_test.clj` During Migration
+- Existing shader suites (`mesh`, `draw2d`, `post`, `cascades`, `media`) and `test/yang/postgraphics/wgpu/srgb_transfer_test.clj` currently consume `source/srgb-functions`, `source/output-transfer`, and `source/srgb-input` as WGSL strings.
+- In `wgsl-2`, `source.cljc` keeps those string exports by emitting them through `yang.wgsl/emit` (backed by `source/srgb-library` EDN), eliminating raw `(str ...)` templates without breaking downstream callers.
+- Because `srgb_transfer_test.clj:481–509` regex-parses exact formatting of the Clenshaw lines (`vec3<f32>(c) + w * bK - bJ;` with 4-space indent and minimal parens), canonical precedence-aware formatting + `vec3<f32>` spelling is designed to preserve those lines; if any structural parser line in `srgb_transfer_test.clj` must be updated for whitespace/formatting, the change MUST be explicit in `wgsl-2` while preserving 100% of coefficient, recurrence, exhaustive binary32 (`≤ 4.98e-6` encode, `≤ 7.4e-7` decode), and no-`pow` assertions.
+
+---
+
+# Part II — `yin-uast → postgraphics-uast → wgsl-edn` (+ CPU Oracle)
+
+
+ succeeded in 29055ms:
+/tmp/wgsl-r2-2oT4ve:
+028792259.wgsl
+03842d40d.wgsl
+0876ab29f.wgsl
+1473ca750.wgsl
+1db26f9fe.wgsl
+1e9fb628c.wgsl
+2d712b831.wgsl
+33537d36b.wgsl
+3ac98f925.wgsl
+41ffbef42.wgsl
+43d566c87.wgsl
+48eeeb959.wgsl
+5988e5387.wgsl
+59ed0f973.wgsl
+683d9d119.wgsl
+7772b7ef9.wgsl
+7795f2291.wgsl
+8492964bd.wgsl
+893ce5695.wgsl
+9072dfcf1.wgsl
+96241e7bc.wgsl
+97510ebed.wgsl
+9cd9b0496.wgsl
+a06187067.wgsl
+a145fb263.wgsl
+b489ba16a.wgsl
+b8356f0f8.wgsl
+bb400e16f.wgsl
+bf2f267be.wgsl
+c072c27ba.wgsl
+c281c100f.wgsl
+c532c2896.wgsl
+cd981436a.wgsl
+d07bb424c.wgsl
+d29b1f963.wgsl
+d4a581df3.wgsl
+dbd8adc06.wgsl
+deefa2e98.wgsl
+e4541dd1b.wgsl
+f11cfb7da.wgsl
+f1f07f6e2.wgsl
+f205cb77e.wgsl
+fac2d3678.wgsl
+profile
+profile2
+test.html
+warn.html
+
+/tmp/wgsl-r2-HFwoZh:
+2978e62d0.wgsl
+334093448.wgsl
+383472dd1.wgsl
+59ed0f973.wgsl
+b7a9c0a2f.wgsl
+bf2f267be.wgsl
+profile
+profile2
+test.html
+warn.html
+
+/tmp/wgsl3-review.jA0I0D:
+03842d40d.wgsl
+1e9fb628c.wgsl
+33537d36b.wgsl
+43d566c87.wgsl
+5988e5387.wgsl
+59ed0f973.wgsl
+893ce5695.wgsl
+96241e7bc.wgsl
+97510ebed.wgsl
+Cargo.lock
+Cargo.toml
+a06187067.wgsl
+a145fb263.wgsl
+bb400e16f.wgsl
+build
+c532c2896.wgsl
+chrome.log
+color.wgsl
+d29b1f963.wgsl
+d4a581df3.wgsl
+deps.edn
+f1f07f6e2.wgsl
+f205cb77e.wgsl
+f3269959a.wgsl
+goodmod.wgsl
+idx.wgsl
+int.wgsl
+jolt-toolchain.edn
+mat.wgsl
+matarr.wgsl
+multi.wgsl
+profile
+runtime
+src
+target
+test
+test.html
+vdiv.wgsl
+vertex.wgsl
+vmod.wgsl
+## 4. Concrete Built-In Shader Pilot (`shaders/source.cljc` & `shaders/mesh_unlit.cljc`)
+
+### 4.1 `chebyshev-fn` (Plain Data Construction, No Syntax-Quote Trap)
+
+```clojure
+(defn chebyshev-fn
+  "Build a :fn EDN declaration for a Chebyshev series evaluated via Clenshaw's recurrence."
+  [fn-name series]
+  (let [n (dec (count series))]
+    (when (< n 2)
+      (throw (ex-info "A Chebyshev series shorter than degree 2" {:name fn-name})))
+    (into [:fn fn-name [[:z [:vec3 :f32]]] [:vec3 :f32]
+           [:let :w [:* 2.0 :z]]]
+          (conj
+            (mapv (fn [k]
+                    (let [bk  (keyword (str "b" k))
+                          bk1 (keyword (str "b" (inc k)))
+                          bk2 (keyword (str "b" (+ k 2)))
+                          ck  [:call [:vec3 :f32] [:f32-lit (nth series k)]]]
+                      [:let bk
+                       (cond
+                         (= k n)       ck
+                         (= k (dec n)) [:+ ck [:* :w bk1]]
+                         :else         [:- [:+ ck [:* :w bk1]] bk2])]))
+                  (range n 0 -1))
+            [:return [:- [:+ [:call [:vec3 :f32] [:f32-lit (nth series 0)]] [:* :z :b1]] :b2]]))))
+```
+
+Plain vector construction (`into` / `mapv` / `conj`) evaluates `(nth series 0)` at runtime identically across CLJ, CLJS, CLJD, and Jolt—with zero syntax-quote symbol qualification drift—and uses canonical `[:vec3 :f32]` (`vec3<f32>`).
+
+### 4.2 `mesh-unlit` Module (Strictly Conforming to `v1` Grammar)
+
+```clojure
+(defn mesh-unlit-module
+  [{:keys [target image] :or {target :linear image :linear}}]
+  [:wgsl/module
+   source/mesh-bindings-edn
+   (source/mesh-image-edn image)
+   (source/output-transfer-edn target)
+   [:struct :Fragment
+    [[:position :vec4f {:builtin :position}]
+     [:uv       :vec2f {:location 0}]
+     [:color    :vec4f {:location 3}]]]
+   [:fn :vs_main [[:v :Vertex]] :Fragment {:stage :vertex}
+    [:return [:call :Fragment
+              [:* [:. :matrices :mvp] [:call :vec4 [:. :v :position] 1.0]]
+              [:. :v :uv]
+              [:. :v :color]]]]
+   [:fn :fs_main [[:f :Fragment]] [:vec4f {:location 0}] {:stage :fragment}
+    [:let :texel [:call :sample_image [:. :f :uv]]]
+    [:return [:call :vec4
+              [:call :output_rgb [:* [:. :texel :rgb] [:call :linear_rgb [:. [:. :f :color] :rgb]]]]
+              [:* [:. :texel :a] [:. [:. :f :color] :a]]]]]])
+
+;; Emit with automatic reachable sRGB helper splicing:
+(yang.wgsl/emit (mesh-unlit-module {:target :srgb-unorm :image :linear})
+                {:library source/srgb-library})
+```
+
+### 4.3 Preserving `source.cljc` Consumers & `srgb_transfer_test.clj` During Migration
+- Existing shader suites (`mesh`, `draw2d`, `post`, `cascades`, `media`) and `test/yang/postgraphics/wgpu/srgb_transfer_test.clj` currently consume `source/srgb-functions`, `source/output-transfer`, and `source/srgb-input` as WGSL strings.
+- In `wgsl-2`, `source.cljc` keeps those string exports by emitting them through `yang.wgsl/emit` (backed by `source/srgb-library` EDN), eliminating raw `(str ...)` templates without breaking downstream callers.
+- Because `srgb_transfer_test.clj:481–509` regex-parses exact formatting of the Clenshaw lines (`vec3<f32>(c) + w * bK - bJ;` with 4-space indent and minimal parens), canonical precedence-aware formatting + `vec3<f32>` spelling is designed to preserve those lines; if any structural parser line in `srgb_transfer_test.clj` must be updated for whitespace/formatting, the change MUST be explicit in `wgsl-2` while preserving 100% of coefficient, recurrence, exhaustive binary32 (`≤ 4.98e-6` encode, `≤ 7.4e-7` decode), and no-`pow` assertions.
+
+---
+
+# Part II — `yin-uast → postgraphics-uast → wgsl-edn` (+ CPU Oracle)
+
+## 10. Unified Slice Plan & Falsifiable Acceptance Gates
+
+Single dependency DAG:
+`wgsl-0` → `wgsl-1` → `wgsl-2` → `wgsl-3` → `{wgsl-4, wgsl-5}` → `wgsl-6` → `wgsl-7` → `wgsl-8`.
+
+| Slice | Deliverable | Falsifiable Acceptance Gate |
+|---|---|---|
+| **wgsl-0** | Fix all static-proof soundness bugs (§5.1 items 1–6: fold length, fold-acc uniformity, aggregate work, zero-count fold range, wrap-sound interval proofs & inverted-clamp refusal, unified fold-count proof) and ingress-hardening gaps (§5.1 items 7–10) in `dao.postgraphics.uast`; implement operator-by-type parity fixes (§6.5, incl. `:round`, `:mod`, integer `:div` truncation-toward-zero, vector-bool typing, bool outputs, i32/u32 wrap, symmetric cast clamping); define canonical lowercase-hex `specialization-key` and two-stage derivation record schemas (§5.2); freeze baseline tests for `wgpu.cljc` (`test/yang/postgraphics/wgpu_test.cljc`) and `compute.cljc` (`test/dao/engine_test.cljc`, `test/yang/postgraphics/catalog_test.cljc`) unchanged | (1) All `B2` and `R2-B1` counterexamples (over-length fold, divergent derivative via fold acc, aggregate `2 × 64×64` work overflow, zero-count fold OOB init, modular overflow/underflow index `1u - min(x + 1u, 1u)`) plus unknown descriptor keys and oversized ASTs are refused statically before evaluation; disjoint clamp `[-10,-10]` to `[5,10]` infers sound `[5,5]` (rejecting unsafe dependent indexing), and non-literal singleton fold counts either receive consistent work accounting or are conservatively refused; (2) table-driven operator × edge-case suite (including `7/2`, `-7/2`, `INT_MIN/-1`) passes identically across CLJ, CLJS, CLJD, and Jolt; (3) distinct `:output-transfer` / `:binding-realization` / manifest / attribute-signature values produce distinct lowercase-hex `specialization-key` digests while runtime param changes preserve the key; (4) existing `wgpu_test.cljc`, `engine_test.cljc`, and `catalog_test.cljc` suites pass unchanged. |
+| **wgsl-1** | Register `yang.wgsl` (Layer 3) in `src/dev/subsystems.edn`; implement pure `.cljc` `src/cljc/yang/wgsl.cljc` (v1 closed grammar, context-sensitive flattener, structural validator, topological reachable-helper pruner, host-independent float/canonical tree-preserving formatter, binding/entry-point extractor, `yang.wgsl/content-hash` over `dao.host.{bytes,hash,text}`) | (1) Identical emitted WGSL bytes and `:content-hash` across CLJ, CLJS, CLJD, and Jolt for golden fixtures covering all v1 grammar forms (including `[:var-decl]`, `[:vec :bool n]`, component-less `:vec2/:vec3/:vec4`, right-nested float trees `a + (b + c)` / `a * (b * c)`), randomized map construction, and edge floats (`1.0`, `0.0`, `1e-6`, `0.0031308`, `12.92`, `-0.0`, `:f32-lit`); (2) malformed identifiers, reserved words, unknown/deferred tags (atomics/barriers), expression-position nested seqs, boolean vectors in host-shareable buffer structs, duplicate `[group binding]` / `@location`, invalid runtime-sized array placement, helper cycles, and non-finite literals return structured `:yang.wgsl/*` refusals; (3) representative emitted modules pass Naga (native) and Chrome WebGPU validation; (4) `clj ./bin/analyze-deps.clj` **plus an explicit namespace allowlist test** confirm `yang.wgsl` imports ONLY `clojure.string` and `dao.host.{bytes,float,hash,text}`. |
+| **wgsl-2** | Migrate `yang.postgraphics.wgpu.shaders.{source,mesh_unlit}` to `yang.wgsl`; delegate `source/content-hash` to `yang.wgsl/content-hash`; preserve string exports for unmigrated shader suites | (1) Emitted `mesh_unlit` WGSL passes Naga (native) and Chrome WebGPU validation for all 9 `{:target :image}` combinations (`{:linear :srgb-target :srgb-unorm}` × `{:linear :srgb-unorm :depth}`); (2) `test/yang/postgraphics/wgpu/srgb_transfer_test.clj` passes with identical Chebyshev error bounds (`≤ 4.98e-6` encode, `≤ 7.4e-7` decode), exhaustive binary32 checks, and zero `pow()` calls; (3) all existing `mesh`, `draw2d`, `post`, `cascades`, and `media` tests pass unchanged; (4) zero raw `(str ...)` WGSL templates remain in `source.cljc` and `mesh_unlit.cljc`. |
+| **wgsl-3** | Implement pure `yang.postgraphics.wgpu.uast` (`lower-wgsl` → `yang.wgsl/emit` + `compile-wgsl`, zero raw WGSL templates, compute scaffolding per §6.3 rule 3); refactor `yang.postgraphics.wgpu/specialize` onto it via `:legacy-material-v1` preserving approval pins and interface limits; explicitly migrate formatting/unrolling string assertions in `test/yang/postgraphics/wgpu_test.cljc` while preserving all semantic, approval, layout, digest, and bounds assertions (`R2-B2`); enforce `var<storage, read>` for fields, versioned binding realizations, scalar/vector-only `select`, explicit color-conversion placement, and target derivation records | (1) Identical `specialization-key` and `content-hash` across CLJ, CLJS, CLJD, and Jolt for `:hash/heat-ramp`, `:material/velvet`, visual `:hash/advect` (compute scaffolding), 2D gradient fill, and scalar-array/vec3/matrix-if layout fixtures; (2) every emitted WGSL module passes Naga (native) and Chrome WebGPU validation with zero warnings/errors; (3) stale specialization, mismatched approval manifest, and peer-supplied `{:status :admitted}` / `yang.wgsl` EDN are rejected before submission; (4) migrated `wgpu_test.cljc` passes through the consolidated path with independent CPU result verification, approval rejection, binding identity, and digest round-trip checks intact; (5) no temporary raw-string UAST emitter is ever introduced. |
+| **wgsl-4** | Build per-pixel software shader evaluation & compositing in `yang.postgraphics.software` (extracting neutral pure shade math out of `wgpu.scene` with zero upward `dao.postgraphics.raster → yang.*` dep); enforce `:profile/visual` (`uast/evaluate`) vs `:profile/exact-f32` (`dao.engine` exclusive ownership) | (1) Visual profile: table-driven operator × edge-case fixtures plus `:hash/heat-ramp`, `:material/velvet`, and visual `:hash/advect` match across native `dao.nao.wgpu`, Chrome WebGPU, and software peer within `v11.md` §3.2.1 visual bounds; (2) Exact profile: `:hash/advect` executes exclusively via `dao.engine` (`advect-step-cpu` / `select-backend`) matching bit-for-bit per tick or selecting CPU upfront before tick 0; (3) derivative-bearing and implicit-LOD shaders refuse cleanly with `:derivative-unevaluable` on CPU before committing partial frame output. |
+| **wgsl-5** | Migrate `yang.postgraphics.wgpu.shaders.draw2d` (full 2D/UI shader corpus, all entry points, `UI_PREMULTIPLY` and target variants) | Emitted `draw2d` WGSL compiles cleanly in Naga and Chrome WebGPU for all premultiply/target variants, preserves exact `draw2d` struct sizes/offsets (`Parameters` 192 B, `Paint` 560 B, `Instance` 48 B, `Instances` header 48 B), and passes `dao.postgraphics.v11.md` §9 Workload A SDR parity tiers across native, browser, and software reference. |
+| **wgsl-6** | Extend `dao.postgraphics.world/paint?` with profile-governed semantic paint reference; wire `yang.postgraphics.wgpu.draw2d` (custom `:vector/shape` `:fill`) and `yang.postgraphics.wgpu.scene` (`:emissive` & custom `:material`); migrate `compute.cljc` `advect-wgsl` onto `yang.wgsl` | Custom 2D procedural fill and 3D `:hash/heat-ramp` / `:material/velvet` fixtures render within `v11.md` §9 SDR parity tiers across native `dao.nao.wgpu`, Chrome WebGPU, and software peer with zero `dao.nao.wgpu` host ABI changes; negative-contract tests confirm zero MSDF/WGSL fields in `dao.postgraphics.world` and clean refusal for unsupported coverage. |
+| **wgsl-7** | Complete `dao.star.v3.md` `star3-4` contract for `:gui/surface` contributors through separate verified semantic and lowering manifests | (1) Negative-contract audit confirms zero WGSL/pixel fields in `dao.gui`; (2) **both** fragment-shader AND compute-generated `[field-id tick]` buffer contributors pass §9 SDR parity tiers on `dao.nao.wgpu` and software peer independently; (3) exact presented-revision texel hit-mapping, single-owner sealed-revision assembly, lease retirement, delayed-reader recovery, and `yang.html` declarative fallback all pass falsifiable tests. |
+| **wgsl-8** | Implement `yang.postgraphics.yin-to-uast` lowering restricted `Yin` `uAST` from two pinned `Yang` frontends (`yang.clojure` and `yang.python.antlr.*`; future frontends such as Scheme follow the same contract) → `dao.postgraphics.uast` → local `admit` + source-admission provenance record | (1) Equivalent `:hash/heat-ramp` shaders authored in two distinct pinned frontends lower to identical normalized `uast` graphs, identical `specialization-key` digests, and byte-identical WGSL; (2) unsupported syntax (closures, recursion, unbounded loops, host effects) returns structured node-path refusals; (3) original Universal AST is retrievable from the derivation record after cache eviction and independent replay. |
+(ns yang.postgraphics.wgpu.draw2d-wgsl-test
+  (:require
+    [clojure.string :as str]
+    [clojure.test :refer [deftest is testing]]
+    [yang.postgraphics.wgpu.shaders.draw2d :as draw2d]
+    [yang.postgraphics.wgpu.shaders.source :as source]
+    [yang.wgsl :as wgsl]))
+
+
+(defn- count-occurrences
+  "Portable exact substring occurrence counter (no regex host variance)."
+  [s sub]
+  (let [step (count sub)]
+    (loop [from 0
+           acc 0]
+      (if-let [idx (str/index-of s sub from)]
+        (recur (+ idx step) (inc acc))
+        acc))))
+
+
+(defn- throws?
+  [f]
+  (try
+    (f)
+    false
+    (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) _
+      true)))
+
+
+(def ^:private pinned-draw2d-hashes
+  "Deterministic cross-runtime SHA-256 digests for all 6 {:target :premultiply?}
+   combinations of `draw2d` emitted via `yang.wgsl/emit`."
+  {[:linear true]
+   "4b7db669910f999f10ac93c00272c536d9c7eb037112c587a0b6fe6082fa7b72"
+   [:linear false]
+   "9e56fca9eaed74d55db99cfed6bf008be0aaf6819943289cc6dda1c6e486e7a8"
+   [:srgb-target true]
+   "eb3e4ef218dd8366c7262fe28bf2434584d4131d5df5126fbfa9fcaf3ccd1f6b"
+   [:srgb-target false]
+   "c2913b511d7a1d104f386b631ba971998ae88df262364e4f038ea7f0798d4963"
+   [:srgb-unorm true]
+   "4b3cfa00c7578e22841ce0402a7f3abec606c07b97e16c4439c80e7d9d5fee4d"
+   [:srgb-unorm false]
+   "4c0b1ae7526cee38f3ef1f6f933ed980944426261978973a9095938396e7ca77"})
+
+
+(def ^:private expected-bindings
+  [{:group 0 :binding 0 :name :p :space :uniform :type :Parameters}
+   {:group 1 :binding 0 :name :atlas :type [:texture-2d :f32]}
+   {:group 1 :binding 1 :name :atlas_sampler :type :sampler}
+   {:group 2 :binding 0 :name :paints :space :storage :access :read :type :Paints}
+   {:group 3 :binding 0 :name :instances :space :storage :access :read :type :Instances}])
+
+
+(def ^:private expected-entry-points
+  [{:name :vs_main :stage :vertex}
+   {:name :fs_rrect :stage :fragment}
+   {:name :fs_gradient :stage :fragment}
+   {:name :fs_paint :stage :fragment}
+   {:name :fs_glyph :stage :fragment}
+   {:name :fs_msdf :stage :fragment}
+   {:name :fs_shadow :stage :fragment}
+   {:name :fs_stencil :stage :fragment}
+   {:name :fs_fill :stage :fragment}
+   {:name :fs_image :stage :fragment}
+   {:name :vs_instanced :stage :vertex}
+   {:name :fs_blur :stage :fragment}])
+
+
+(defn- align-up
+  [offset align]
+  (let [r (rem offset align)]
+    (if (zero? r) offset (+ offset (- align r)))))
+
+
+(defn- wgsl-type-layout
+  "Compute W3C WGSL host-shareable {:align N :size N} (with :size nil for
+   runtime-sized arrays) for the types used in draw2d buffer structs."
+  [t structs]
+  (cond
+    (keyword? t)
+    (case t
+      (:f32 :i32 :u32) {:align 4 :size 4}
+      (:vec2f :vec2i :vec2u) {:align 8 :size 8}
+      (:vec3f :vec3i :vec3u) {:align 16 :size 12}
+      (:vec4f :vec4i :vec4u) {:align 16 :size 16}
+      :mat4x4f {:align 16 :size 64}
+      (if-let [fields (get structs t)]
+        (let [{:keys [offset max-align]}
+              (reduce (fn [{:keys [offset max-align]} [_ ftype]]
+                        (let [{:keys [align size]} (wgsl-type-layout ftype structs)
+                              start (align-up offset align)]
+                          {:offset (when (and start size) (+ start size))
+                           :max-align (max max-align align)}))
+                      {:offset 0 :max-align 1}
+                      fields)]
+          {:align max-align
+           :size (when offset (align-up offset max-align))})
+        (throw (ex-info "Unknown WGSL struct type in layout check" {:type t}))))
+
+    (and (vector? t) (= :array (first t)))
+    (let [{:keys [align size]} (wgsl-type-layout (second t) structs)
+          stride (when size (align-up size align))]
+      (if (= 3 (count t))
+        {:align align :size (when stride (* stride (nth t 2)))}
+        {:align align :size nil :stride stride}))
+
+    :else
+    (throw (ex-info "Unsupported WGSL type in layout check" {:type t}))))
+
+
+(defn- struct-offsets
+  "Return {:fields [[fname offset size] ...] :align N :size N-or-nil} for a
+   declared struct in `structs`."
+  [sname structs]
+  (let [fields (get structs sname)
+        {:keys [offset max-align out]}
+        (reduce (fn [{:keys [offset max-align out]} [fname ftype]]
+                  (let [{:keys [align size]} (wgsl-type-layout ftype structs)
+                        start (align-up offset align)]
+                    {:offset (when size (+ start size))
+                     :max-align (max max-align align)
+                     :out (conj out [fname start size])}))
+                {:offset 0 :max-align 1 :out []}
+                fields)]
+    {:fields out
+     :align max-align
+     :size (when offset (align-up offset max-align))}))
+
+
+(defn- extract-module-structs
+  "Flatten a `[:wgsl/module ...]` decl list and return `{struct-kw fields}`."
+  [module-edn]
+  (let [flatten-decls
+        (fn flatten-decls [items]
+          (reduce (fn [acc item]
+                    (cond
+                      (nil? item) acc
+                      (and (vector? item) (keyword? (first item))) (conj acc item)
+                      (or (vector? item) (seq? item)) (into acc (flatten-decls item))
+                      :else (conj acc item)))
+                  []
+                  items))]
+    (into {}
+          (keep (fn [decl]
+                  (when (and (vector? decl) (= :struct (first decl)))
+                    [(nth decl 1) (nth decl 2)])))
+          (flatten-decls (subvec module-edn 1)))))
+
+
+;; =============================================================================
+;; 1. All 6 {:target :premultiply?} Variants, Pinned Hashes & API Contract
+;; =============================================================================
+
+(deftest draw2d-all-six-variants-test
+  (testing "all 6 {:target :premultiply?} variants emit valid canonical WGSL with pinned digests"
+    (is (= 6 (count (set (vals pinned-draw2d-hashes))))
+        "all 6 variants have distinct SHA-256 content hashes")
+    (doseq [target [:linear :srgb-target :srgb-unorm]
+            premul? [true false]]
+      (let [opts {:target target :premultiply? premul?}
+            module (draw2d/draw2d-module opts)
+            res (wgsl/emit module {:library source/srgb-library})
+            emitted (draw2d/emit opts)
+            expected-hash (get pinned-draw2d-hashes [target premul?])]
+        (is (= :wgsl/module (first module)) (str opts))
+        (is (= :ok (:status res)) (str opts))
+        (is (= [] (:diagnostics res)) (str opts))
+        (is (string? emitted) (str opts))
+        (is (= (:wgsl res) emitted) (str opts))
+        (is (= expected-hash (:content-hash res)) (str opts))
+        (is (= expected-hash (wgsl/content-hash emitted)) (str opts))
+        (is (= expected-hash (source/content-hash emitted)) (str opts))
+        (is (= expected-bindings (:bindings res)) (str opts))
+        (is (= expected-entry-points (:entry-points res)) (str opts))
+        (is (str/includes? emitted (str "const UI_PREMULTIPLY = " (if premul? "true" "false") ";\n"))
+            (str opts))
+        (case target
+          :linear (is (str/includes? emitted "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return rgb;\n}\n")
+                      (str opts))
+          :srgb-target (is (str/includes? emitted "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return clamp(rgb, vec3(0.0), vec3(1.0));\n}\n")
+                           (str opts))
+          :srgb-unorm (is (str/includes? emitted "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return srgb_encode(rgb);\n}\n")
+                          (str opts))))))
+
+  (testing "default options match {:target :linear :premultiply? true} and invalid target throws"
+    (is (= (draw2d/emit {:target :linear :premultiply? true})
+           (draw2d/emit {})))
+    (is (= (draw2d/emit {:target :linear :premultiply? true})
+           (draw2d/emit nil)))
+    (is (= (draw2d/emit {:target :linear :premultiply? false})
+           (draw2d/emit {:premultiply? false})))
+    (is (throws? #(draw2d/draw2d-module {:target :unknown})))
+    (is (throws? #(draw2d/emit {:target :unknown})))))
+
+
+;; =============================================================================
+;; 2. Struct ABI Layout, Inter-Stage Interfaces & Bindings
+;; =============================================================================
+
+(deftest draw2d-struct-abi-layout-test
+  (let [structs (extract-module-structs (draw2d/draw2d-module {}))]
+    (testing "all 8 draw2d structs exist with exact WGSL host-shareable sizes and offsets"
+      (is (= #{:Parameters :Stop :Paint :Paints :Vertex :Fragment :Instance :Instances}
+             (set (keys structs))))
+
+      (let [params (struct-offsets :Parameters structs)]
+        (is (= 192 (:size params)))
+        (is (= 16 (:align params)))
+        (is (= [[:transform 0 64]
+                [:rect 64 16]
+                [:radii 80 16]
+                [:fill 96 16]
+                [:stroke 112 16]
+                [:effects 128 16]
+                [:shadow 144 16]
+                [:clip_rect 160 16]
+                [:clip_radii 176 16]]
+               (:fields params))))
+
+      (let [stop (struct-offsets :Stop structs)]
+        (is (= 32 (:size stop)))
+        (is (= [[:color 0 16] [:offset 16 16]] (:fields stop))))
+
+      (let [paint (struct-offsets :Paint structs)]
+        (is (= 560 (:size paint)))
+        (is (= 16 (:align paint)))
+        (is (= [[:geometry 0 16]
+                [:mode 16 16]
+                [:padding 32 16]
+                [:stops 48 512]]
+               (:fields paint))))
+
+      (let [paints (struct-offsets :Paints structs)]
+        (is (= 1120 (:size paints)))
+        (is (= [[:entries 0 1120]] (:fields paints))))
+
+      (let [inst (struct-offsets :Instance structs)]
+        (is (= 48 (:size inst)))
+        (is (= 16 (:align inst)))
+        (is (= [[:position_scale 0 16]
+                [:uv_rect 16 16]
+                [:rotation 32 4]
+                [:color 36 4]
+                [:padding 40 8]]
+               (:fields inst))))
+
+      (let [insts (struct-offsets :Instances structs)]
+        (is (nil? (:size insts)) "Instances ends with runtime-sized array<Instance>")
+        (is (= 16 (:align insts)))
+        (is (= [[:count 0 16]
+                [:padding 16 32]
+                [:entries 48 nil]]
+               (:fields insts))
+            "Instances header is exactly 48 bytes before runtime-sized entries")))
+
+    (testing "Vertex and Fragment inter-stage attributes match Packed12F ABI"
+      (is (= [[:position :vec3f {:location 0}]
+              [:uv :vec2f {:location 1}]
+              [:color :vec4f {:location 3}]]
+             (get structs :Vertex)))
+      (is (= [[:position :vec4f {:builtin :position}]
+              [:uv :vec2f {:location 0}]
+              [:local :vec2f {:location 1}]
+              [:color :vec4f {:location 2}]]
+             (get structs :Fragment))))))
+
+
+;; =============================================================================
+;; 3. Chebyshev sRGB Splicing, Dead-Helper Pruning & Zero pow()
+;; =============================================================================
+
+(deftest draw2d-srgb-splicing-and-no-pow-test
+  (testing "every variant splices Chebyshev srgb encode/decode once in topological order, prunes linear_rgb, and has zero pow()"
+    (doseq [target [:linear :srgb-target :srgb-unorm]
+            premul? [true false]
+            :let [wgsl (draw2d/emit {:target target :premultiply? premul?})]]
+      (is (zero? (count-occurrences wgsl "pow(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_decode_hi(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_decode(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_encode_hi(")) (str [target premul?]))
+      (is (= 1 (count-occurrences wgsl "fn srgb_encode(")) (str [target premul?]))
+      (is (zero? (count-occurrences wgsl "fn linear_rgb("))
+          (str "unused linear_rgb pruned for " [target premul?]))
+      (is (< (str/index-of wgsl "fn srgb_decode_hi(")
+             (str/index-of wgsl "fn srgb_decode("))
+          (str "topological decode order for " [target premul?]))
+      (is (< (str/index-of wgsl "fn srgb_encode_hi(")
+             (str/index-of wgsl "fn srgb_encode("))
+          (str "topological encode order for " [target premul?])))))
+
+
+;; =============================================================================
+;; 4. Helpers, Entry Points, Formulas & Constants Preservation
+;; =============================================================================
+
+(deftest draw2d-helpers-formulas-and-bindings-contract-test
+  (let [wgsl (draw2d/emit {})]
+    (testing "all 5 bindings, 8 internal helpers, and 12 entry points appear verbatim"
+      (doseq [token ["@group(0) @binding(0) var<uniform> p: Parameters;"
+                     "@group(1) @binding(0) var atlas: texture_2d<f32>;"
+                     "@group(1) @binding(1) var atlas_sampler: sampler;"
+                     "@group(2) @binding(0) var<storage, read> paints: Paints;"
+                     "@group(3) @binding(0) var<storage, read> instances: Instances;"
+                     "fn rounded_distance(point: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>) -> f32 {"
+                     "fn coverage(distance: f32) -> f32 {"
+                     "fn clipped(f: Fragment) -> f32 {"
+                     "fn gradient(point: vec2<f32>, paint: u32, solid: vec4<f32>) -> vec4<f32> {"
+                     "fn output_color(color: vec4<f32>) -> vec4<f32> {"
+                     "fn rectangle(f: Fragment, fill: vec4<f32>, stroke: vec4<f32>) -> vec4<f32> {"
+                     "fn glyph(f: Fragment, technique: f32) -> vec4<f32> {"
+                     "fn normal_cdf(x: f32) -> f32 {"
+                     "@vertex fn vs_main(v: Vertex) -> Fragment {"
+                     "@vertex fn vs_instanced(v: Vertex, @builtin(instance_index) i: u32) -> Fragment {"
+                     "@fragment fn fs_rrect(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_gradient(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_paint(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_glyph(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_msdf(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_shadow(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_stencil() -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_fill(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_image(f: Fragment) -> @location(0) vec4<f32> {"
+                     "@fragment fn fs_blur(f: Fragment) -> @location(0) vec4<f32> {"]]
+        (is (str/includes? wgsl token) token)))
+
+    (testing "exact numerical constants, Abramowitz-Stegun normal_cdf, gradient control flow, instancing & blur"
+      (doseq [token ["6.283185307"
+                     "0.2316419"
+                     "0.31938153"
+                     "-0.356563782"
+                     "1.781477937"
+                     "-1.821255978"
+                     "1.330274429"
+                     "0.39894228"
+                     "1e-6"
+                     "} else if (paints.entries[paint].mode.y == 2u) {"
+                     "if (paints.entries[paint].mode.z == 1u) {\n                return color;"
+                     "srgb_decode(mix(srgb_encode(previous.color.rgb), srgb_encode(next.color.rgb), amount))"
+                     "output_rgb(color.rgb * color.a)"
+                     "min(instances.count.x, arrayLength(&instances.entries))"
+                     "v.color * unpack4x8unorm(item.color)"
+                     "clamp(i32(ceil(3.0 * sigma)), 0i, 32i)"
+                     "textureSampleLevel(atlas, atlas_sampler, f.uv + f32(i) * axis, 0.0)"
+                     "sum += weight * vec4(tap.rgb * tap.a, tap.a);"]]
+        (is (str/includes? wgsl token) token)))))
+
+
+;; =============================================================================
+;; 5. Static Audit (JVM): Zero Raw (str ...) WGSL Templates, No Syntax-Quote
+;; =============================================================================
+
+#?(:cljd nil
+   :clj
+   (deftest zero-raw-wgsl-templates-audit-test
+     (let [path "src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc"
+           forms (binding [*read-eval* false]
+                   (read-string {:read-cond :allow :features #{:clj}}
+                                (str "[" (slurp path) "]")))
+           extract-reqs (fn [ns-form]
+                          (let [req-clause (first (filter #(and (seq? %) (= :require (first %))) ns-form))]
+                            (set (keep #(when (vector? %) (str (first %))) (rest req-clause)))))
+           str-calls (filter #(and (seq? %) (= 'str (first %)))
+                             (tree-seq coll? seq forms))
+           qualified-core-syms (filter #(and (symbol? %) (= "clojure.core" (namespace %)))
+                                       (tree-seq coll? seq forms))
+           wgsl-snippet? (fn [s]
+                           (and (string? s)
+                                (some #(str/includes? s %)
+                                      ["fn " "struct " "@group(" "@binding("
+                                       "@vertex" "@fragment" "var<" "vec4<f32>"
+                                       "vec3<f32>" "return " "let "])))
+           strip-doc (fn [form]
+                       (cond
+                         (and (seq? form)
+                              (contains? #{'def 'defonce} (first form))
+                              (= 4 (count form))
+                              (string? (nth form 2)))
+                         (list (first form) (second form) (nth form 3))
+
+                         (and (seq? form)
+                              (contains? #{'defn 'defn-} (first form))
+                              (>= (count form) 4)
+                              (string? (nth form 2)))
+                         (concat (list (first form) (second form)) (drop 3 form))
+
+                         :else form))
+           code-strings (filter string? (tree-seq coll? seq (map strip-doc forms)))]
+       (testing "shaders/draw2d.cljc has minimal imports, zero (str ...) calls, zero raw WGSL strings, and zero syntax-quote"
+         (is (= #{"yang.postgraphics.wgpu.shaders.source" "yang.wgsl"}
+                (extract-reqs (first forms))))
+         (is (empty? str-calls)
+             "zero (str ...) calls in shaders/draw2d.cljc")
+         (is (empty? (filter wgsl-snippet? code-strings))
+             "no raw WGSL string literals in shaders/draw2d.cljc code")
+         (is (empty? qualified-core-syms)
+             "no syntax-quote expansion in shaders/draw2d.cljc")))))
+
+exec
+/bin/zsh -lc "cat /tmp/wgsl3-review.*/Cargo.toml /tmp/wgsl3-review.*/src/main.rs; ls /tmp/wgsl3-review.*/target/debug; which cargo; rg --files | grep -Ei 'workload_a|workload-a|parity.*(clj|sh)"'$'"' | head -40" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 0ms:
+[package]
+name="review"
+version="0.1.0"
+edition="2021"
+[dependencies]
+naga={version="31.0.1",features=["wgsl-in"]}
+use naga::valid::*;
+fn main(){for p in std::env::args().skip(1){let s=std::fs::read_to_string(&p).unwrap();match naga::front::wgsl::parse_str(&s){Err(e)=>println!("{} {}",p,e.emit_to_string(&s)),Ok(m)=>if let Err(e)=Validator::new(ValidationFlags::all(),Capabilities::empty()).validate(&m){println!("{} {:?}",p,e)}else{println!("{} OK",p)}}}}
+build
+examples
+incremental
+review
+review.d
+/Users/sto/.cargo/bin/cargo
+src/dev/jolt_j0c_parity.clj
+src/dev/jolt_cbor_parity.clj
+collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+
+exec
+/bin/zsh -lc 'set -e
+d=$(mktemp -d /private/tmp/draw2d-audit.XXXXXX)
+echo "$d"
+git show master:src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc > "$d/base.cljc"
+git show master:test/fixtures/postgraphics/p1/hashes.edn > "$d/base.edn"
+clojure -M -e "(require '"'[yang.postgraphics.wgpu.shaders.draw2d :as draw])
+(defn export-all [prefix] (doseq [t [:linear :srgb-target :srgb-unorm] p [true false]] (spit (str \\\""'$d/'"\\\" prefix (name t) \\\"-\\\" p \\\".wgsl\\\") (draw/emit {:target t :premultiply? p}))))
+(export-all \\\"new-\\\")
+(load-file \\\""'$d/base.cljc'"\\\")
+(export-all \\\"old-\\\")
+(println (keys (into {} (remove (set (read-string (slurp \\\""'$d/base.edn'"\\\"))) (read-string (slurp \\\"test/fixtures/postgraphics/p1/hashes.edn\\\"))))))\"
+cd \""'$d"
+shasum -a 256 new*' in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 8039ms:
+/private/tmp/draw2d-audit.CuBAiu
+Loading initial Timbre config from: :default
+#'user/export-all
+#'yang.postgraphics.wgpu.shaders.draw2d/emit
+(ui ui-straight)
+9e56fca9eaed74d55db99cfed6bf008be0aaf6819943289cc6dda1c6e486e7a8  new-linear-false.wgsl
+4b7db669910f999f10ac93c00272c536d9c7eb037112c587a0b6fe6082fa7b72  new-linear-true.wgsl
+c2913b511d7a1d104f386b631ba971998ae88df262364e4f038ea7f0798d4963  new-srgb-target-false.wgsl
+eb3e4ef218dd8366c7262fe28bf2434584d4131d5df5126fbfa9fcaf3ccd1f6b  new-srgb-target-true.wgsl
+4c0b1ae7526cee38f3ef1f6f933ed980944426261978973a9095938396e7ca77  new-srgb-unorm-false.wgsl
+4b3cfa00c7578e22841ce0402a7f3abec606c07b97e16c4439c80e7d9d5fee4d  new-srgb-unorm-true.wgsl
+
+codex
+All six generated hashes match the new test pins. I also confirmed that only `ui` and `ui-straight` changed in the fixture and that the one-line P1 assertion update is present. I’ll now compare each shader with `master` and run both validators.
+exec
+/bin/zsh -lc "cd /private/tmp/draw2d-audit.CuBAiu
+rg -A1 'name = \"naga\"' /tmp/wgsl3-review.*/Cargo.lock
+/tmp/wgsl3-review.*/target/debug/review new*.wgsl
+for f in new*; do diff -u old-"'${f#new-} $f | tail -n +3 | shasum; done
+diff -u old-linear-true.wgsl new-linear-true.wgsl' in /Users/sto/workspace/datomworld-wgsl-5
+ exited 1 in 84ms:
+name = "naga"
+version = "31.0.1"
+new-linear-false.wgsl OK
+new-linear-true.wgsl OK
+new-srgb-target-false.wgsl OK
+new-srgb-target-true.wgsl OK
+new-srgb-unorm-false.wgsl OK
+new-srgb-unorm-true.wgsl OK
+0daa2b0e6722d2a1ccaaee182e383095f68b5e14  -
+32da507cc47473655f7e6d59dd028cb27985205d  -
+5bd1a30e4281412dc56c61ca5a7f905acd2ed420  -
+efb8ba9442c5246455f0056b8707ecb5f1f65244  -
+0f46f4f0b7864de23952915f5f0fc9a1bfba60d4  -
+0a8e973714b2f5ee341c3002b1f8d51951255d9a  -
+--- old-linear-true.wgsl	2026-12-30 19:36:25
++++ new-linear-true.wgsl	2026-12-30 19:36:25
+@@ -1,3 +1,20 @@
++fn srgb_decode_hi(z: vec3<f32>) -> vec3<f32> {
++    let w = 2.0 * z;
++    let b8 = vec3<f32>(-0.0000017176877236124710179865360260009765625);
++    let b7 = vec3<f32>(0.00000512779342898284085094928741455078125) + w * b8;
++    let b6 = vec3<f32>(-0.000019497043467708863317966461181640625) + w * b7 - b8;
++    let b5 = vec3<f32>(0.000089357359684072434902191162109375) + w * b6 - b7;
++    let b4 = vec3<f32>(-0.0005672362749464809894561767578125) + w * b5 - b6;
++    let b3 = vec3<f32>(0.007965748198330402374267578125) + w * b4 - b5;
++    let b2 = vec3<f32>(0.134181916713714599609375) + w * b3 - b4;
++    let b1 = vec3<f32>(0.490373790264129638671875) + w * b2 - b3;
++    return vec3<f32>(0.3679719269275665283203125) + z * b1 - b2;
++}
++fn srgb_decode(rgb: vec3<f32>) -> vec3<f32> {
++    let c = clamp(rgb, vec3(0.0), vec3(1.0));
++    let z = (c - vec3<f32>(0.520224988460540771484375)) * vec3<f32>(2.0843102931976318359375);
++    return select(srgb_decode_hi(z), c / 12.92, (c <= vec3(0.04045)));
++}
+ fn srgb_encode_hi(z: vec3<f32>) -> vec3<f32> {
+     let w = 2.0 * z;
+     let b56 = vec3<f32>(-0.00000478725633001886308193206787109375);
+@@ -58,33 +75,15 @@
+     let b1 = vec3<f32>(0.4086759984493255615234375) + w * b2 - b3;
+     return vec3<f32>(0.65849721431732177734375) + z * b1 - b2;
+ }
+-fn srgb_decode_hi(z: vec3<f32>) -> vec3<f32> {
+-    let w = 2.0 * z;
+-    let b8 = vec3<f32>(-0.0000017176877236124710179865360260009765625);
+-    let b7 = vec3<f32>(0.00000512779342898284085094928741455078125) + w * b8;
+-    let b6 = vec3<f32>(-0.000019497043467708863317966461181640625) + w * b7 - b8;
+-    let b5 = vec3<f32>(0.000089357359684072434902191162109375) + w * b6 - b7;
+-    let b4 = vec3<f32>(-0.0005672362749464809894561767578125) + w * b5 - b6;
+-    let b3 = vec3<f32>(0.007965748198330402374267578125) + w * b4 - b5;
+-    let b2 = vec3<f32>(0.134181916713714599609375) + w * b3 - b4;
+-    let b1 = vec3<f32>(0.490373790264129638671875) + w * b2 - b3;
+-    return vec3<f32>(0.3679719269275665283203125) + z * b1 - b2;
+-}
+ fn srgb_encode(rgb: vec3<f32>) -> vec3<f32> {
+     let c = clamp(rgb, vec3(0.0), vec3(1.0));
+     let z = (c - vec3<f32>(0.501565396785736083984375)) * vec3<f32>(2.006281375885009765625);
+     return select(srgb_encode_hi(z), 12.92 * c, (c <= vec3(0.0031308)));
+ }
+-fn srgb_decode(rgb: vec3<f32>) -> vec3<f32> {
+-    let c = clamp(rgb, vec3(0.0), vec3(1.0));
+-    let z = (c - vec3<f32>(0.520224988460540771484375)) * vec3<f32>(2.0843102931976318359375);
+-    return select(srgb_decode_hi(z), c / 12.92, (c <= vec3(0.04045)));
+-}
+ fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {
+     return rgb;
+ }
+ const UI_PREMULTIPLY = true;
+-// Packed12F: local position, atlas UV, unused normal, vertex color.
+ struct Parameters {
+     transform: mat4x4<f32>,
+     rect: vec4<f32>,
+@@ -96,7 +95,10 @@
+     clip_rect: vec4<f32>,
+     clip_radii: vec4<f32>,
+ }
+-struct Stop { color: vec4<f32>, offset: vec4<f32>, }
++struct Stop {
++    color: vec4<f32>,
++    offset: vec4<f32>,
++}
+ struct Paint {
+     geometry: vec4<f32>,
+     mode: vec4<u32>,
+@@ -106,7 +108,9 @@
+ @group(0) @binding(0) var<uniform> p: Parameters;
+ @group(1) @binding(0) var atlas: texture_2d<f32>;
+ @group(1) @binding(1) var atlas_sampler: sampler;
+-struct Paints { entries: array<Paint, 2>, }
++struct Paints {
++    entries: array<Paint, 2>,
++}
+ @group(2) @binding(0) var<storage, read> paints: Paints;
+ struct Vertex {
+     @location(0) position: vec3<f32>,
+@@ -124,19 +128,18 @@
+ }
+ fn rounded_distance(point: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>) -> f32 {
+     let size = max(rect.zw, vec2(0.0));
+-    let denominators = max(vec4(radii.x + radii.y, radii.z + radii.w,
+-                                radii.x + radii.w, radii.y + radii.z), vec4(0.000001));
++    let denominators = max(vec4(radii.x + radii.y, radii.z + radii.w, radii.x + radii.w, radii.y + radii.z), vec4(1e-6));
+     let scales = vec4(size.xx, size.yy) / denominators;
+     let scale = min(1.0, min(min(scales.x, scales.y), min(scales.z, scales.w)));
+     let local = point - rect.xy - size * 0.5;
+-    let upper = select(radii.x, radii.y, local.x >= 0.0);
+-    let lower = select(radii.w, radii.z, local.x >= 0.0);
+-    let radius = scale * select(lower, upper, local.y >= 0.0);
++    let upper = select(radii.x, radii.y, (local.x >= 0.0));
++    let lower = select(radii.w, radii.z, (local.x >= 0.0));
++    let radius = scale * select(lower, upper, (local.y >= 0.0));
+     let q = abs(local) - size * 0.5 + radius;
+     return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+ }
+ fn coverage(distance: f32) -> f32 {
+-    return clamp(0.5 - distance / max(length(vec2<f32>(dpdx(distance), dpdy(distance))), 0.000001), 0.0, 1.0);
++    return clamp(0.5 - distance / max(length(vec2<f32>(dpdx(distance), dpdy(distance))), 1e-6), 0.0, 1.0);
+ }
+ fn clipped(f: Fragment) -> f32 {
+     let mask = coverage(rounded_distance(f.local, p.clip_rect, p.clip_radii));
+@@ -145,27 +148,29 @@
+ fn gradient(point: vec2<f32>, paint: u32, solid: vec4<f32>) -> vec4<f32> {
+     let delta = point - paints.entries[paint].geometry.xy;
+     let axis = paints.entries[paint].geometry.zw - paints.entries[paint].geometry.xy;
+-    var t = dot(delta, axis) / max(dot(axis, axis), 0.000001);
+-    if paints.entries[paint].mode.x == 1u {
+-        t = length(delta) / max(paints.entries[paint].geometry.z, 0.000001);
++    var t = dot(delta, axis) / max(dot(axis, axis), 1e-6);
++    if (paints.entries[paint].mode.x == 1u) {
++        t = length(delta) / max(paints.entries[paint].geometry.z, 1e-6);
+     }
+-    if paints.entries[paint].mode.x == 2u {
++    if (paints.entries[paint].mode.x == 2u) {
+         t = fract((atan2(delta.y, delta.x) - paints.entries[paint].geometry.z) / 6.283185307);
+     }
+-    if paints.entries[paint].mode.y == 1u {
++    if (paints.entries[paint].mode.y == 1u) {
+         t = fract(t);
+-    } else if paints.entries[paint].mode.y == 2u {
++    } else if (paints.entries[paint].mode.y == 2u) {
+         t = 1.0 - abs(2.0 * fract(t * 0.5) - 1.0);
+     }
+     let count = min(paints.entries[paint].mode.w, 16u);
+-    if count < 2u { return solid; }
+-    var previous = paints.entries[paint].stops[0];
++    if (count < 2u) {
++        return solid;
++    }
++    var previous = paints.entries[paint].stops[0u];
+     for (var i = 1u; i < count; i++) {
+         let next = paints.entries[paint].stops[i];
+-        if t < next.offset.x {
+-            let amount = clamp((t - previous.offset.x) / max(next.offset.x - previous.offset.x, 0.000001), 0.0, 1.0);
++        if (t < next.offset.x) {
++            let amount = clamp((t - previous.offset.x) / max(next.offset.x - previous.offset.x, 1e-6), 0.0, 1.0);
+             let color = mix(previous.color, next.color, amount);
+-            if paints.entries[paint].mode.z == 1u {
++            if (paints.entries[paint].mode.z == 1u) {
+                 return color;
+             }
+             return vec4(srgb_decode(mix(srgb_encode(previous.color.rgb), srgb_encode(next.color.rgb), amount)), color.a);
+@@ -175,17 +180,19 @@
+     return previous.color;
+ }
+ fn output_color(color: vec4<f32>) -> vec4<f32> {
+-    if UI_PREMULTIPLY { return vec4(output_rgb(color.rgb * color.a), color.a); }
++    if (UI_PREMULTIPLY) {
++        return vec4(output_rgb(color.rgb * color.a), color.a);
++    }
+     return vec4(output_rgb(color.rgb), color.a);
+ }
+ fn rectangle(f: Fragment, fill: vec4<f32>, stroke: vec4<f32>) -> vec4<f32> {
+     let distance = rounded_distance(f.local, p.rect, p.radii);
+-    let pixel = max(length(vec2<f32>(dpdx(distance), dpdy(distance))), 0.000001);
++    let pixel = max(length(vec2<f32>(dpdx(distance), dpdy(distance))), 1e-6);
+     let outer = coverage(distance);
+     let inner = clamp(0.5 - distance / pixel - max(p.effects.x, 0.0), 0.0, outer);
+     let a = fill.a * inner;
+     let b = stroke.a * (outer - inner);
+-    return vec4((fill.rgb * a + stroke.rgb * b) / max(a + b, 0.000001), (a + b) * clipped(f));
++    return vec4((fill.rgb * a + stroke.rgb * b) / max(a + b, 1e-6), (a + b) * clipped(f));
+ }
+ @fragment fn fs_rrect(f: Fragment) -> @location(0) vec4<f32> {
+     return output_color(rectangle(f, p.fill, p.stroke));
+@@ -207,13 +214,17 @@
+     let texel = textureSample(atlas, atlas_sampler, f.uv);
+     let median = max(min(texel.r, texel.g), min(max(texel.r, texel.g), texel.b));
+     let unit_range = p.effects.y / vec2<f32>(textureDimensions(atlas));
+-    let pixel_range = max(0.5 * dot(unit_range, 1.0 / max(fwidth(f.uv), vec2(0.000001))), 1.0);
++    let pixel_range = max(0.5 * dot(unit_range, 1.0 / max(fwidth(f.uv), vec2(1e-6))), 1.0);
+     let sd = (median - 0.5) * pixel_range;
+     let fill_a = clamp(sd + 0.5, 0.0, 1.0);
+     let clip = clipped(f);
+-    if technique >= 1.5 { return output_color(texel * f.color * vec4(1.0, 1.0, 1.0, clip)); }
+-    if technique < 0.5 { return output_color(vec4(f.color.rgb, f.color.a * texel.a * clip)); }
+-    if p.effects.w <= 0.0 || p.stroke.a <= 0.0 {
++    if (technique >= 1.5) {
++        return output_color(texel * f.color * vec4(1.0, 1.0, 1.0, clip));
++    }
++    if (technique < 0.5) {
++        return output_color(vec4(f.color.rgb, f.color.a * texel.a * clip));
++    }
++    if (p.effects.w <= 0.0 || p.stroke.a <= 0.0) {
+         return output_color(vec4(f.color.rgb, f.color.a * fill_a * clip));
+     }
+     let halo_cov = clamp(sd + p.effects.w + 0.5, 0.0, 1.0);
+@@ -227,14 +238,14 @@
+     let t = 1.0 / (1.0 + 0.2316419 * abs(x));
+     let polynomial = t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+     let upper = 1.0 - 0.39894228 * exp(-0.5 * x * x) * polynomial;
+-    return select(1.0 - upper, upper, x >= 0.0);
++    return select(1.0 - upper, upper, (x >= 0.0));
+ }
+ @fragment fn fs_shadow(f: Fragment) -> @location(0) vec4<f32> {
+     let spread = select(p.shadow.z, -p.shadow.z, p.effects.w != 0.0);
+     let shifted = vec4(p.rect.xy + p.shadow.xy - spread, p.rect.zw + 2.0 * spread);
+     let distance = rounded_distance(f.local, shifted, max(p.radii + spread, vec4(0.0)));
+-    let sigma = p.shadow.w * 0.5 * max(length(vec2<f32>(dpdx(distance), dpdy(distance))), 0.000001);
+-    let alpha = select(coverage(distance), normal_cdf(-distance / max(sigma, 0.000001)), sigma > 0.0);
++    let sigma = p.shadow.w * 0.5 * max(length(vec2<f32>(dpdx(distance), dpdy(distance))), 1e-6);
++    let alpha = select(coverage(distance), normal_cdf(-distance / max(sigma, 1e-6)), (sigma > 0.0));
+     let inside = coverage(rounded_distance(f.local, p.rect, p.radii));
+     let mask = select(alpha, (1.0 - alpha) * inside, p.effects.w != 0.0);
+     return output_color(vec4(p.fill.rgb, p.fill.a * mask * clipped(f)));
+@@ -249,7 +260,6 @@
+     let color = textureSample(atlas, atlas_sampler, f.uv) * f.color;
+     return output_color(vec4(color.rgb, color.a * clipped(f)));
+ }
+-
+ struct Instance {
+     position_scale: vec4<f32>,
+     uv_rect: vec4<f32>,
+@@ -264,7 +274,7 @@
+ }
+ @group(3) @binding(0) var<storage, read> instances: Instances;
+ @vertex fn vs_instanced(v: Vertex, @builtin(instance_index) i: u32) -> Fragment {
+-    if i >= min(instances.count.x, arrayLength(&instances.entries)) {
++    if (i >= min(instances.count.x, arrayLength(&instances.entries))) {
+         return Fragment(vec4(0.0, 0.0, 2.0, 1.0), vec2(0.0), vec2(0.0), vec4(0.0));
+     }
+     let item = instances.entries[i];
+@@ -272,16 +282,11 @@
+     let c = cos(item.rotation);
+     let s = sin(item.rotation);
+     let local = vec2(c * point.x - s * point.y, s * point.x + c * point.y) + item.position_scale.xy;
+-    return Fragment(p.transform * vec4(local, v.position.z, 1.0),
+-                    item.uv_rect.xy + v.uv * item.uv_rect.zw, local,
+-                    v.color * unpack4x8unorm(item.color));
++    return Fragment(p.transform * vec4(local, v.position.z, 1.0), item.uv_rect.xy + v.uv * item.uv_rect.zw, local, v.color * unpack4x8unorm(item.color));
+ }
+-
+-// One explicit pass of a separable Gaussian. The producer supplies the axis
+-// in UV units and can select smaller intermediate textures for large radii.
+ @fragment fn fs_blur(f: Fragment) -> @location(0) vec4<f32> {
+-    let sigma = max(p.effects.y * 0.5, 0.000001);
+-    let radius = clamp(i32(ceil(3.0 * sigma)), 0, 32);
++    let sigma = max(p.effects.y * 0.5, 1e-6);
++    let radius = clamp(i32(ceil(3.0 * sigma)), 0i, 32i);
+     let axis = p.shadow.xy;
+     var sum = vec4(0.0);
+     var weights = 0.0;
+@@ -294,6 +299,6 @@
+     }
+     let blurred = sum / weights;
+     let a = p.fill.a + blurred.a * (1.0 - p.fill.a);
+-    let rgb = (p.fill.rgb * p.fill.a + blurred.rgb * (1.0 - p.fill.a)) / max(a, 0.000001);
++    let rgb = (p.fill.rgb * p.fill.a + blurred.rgb * (1.0 - p.fill.a)) / max(a, 1e-6);
+     return output_color(vec4(rgb, a * clipped(f)));
+ }
+
+exec
+/bin/zsh -lc "cd /private/tmp/draw2d-audit.CuBAiu
+python3 - <<'PY'
+import json,glob
+data={p:open(p).read() for p in glob.glob('new*wgsl')}
+open('test.html','w').write('''<body>pending<script>
+(async()=>{
+const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
+let r=[navigator.userAgent,adapter.info.vendor,adapter.info.architecture,adapter.info.isFallbackAdapter];
+for(const [label,code] of Object.entries('''+json.dumps(data)+''')){
+device.pushErrorScope(\"validation\");
+const m=device.createShaderModule({label,code}), info=await m.getCompilationInfo();
+r.push([label,info.messages.map(x=>[x.type,x.message]),(await device.popErrorScope())?.message]);
+}
+document.body.textContent=JSON.stringify(r)
+})().catch(e=>document.body.textContent=String(e))</script>''')
+PY
+\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless=new --no-first-run --disable-background-networking --user-data-dir=\""'$PWD/profile" --dump-dom --virtual-time-budget=30000 "file://$PWD/test.html" 2>chrome.log | head -c 750; tail -5 chrome.log' in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 2073ms:
+<html><head></head><body>pending<script>
+(async()=>{
+const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
+let r=[navigator.userAgent,adapter.info.vendor,adapter.info.architecture,adapter.info.isFallbackAdapter];
+for(const [label,code] of Object.entries({"new-srgb-target-false.wgsl": "fn srgb_decode_hi(z: vec3<f32>) -> vec3<f32> {\n    let w = 2.0 * z;\n    let b8 = vec3<f32>(-0.0000017176877236124710179865360260009765625);\n    let b7 = vec3<f32>(0.00000512779342898284085094928741455078125) + w * b8;\n    let b6 = vec3<f32>(-0.000019497043467708863317966461181640625) + w * b7 - b8;\n    let b5 = vec3<f32>(0.000089357359684072434902191162109375) + w * b6 - b7;\n    let b4 = vec3<f32>(-0.0005672362749464809[70308:60805598:1230/193646.908326:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[70308:60805645:1230/193646.909045:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[70308:60805598:1230/193647.012400:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[70308:60805645:1230/193647.012555:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+Trying to load the allocator multiple times. This is *not* supported.
+
+exec
+/bin/zsh -lc "cd /private/tmp/draw2d-audit.CuBAiu
+node --input-type=module <<'JS'
+import {spawn} from 'node:child_process'
+let child=spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--no-first-run','--disable-background-networking','--user-data-dir='+process.cwd()+'/profile2','--remote-debugging-pipe','file://'+process.cwd()+'/test.html'],{stdio:['ignore','ignore','ignore','pipe','pipe']})
+let buf='',i=0,callbacks={}
+child.stdio[4].on('data',d=>{let parts=(buf+d).split('\\0');buf=parts.pop();for(let s of parts){let v=JSON.parse(s);callbacks[v.id]?.(v.result||v.error)}})
+let call=(method,params={},sessionId)=>new Promise(resolve=>{callbacks[++i]=resolve;child.stdio[3].write(JSON.stringify({id:i,method,params,sessionId})+'\\0')})
+let timeout=setTimeout(()=>child.kill(),20000)
+try {
+console.log(await call('Browser.getVersion'))
+let page
+for(let j=0;j<50&&"'!page;j++){await new Promise(r=>setTimeout(r,100));page=(await call('"'Target.getTargets')).targetInfos.find(x=>x.url.endsWith('/test.html'))}
+let {sessionId}=await call('Target.attachToTarget',{targetId:page.targetId,flatten:true})
+for(let j=0;j<60;j++){let v=await call('Runtime.evaluate',{expression:'document.body?.innerText'},sessionId);if(v.result?.value&&v.result.value"'!='"'pending'){console.log(v.result.value);break}await new Promise(r=>setTimeout(r,200))}
+}finally{clearTimeout(timeout);child.kill()}
+JS" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 1804ms:
+{
+  protocolVersion: '1.3',
+  product: 'Chrome/159.0.8154.113',
+  revision: '@d5259508ce2741a8a95a777bc5322901f84ffbf2',
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36',
+  jsVersion: '15.9.128.73'
+}
+["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36","apple","metal-3",false,["new-srgb-target-false.wgsl",[],null],["new-srgb-unorm-true.wgsl",[],null],["new-srgb-unorm-false.wgsl",[],null],["new-linear-false.wgsl",[],null],["new-linear-true.wgsl",[],null],["new-srgb-target-true.wgsl",[],null]]
+
+exec
+/bin/zsh -lc "rg -n 'workload-a|workload_a|Workload A' test src/dev bin | head -30; rg -n '\"|\\(str ' src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc; cd /private/tmp/draw2d-audit.CuBAiu
+python3 - <<'PY'
+import glob,difflib,re
+deltas=set()
+for p in sorted(glob.glob('new*wgsl')):
+ a,b=[open(x).read() for x in [p.replace('new','old'),p]]
+ delta=[l for l in difflib.unified_diff(a.splitlines(),b.splitlines(),n=0) if l.startswith(('+','-'))]
+ deltas.add(tuple(delta))
+ for h in ['decode','encode']:
+  hi,lo=['fn srgb_'+h+s+'(' for s in ['_hi','']]
+  assert b.count(hi)==b.count(lo)==1 and b.index(hi)<b.index(lo)
+ assert 'pow(' not in b
+ print(p,len(delta),b.count('@vertex'),b.count('@fragment'),b.count('@group'))
+print('distinct edits',len(deltas))
+PY" in /Users/sto/workspace/datomworld-wgsl-5
+ exited 1 in 82ms:
+Command denied by sandbox
+exec
+/bin/zsh -lc "git status --short; git diff --check; rg -il 'nested stencil|outlined curved|workload.a\\b' test src bin | head -30; cd /private/tmp/draw2d-audit.CuBAiu
+python3 - <<'PY'
+import glob,difflib,re
+deltas=set()
+for p in sorted(glob.glob('new*wgsl')):
+ a,b=[open(x).read() for x in [p.replace('new','old'),p]]
+ delta=[l for l in difflib.unified_diff(a.splitlines(),b.splitlines(),n=0) if l.startswith(('+','-'))]
+ deltas.add(tuple(delta))
+ for h in ['decode','encode']:
+  hi,lo=['fn srgb_'+h+s+'(' for s in ['_hi','']]
+  assert b.count(hi)==b.count(lo)==1 and b.index(hi)<b.index(lo)
+ assert 'pow(' not in b
+ print(p,len(delta),b.count('@vertex'),b.count('@fragment'),b.count('@group'))
+print('distinct edits',len(deltas))
+PY" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 187ms:
+ M src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc
+ M test/dao/postgraphics/p1_shaders_test.cljc
+ M test/fixtures/postgraphics/p1/hashes.edn
+?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798633900000-graphics-engineer-wgsl-5-draw2d-shaders.prompt.md
+?? collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798634700000-reviewer-wgsl-5-draw2d-shaders.prompt.md
+?? test/yang/postgraphics/wgpu/draw2d_wgsl_test.cljc
+src/dev/dao/postgraphics/p3_replay.clj
+src/dev/dao/postgraphics/p2_browser.cljs
+new-linear-false.wgsl 127 2 10 5
+new-linear-true.wgsl 127 2 10 5
+new-srgb-target-false.wgsl 127 2 10 5
+new-srgb-target-true.wgsl 127 2 10 5
+new-srgb-unorm-false.wgsl 127 2 10 5
+new-srgb-unorm-true.wgsl 127 2 10 5
+distinct edits 1
+
+codex
+All six variants passed Naga 31.0.1 and Chrome WebGPU on Apple Metal. Chrome returned empty compilation message lists and no validation errors. The same edits appeared in all six diffs. I’ll check what evidence is available for the separate Workload A pixel-parity gate.
+exec
+/bin/zsh -lc "rg -n -i 'workload.a\\b|parity|reference|usage' src/dev/dao/postgraphics/{p3_replay.clj,p2_browser.cljs} | head -45; rg -i 'parity|workload' collab/dao-postgraphics/1798633900000*prompt.md; head -75 src/cljc/yang/postgraphics/wgpu/shaders/draw2d.cljc; ls build/native/darwin-arm64; rg 'naga-31.0.1' /tmp/wgsl3-review.*/target/debug/deps/naga*.d -l | head" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 0ms:
+src/dev/dao/postgraphics/p2_browser.cljs:46:        reference [64 128 191 255]
+src/dev/dao/postgraphics/p2_browser.cljs:47:        delta (reduce max 0 (map-indexed #(js/Math.abs (- %2 (nth reference (mod %1 4)))) (array-seq pixels)))]
+src/dev/dao/postgraphics/p3_replay.clj:12:  judged under that letter's SDR parity tier: A nested stencil UI under the
+src/dev/dao/postgraphics/p3_replay.clj:19:  The manifest carries each workload's CPU reference and the class its
+src/dev/dao/postgraphics/p3_replay.clj:69:  "The SDR parity tiers of the amended §9 as the Architect ratified them in
+src/dev/dao/postgraphics/p3_replay.clj:78:  (let [ratified (:sdr-parity-tiers (:tolerances (read-edn video-root "media/colour-facts.edn")))]
+src/dev/dao/postgraphics/p3_replay.clj:81:      (throw (ex-info "The fixture schema ratifies no SDR parity tiers" {:ratified ratified})))
+src/dev/dao/postgraphics/p3_replay.clj:92:   and RG8 planes and converted by the shared Yang shader. The reference is the
+src/dev/dao/postgraphics/p3_replay.clj:120:                           :dao.nao.wgpu/usage #{:render-attachment :copy-src}
+src/dev/dao/postgraphics/p3_replay.clj:132:                                    :dao.nao.wgpu/stencil-reference 0 :draw {:count 3}
+src/dev/dao/postgraphics/p3_replay.clj:137:        reference (media/decode-planes
+src/dev/dao/postgraphics/p3_replay.clj:143:                                 (bytes/to-vector reference) (bytes/to-vector oracle)))]
+src/dev/dao/postgraphics/p3_replay.clj:147:    {:fixture {:golden (base64/encode oracle) :plane-reference-delta delta}
+src/dev/dao/postgraphics/p3_replay.clj:153:   through the same composition, the CPU composite as its reference. Nothing
+src/dev/dao/postgraphics/p3_replay.clj:269:     :reference-delta (:plane-reference-delta fixture)}))
+src/dev/dao/postgraphics/p3_replay.clj:288:                          :parity-tiers (:workloads ratified))]
+(ns yang.postgraphics.wgpu.shaders.draw2d
+  (:require
+    [yang.postgraphics.wgpu.shaders.source :as source]
+    [yang.wgsl :as wgsl]))
+
+
+(def ^:private paint-entry
+  [:nth [:. :paints :entries] :paint])
+
+
+(def ^:private draw2d-decls
+  "Pure `yang.wgsl` EDN declarations shared across all draw2d shader variants."
+  [[:struct :Parameters
+    [[:transform :mat4x4f]
+     [:rect :vec4f]
+     [:radii :vec4f]
+     [:fill :vec4f]
+     [:stroke :vec4f]
+     [:effects :vec4f]
+     [:shadow :vec4f]
+     [:clip_rect :vec4f]
+     [:clip_radii :vec4f]]]
+   [:struct :Stop
+    [[:color :vec4f]
+     [:offset :vec4f]]]
+   [:struct :Paint
+    [[:geometry :vec4f]
+     [:mode :vec4u]
+     [:padding :vec4f]
+     [:stops [:array :Stop 16]]]]
+   [:var {:group 0 :binding 0 :space :uniform} :p :Parameters]
+   [:var {:group 1 :binding 0} :atlas [:texture-2d :f32]]
+   [:var {:group 1 :binding 1} :atlas_sampler :sampler]
+   [:struct :Paints
+    [[:entries [:array :Paint 2]]]]
+   [:var {:group 2 :binding 0 :space :storage :access :read} :paints :Paints]
+   [:struct :Vertex
+    [[:position :vec3f {:location 0}]
+     [:uv :vec2f {:location 1}]
+     [:color :vec4f {:location 3}]]]
+   [:struct :Fragment
+    [[:position :vec4f {:builtin :position}]
+     [:uv :vec2f {:location 0}]
+     [:local :vec2f {:location 1}]
+     [:color :vec4f {:location 2}]]]
+
+   [:fn :vs_main [[:v :Vertex]] :Fragment {:stage :vertex}
+    [:return [:call :Fragment
+              [:* [:. :p :transform] [:call :vec4 [:. :v :position] 1.0]]
+              [:. :v :uv]
+              [:. [:. :v :position] :xy]
+              [:. :v :color]]]]
+
+   [:fn :rounded_distance [[:point :vec2f] [:rect :vec4f] [:radii :vec4f]] :f32
+    [:let :size [:call :max [:. :rect :zw] [:call :vec2 0.0]]]
+    [:let :denominators
+     [:call :max
+      [:call :vec4
+       [:+ [:. :radii :x] [:. :radii :y]]
+       [:+ [:. :radii :z] [:. :radii :w]]
+       [:+ [:. :radii :x] [:. :radii :w]]
+       [:+ [:. :radii :y] [:. :radii :z]]]
+      [:call :vec4 0.000001]]]
+    [:let :scales [:/ [:call :vec4 [:. :size :xx] [:. :size :yy]] :denominators]]
+    [:let :scale [:call :min 1.0
+                  [:call :min
+                   [:call :min [:. :scales :x] [:. :scales :y]]
+                   [:call :min [:. :scales :z] [:. :scales :w]]]]]
+    [:let :local [:- [:- :point [:. :rect :xy]] [:* :size 0.5]]]
+    [:let :upper [:call :select [:. :radii :x] [:. :radii :y] [:>= [:. :local :x] 0.0]]]
+    [:let :lower [:call :select [:. :radii :w] [:. :radii :z] [:>= [:. :local :x] 0.0]]]
+    [:let :radius [:* :scale [:call :select :lower :upper [:>= [:. :local :y] 0.0]]]]
+    [:let :q [:+ [:- [:call :abs :local] [:* :size 0.5]] :radius]]
+    [:return [:- [:+ [:call :length [:call :max :q [:call :vec2 0.0]]]
+                  [:call :min [:call :max [:. :q :x] [:. :q :y]] 0.0]]
+ls: build/native/darwin-arm64: No such file or directory
+zsh:1: no matches found: /tmp/wgsl3-review.*/target/debug/deps/naga*.d
+
+exec
+/bin/zsh -lc "ls /tmp/wgsl3-review.*/target/debug/deps | grep naga; ls ~/.cargo/registry/src/* | grep '"'^naga-'"'; head -35 src/dev/dao/postgraphics/p3_replay.clj; rg -n 'p3-replay|p3_replay' bin bb.edn; ls native/jolt-wgpu/target/release | head" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 0ms:
+zsh:1: no matches found: /tmp/wgsl3-review.*/target/debug/deps
+naga-29.0.4
+naga-31.0.1
+naga-types-31.0.1
+(ns dao.postgraphics.p3-replay
+  "P3 U5: emit each workload's program once, as the bytes every host replays.
+
+  One portable program text per workload is serialized by the U1 codec before
+  any GPU handler opens. The native batch ABI submits those bytes to its
+  independent Rust decoder and executor; the browser decodes the same bytes
+  with the portable decoder and dispatches the same commands through the
+  portable terminal to the web handler. No host is given a workload of its
+  own: a host differs only in the handler that interprets the stream.
+
+  Each workload carries the letter dao.postgraphics.v11.md §9 gives it and is
+  judged under that letter's SDR parity tier: A nested stencil UI under the
+  tight tier, B skinned glTF PBR and C YUV planes with 3D and overlapping UI
+  under the loose tier (architect rulings 1797705172000 and 1797718900000).
+  C is the composition P2 closed in Chrome, built by the same two inputs.
+  The affine NV12 conversion and the depth probes §9 asks of the workloads
+  stay beside them as strict probes; neither is one of the three workloads.
+
+  The manifest carries each workload's CPU reference and the class its
+  comparisons are judged under. Every program is checked before it is
+  written: its sRGB transfer, if any, is the shared piecewise function and
+  never a power, as the amended §9 asks. tools/p3-replay.py submits, captures
+  and judges from this directory alone. Run from the repository root:
+
+    clojure -Sdeps '{:aliases {:p2 {:extra-paths [\"src/dev\"]}}}' -M:p2 -m dao.postgraphics.p3-replay [output]"
+  (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
+            [clojure.string :as str]
+            [clojure.java.io :as io]
+            [dao.host.bytes :as bytes]
+            [dao.nao.wgpu.command :as command]
+            [dao.nao.wgpu.flat-codec :as flat]
+            [dao.postgraphics.p2-fox :as fox]
+            [dao.postgraphics.p2-headless :as headless]
+            [dao.postgraphics.p2-media :as media]
+bb.edn:15:  {:doc "Run the Chrome WebGPU stream and fixture checks. --headless writes EDN and PNG evidence. --headless --replay DIR replays the batches dao.postgraphics.p3-replay emitted into DIR and writes DIR/chrome.json."
+bb.edn:23:  demo:p3-replay
+bb.edn:24:  {:doc "P3 U5: emit the three §9 workload batches (A nested stencil UI, B skinned glTF PBR, C YUV planes with 3D and overlapping UI), the affine plane and depth probes and their CPU references (dao.postgraphics.p3-replay) into build/p3-replay or DIR. Capture and judge the lanes with tools/p3-replay.py."
+bb.edn:26:                "-M:p2" "-m" "dao.postgraphics.p3-replay" *command-line-args*)}
+ls: native/jolt-wgpu/target/release: No such file or directory
+
+exec
+/bin/zsh -lc "cd /private/tmp/draw2d-audit.CuBAiu
+mkdir src
+printf '%s\\n' '[package]' 'name=\"drawaudit\"' 'version=\"0.1.0\"' 'edition=\"2021\"' '[dependencies]' 'naga={version=\"=31.0.1\",features=[\"wgsl-in\"]}' 'log=\"0.4\"' > Cargo.toml
+cat > src/main.rs <<'RS'
+use naga::valid::*;
+struct Logger;
+impl log::Log for Logger {
+ fn enabled(&self,_:&log::Metadata)->bool{true}
+ fn log(&self,r:&log::Record){eprintln"'!("{} {}",r.level(),r.args())}
+ fn flush(&self){}
+}
+fn main(){
+ log::set_logger(&Logger).unwrap();
+ log::set_max_level(log::LevelFilter::Warn);
+ for p in std::env::args().skip(1){
+ let s=std::fs::read_to_string(&p).unwrap();
+ let m=naga::front::wgsl::parse_str(&s).unwrap();
+ Validator::new(ValidationFlags::all(),Capabilities::empty()).validate(&m).unwrap();
+ assert_eq!(m.entry_points.len(),12);
+ for (_,t) in m.types.iter(){if let naga::TypeInner::Struct{members,span}=&t.inner{if p=="new-linear-false.wgsl"{println!("{:?} {} {:?}",t.name,span,members.iter().map(|f|f.offset).collect::<Vec<_>>());}}}
+ println!("{p} OK")
+ }}
+RS
+cargo run --offline -- new*.wgsl' in /Users/sto/workspace/datomworld-wgsl-5
+exec
+/bin/zsh -lc "head -65 tools/p3-replay.py; rg -n 'root|fixture' src/dev/dao/postgraphics/p3_replay.clj | head -15; ls -l test/fixtures/postgraphics; ls -d target/* 2>/dev/null | head" in /Users/sto/workspace/datomworld-wgsl-5
+ succeeded in 0ms:
+#!/usr/bin/env python3
+"""Replay unchanged U1 batches and judge every lane under the amended §9.
+
+dao.postgraphics.p3-replay writes a directory holding manifest.json, one DWGB
+batch per workload and each workload's CPU reference. The manifest keys every
+workload to the letter dao.postgraphics.v11.md §9 gives it and to that
+letter's SDR parity tier. A lane is one handler reading those bytes:
+
+  metal, vulkan  The eight-symbol C ABI of native/jolt-wgpu, driven from this
+                 process through ctypes: open, submit_batch, poll_facts and
+                 close, with no surface. The Rust decoder and executor receive
+                 the batch unchanged and answer with an offscreen readback.
+  chrome         `node demo/p2_server.mjs --headless --replay DIR` writes
+                 chrome.json after the browser decodes each batch with the
+                 portable decoder and replays it through the portable terminal
+                 to the web handler.
+  jolt           dao.nao.wgpu.jolt on the same library: the native host seam
+                 above the C entries (portable decoder, shared boundary,
+                 batch-abi lowering), one process per workload.
+  warp           `tools/kraken-d3d12-validation.ps1` writes warp.json via the
+                 native batch ABI on Kraken. Each serialized replay captures
+                 both the readback and the device's D3D12 InfoQueue counts.
+
+Every capture row records the host that produced it. A same-hardware
+comparison is checked against those fingerprints, never assumed.
+
+  native-one DIR LANE LIBRARY ID   capture one workload and print its row
+  native DIR LANE LIBRARY          capture every workload, serialized, into
+                                   DIR/LANE.json
+  jolt DIR LIBRARY [--jolt BIN]    capture every workload through the Jolt
+                                   host, one process each, into DIR/jolt.json
+  compare DIR                      the verdict table and verdict.json; exit 0
+                                   only when metal, chrome, vulkan, jolt and warp
+                                   are present and every cell passes its class
+  selftest [DIR]                   the comparator's mutation checks, then gate
+                                   G1's Sobel M1-M9 suite on synthetic frames
+"""
+
+import argparse
+import base64
+import ctypes as ffi
+import hashlib
+import itertools
+import json
+import math
+import os
+import platform
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+FACT_HEADER = struct.Struct("<HHQII")
+READBACK = struct.Struct("<BIIIIQI")
+STRICT = "strict"
+FORMAT = 2
+DEFAULT_TIERS = {"tight": {"mean": 1, "p99": 2, "outlier-percent": 0.5, "tile-mean": 4},
+                 "loose": {"mean": 2, "p95": 4, "p99": 8, "outlier-percent": 2, "tile-mean": 8}}
+OTHER_TIER = {"tight": "loose", "loose": "tight"}
+ROOT = Path(__file__).resolve().parents[1]
+JOLT_DRIVER = "src/dev/dao/postgraphics/p3_jolt.clj"
+# Lane name and the backend tag its native `ready` fact must carry.
+NATIVE_LANES = (("metal", 2), ("vulkan", 1), ("jolt", 2), ("warp", 3))
+# The WARP lane is scoped to correctness against the CPU reference.
+23:  and judges from this directory alone. Run from the repository root:
+48:(def ^:private video-root "test/fixtures/postgraphics/v11/p3/video")
+52:  [root rel]
+53:  (Files/readAllBytes (.toPath (io/file root rel))))
+57:  [root rel]
+58:  (edn/read-string (slurp (io/file root rel))))
+62:  "The bytes of one buffer view inside its fixture file."
+63:  [root {:keys [file byte-offset byte-length]}]
+64:  (Arrays/copyOfRange ^bytes (file-bytes root file) (int byte-offset)
+70:  the fixture schema, the one table of them: a comparison under a tier keeps
+78:  (let [ratified (:sdr-parity-tiers (:tolerances (read-edn video-root "media/colour-facts.edn")))]
+81:      (throw (ex-info "The fixture schema ratifies no SDR parity tiers" {:ratified ratified})))
+93:   fixture's binary64 golden; an independent binary64 reading of the uploaded
+95:   and the fixture matrix is exact where the shader's constants are rounded."
+97:  (let [sample (read-edn video-root "sets/nv12-bt709-sdr/f0.sample.edn")
+total 0
+drwxr-xr-x@ 12 sto  staff  384 Dec 30 19:19 p1
+drwxr-xr-x@  7 sto  staff  224 Dec 30 19:19 v11
+target/node-tests.js
+
+ succeeded in 14800ms:
+     Locking 33 packages to highest compatible versions
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling zerocopy v0.8.66
+   Compiling foldhash v0.2.0
+   Compiling cfg_aliases v0.2.2
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.2
+   Compiling thiserror v2.0.21
+   Compiling naga v31.0.1
+   Compiling num-traits v0.2.19
+   Compiling indexmap v2.14.2
+   Compiling rustc-hash v1.1.0
+   Compiling unicode-width v0.2.3
+   Compiling cfg-if v1.0.5
+   Compiling bit-vec v0.10.2
+   Compiling bit-set v0.11.1
+   Compiling codespan-reporting v0.13.1
+   Compiling log v0.4.35
+   Compiling bitflags v2.13.2
+   Compiling once_cell v1.21.4
+   Compiling arrayvec v0.7.9
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling zerocopy-derive v0.8.66
+   Compiling bytemuck v1.25.2
+   Compiling naga-types v31.0.1
+   Compiling half v2.7.1
+   Compiling drawaudit v0.1.0 (/private/tmp/draw2d-audit.CuBAiu)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.14s
+     Running `target/debug/drawaudit new-linear-false.wgsl new-linear-true.wgsl new-srgb-target-false.wgsl new-srgb-target-true.wgsl new-srgb-unorm-false.wgsl new-srgb-unorm-true.wgsl`
+Some("Parameters") 192 [0, 64, 80, 96, 112, 128, 144, 160, 176]
+Some("Stop") 32 [0, 16]
+Some("Paint") 560 [0, 16, 32, 48]
+Some("Paints") 1120 [0]
+Some("Vertex") 48 [0, 16, 32]
+Some("Fragment") 48 [0, 16, 24, 32]
+Some("Instance") 48 [0, 16, 32, 36, 40]
+Some("Instances") 96 [0, 16, 48]
+new-linear-false.wgsl OK
+new-linear-true.wgsl OK
+new-srgb-target-false.wgsl OK
+new-srgb-target-true.wgsl OK
+new-srgb-unorm-false.wgsl OK
+new-srgb-unorm-true.wgsl OK
+
+codex
+## Independent review — `wgsl-5`
+
+**No P0, P1, P2, or P3 findings.**
+
+### External GPU validation
+
+| Target | Premultiply | Naga 31.0.1 | Chrome WebGPU |
+|---|---|---|---|
+| `:linear` | true | PASS | PASS |
+| `:linear` | false | PASS | PASS |
+| `:srgb-target` | true | PASS | PASS |
+| `:srgb-target` | false | PASS | PASS |
+| `:srgb-unorm` | true | PASS | PASS |
+| `:srgb-unorm` | false | PASS | PASS |
+
+**Zero errors and zero warnings** across all six variants in both validators. Chrome 159.0.8154.113 used a non-fallback Apple Metal 3 adapter.
+
+### Review findings
+
+- **Semantic equivalence:** All six emitted shaders compared against `master@3940cdbea`. No mathematical or control-flow regressions.
+- **ABI:** Naga independently confirmed all required buffer sizes and field offsets, including the 48-byte `Instances` header.
+- **Shader interfaces:** All five bindings, twelve entry points, locations and built-ins preserved.
+- **sRGB:** Chebyshev helpers emitted exactly once in dependency order, with zero `pow(` calls.
+- **Scope:** Zero raw WGSL templates. Only `ui` and `ui-straight` fixture hashes changed. The canonical parenthesis assertion update is correct.
+- **Portability:** Accepted the supplied green four-runtime and clj-kondo results. All six independently generated hashes matched their pins.
+
+The separate Workload A cross-backend pixel-parity gate in [§10](docs/design/yang.postgraphics.wgsl.md#L482) was not independently rerun in this shader review.
+
+No tracked files were modified.
+
+VERDICT: APPROVED
+tokens used
+41,461
+## Independent review — `wgsl-5`
+
+**No P0, P1, P2, or P3 findings.**
+
+### External GPU validation
+
+| Target | Premultiply | Naga 31.0.1 | Chrome WebGPU |
+|---|---|---|---|
+| `:linear` | true | PASS | PASS |
+| `:linear` | false | PASS | PASS |
+| `:srgb-target` | true | PASS | PASS |
+| `:srgb-target` | false | PASS | PASS |
+| `:srgb-unorm` | true | PASS | PASS |
+| `:srgb-unorm` | false | PASS | PASS |
+
+**Zero errors and zero warnings** across all six variants in both validators. Chrome 159.0.8154.113 used a non-fallback Apple Metal 3 adapter.
+
+### Review findings
+
+- **Semantic equivalence:** All six emitted shaders compared against `master@3940cdbea`. No mathematical or control-flow regressions.
+- **ABI:** Naga independently confirmed all required buffer sizes and field offsets, including the 48-byte `Instances` header.
+- **Shader interfaces:** All five bindings, twelve entry points, locations and built-ins preserved.
+- **sRGB:** Chebyshev helpers emitted exactly once in dependency order, with zero `pow(` calls.
+- **Scope:** Zero raw WGSL templates. Only `ui` and `ui-straight` fixture hashes changed. The canonical parenthesis assertion update is correct.
+- **Portability:** Accepted the supplied green four-runtime and clj-kondo results. All six independently generated hashes matched their pins.
+
+The separate Workload A cross-backend pixel-parity gate in [§10](docs/design/yang.postgraphics.wgsl.md#L482) was not independently rerun in this shader review.
+
+No tracked files were modified.
+
+VERDICT: APPROVED
