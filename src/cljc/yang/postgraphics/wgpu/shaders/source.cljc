@@ -1,18 +1,12 @@
 (ns yang.postgraphics.wgpu.shaders.source
   (:require
-    [clojure.string :as str]
-    [dao.host.bytes :as bytes]
-    [dao.host.hash :as hash]
-    [dao.host.text :as text]))
+    [yang.wgsl :as wgsl]))
 
 
 (defn content-hash
   "Lowercase SHA-256 of the emitted WGSL's exact UTF-8 bytes."
   [wgsl]
-  (let [digits "0123456789abcdef"
-        digest (bytes/to-vector (hash/sha256-bytes (text/utf8-encode wgsl)))]
-    (apply str (map (fn [b] (str (nth digits (quot b 16)) (nth digits (rem b 16))))
-                    digest))))
+  (wgsl/content-hash wgsl))
 
 
 ;; The sRGB transfer of IEC 61966-2-1, as dao.postgraphics.v11.md §9 asks for
@@ -123,43 +117,95 @@
    "-0.0000017176877236124710179865360260009765625"])
 
 
-(defn- chebyshev-wgsl
-  "WGSL of a Chebyshev series on z in [-1, 1] by Clenshaw's recurrence, the
-  loop written out. Clenshaw keeps every intermediate value near the size of
-  the series itself, where Horner's rule over [-1, 1] would cancel."
-  [name series]
-  (let [n (dec (count series))
-        _ (when (< n 2) (throw (ex-info "A Chebyshev series shorter than degree 2" {:name name})))]
-    (str "fn " name "(z: vec3<f32>) -> vec3<f32> {\n"
-         "    let w = 2.0 * z;\n"
-         ;; b_k = c_k + w * b_(k+1) - b_(k+2), with b_(n+1) and b_(n+2) zero.
-         (str/join (map (fn [k]
-                          (let [step (cond
-                                       (= k n) ")"
-                                       (= k (dec n)) (str ") + w * b" (inc k))
-                                       :else (str ") + w * b" (inc k) " - b" (+ k 2)))]
-                            (str "    let b" k " = vec3<f32>(" (nth series k) step ";\n")))
-                        (range n 0 -1)))
-         "    return vec3<f32>(" (series 0) ") + z * b1 - b2;\n"
-         "}\n")))
+(defn- emit-wgsl!
+  "Emit a `yang.wgsl` EDN module to canonical WGSL, throwing on validation failure."
+  [module-edn]
+  (let [{:keys [status wgsl diagnostics]} (wgsl/emit module-edn)]
+    (when-not (= :ok status)
+      (throw (ex-info "Failed to emit WGSL module"
+                      {:diagnostics diagnostics})))
+    wgsl))
+
+
+(defn chebyshev-fn
+  "Build a :fn EDN declaration for a Chebyshev series on z in [-1, 1] evaluated
+   via Clenshaw's recurrence, the loop written out. Clenshaw keeps every
+   intermediate value near the size of the series itself, where Horner's rule
+   over [-1, 1] would cancel."
+  [fn-name series]
+  (let [n (dec (count series))]
+    (when (< n 2)
+      (throw (ex-info "A Chebyshev series shorter than degree 2" {:name fn-name})))
+    ;; b_k = c_k + w * b_(k+1) - b_(k+2), with b_(n+1) and b_(n+2) zero.
+    (into [:fn fn-name [[:z [:vec3 :f32]]] [:vec3 :f32]
+           [:let :w [:* 2.0 :z]]]
+          (conj
+            (mapv (fn [k]
+                    (let [bk (keyword (str "b" k))
+                          bk1 (keyword (str "b" (inc k)))
+                          bk2 (keyword (str "b" (+ k 2)))
+                          ck [:call [:vec3 :f32] [:f32-lit (nth series k)]]]
+                      [:let bk
+                       (cond
+                         (= k n) ck
+                         (= k (dec n)) [:+ ck [:* :w bk1]]
+                         :else [:- [:+ ck [:* :w bk1]] bk2])]))
+                  (range n 0 -1))
+            [:return [:- [:+ [:call [:vec3 :f32] [:f32-lit (nth series 0)]] [:* :z :b1]] :b2]]))))
+
+
+(def srgb-library
+  "Shared IEC 61966-2-1 sRGB transfer helpers as pure `yang.wgsl` EDN for
+   `yang.wgsl/emit` `{:library ...}` dead-helper pruning and topological
+   splicing: the two polynomial hi branches, the two piecewise curves over
+   them, and `linear_rgb`."
+  {:srgb_encode_hi (chebyshev-fn :srgb_encode_hi srgb-encode-series)
+   :srgb_decode_hi (chebyshev-fn :srgb_decode_hi srgb-decode-series)
+   :srgb_encode
+   [:fn :srgb_encode [[:rgb [:vec3 :f32]]] [:vec3 :f32]
+    [:let :c [:call :clamp :rgb [:call :vec3 0.0] [:call :vec3 1.0]]]
+    [:let :z [:* [:- :c [:call [:vec3 :f32] [:f32-lit srgb-encode-centre]]]
+              [:call [:vec3 :f32] [:f32-lit srgb-encode-scale]]]]
+    [:return [:call :select
+              [:call :srgb_encode_hi :z]
+              [:* 12.92 :c]
+              [:<= :c [:call :vec3 0.0031308]]]]]
+   :srgb_decode
+   [:fn :srgb_decode [[:rgb [:vec3 :f32]]] [:vec3 :f32]
+    [:let :c [:call :clamp :rgb [:call :vec3 0.0] [:call :vec3 1.0]]]
+    [:let :z [:* [:- :c [:call [:vec3 :f32] [:f32-lit srgb-decode-centre]]]
+              [:call [:vec3 :f32] [:f32-lit srgb-decode-scale]]]]
+    [:return [:call :select
+              [:call :srgb_decode_hi :z]
+              [:/ :c 12.92]
+              [:<= :c [:call :vec3 0.04045]]]]]
+   :linear_rgb
+   [:fn :linear_rgb [[:rgb [:vec3 :f32]]] [:vec3 :f32]
+    [:return [:call :srgb_decode :rgb]]]})
 
 
 (def srgb-functions
   "The transfer functions every shader shares: the two polynomial hi branches
   and the two piecewise curves over them. Each curve maps [0, 1] onto [0, 1]
   and saturates outside it."
-  (str (chebyshev-wgsl "srgb_encode_hi" srgb-encode-series)
-       (chebyshev-wgsl "srgb_decode_hi" srgb-decode-series)
-       "fn srgb_encode(rgb: vec3<f32>) -> vec3<f32> {\n"
-       "    let c = clamp(rgb, vec3(0.0), vec3(1.0));\n"
-       "    let z = (c - vec3<f32>(" srgb-encode-centre ")) * vec3<f32>(" srgb-encode-scale ");\n"
-       "    return select(srgb_encode_hi(z), 12.92 * c, c <= vec3(0.0031308));\n"
-       "}\n"
-       "fn srgb_decode(rgb: vec3<f32>) -> vec3<f32> {\n"
-       "    let c = clamp(rgb, vec3(0.0), vec3(1.0));\n"
-       "    let z = (c - vec3<f32>(" srgb-decode-centre ")) * vec3<f32>(" srgb-decode-scale ");\n"
-       "    return select(srgb_decode_hi(z), c / 12.92, c <= vec3(0.04045));\n"
-       "}\n"))
+  (emit-wgsl! [:wgsl/module
+               (:srgb_encode_hi srgb-library)
+               (:srgb_decode_hi srgb-library)
+               (:srgb_encode srgb-library)
+               (:srgb_decode srgb-library)]))
+
+
+(defn output-transfer-edn
+  "Build the :fn EDN declaration for `output_rgb`. :linear preserves HDR,
+   :srgb-target uses the attachment's transfer, and :srgb-unorm encodes for
+   a plain UNORM target."
+  [target]
+  [:fn :output_rgb [[:rgb [:vec3 :f32]]] [:vec3 :f32]
+   (case target
+     :linear [:return :rgb]
+     :srgb-target [:return [:call :clamp :rgb [:call :vec3 0.0] [:call :vec3 1.0]]]
+     :srgb-unorm [:return [:call :srgb_encode :rgb]]
+     (throw (ex-info "Unknown output transfer" {:target target})))])
 
 
 (defn output-transfer
@@ -168,47 +214,68 @@
    Apply an SDR tone map before this function when the source is HDR. The
    :srgb-unorm form calls srgb_encode: the module carries srgb-functions."
   [target]
-  (str "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n"
-       (case target
-         :linear "    return rgb;\n"
-         :srgb-target "    return clamp(rgb, vec3(0.0), vec3(1.0));\n"
-         :srgb-unorm "    return srgb_encode(rgb);\n"
-         (throw (ex-info "Unknown output transfer" {:target target})))
-       "}\n"))
+  (emit-wgsl! [:wgsl/module (output-transfer-edn target)]))
 
 
 (def srgb-input
   "The decode a shader reads encoded sRGB through. It calls srgb_decode: the
   module carries srgb-functions."
-  "fn linear_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return srgb_decode(rgb);\n}\n")
+  (emit-wgsl! [:wgsl/module (:linear_rgb srgb-library)]))
+
+
+(def mesh-bindings-edn
+  "Pure `yang.wgsl` EDN declarations for mesh vertex/matrix structs and
+   uniform/sampler bindings.
+   Vertex stride 48 bytes; locations 0/1/2/3 start at bytes 0/12/20/32.
+   Matrices: 192 bytes, column-major MVP, model and inverse model."
+  [[:struct :Vertex
+    [[:position :vec3f {:location 0}]
+     [:uv :vec2f {:location 1}]
+     [:normal :vec3f {:location 2}]
+     [:color :vec4f {:location 3}]]]
+   [:struct :Matrices
+    [[:mvp :mat4x4f]
+     [:model :mat4x4f]
+     [:inverse_model :mat4x4f]]]
+   [:var {:group 0 :binding 0 :space :uniform} :matrices :Matrices]
+   [:var {:group 1 :binding 1} :image_sampler :sampler]])
 
 
 (def mesh-bindings
-  "// Vertex stride 48 bytes. Locations 0/1/2/3 start at bytes 0/12/20/32.
-struct Vertex {
-    @location(0) position: vec3<f32>,
-    @location(1) uv: vec2<f32>,
-    @location(2) normal: vec3<f32>,
-    @location(3) color: vec4<f32>,
-}
-// 192 bytes, column-major MVP, model and inverse model.
-struct Matrices { mvp: mat4x4<f32>, model: mat4x4<f32>, inverse_model: mat4x4<f32>, }
-@group(0) @binding(0) var<uniform> matrices: Matrices;
-@group(1) @binding(1) var image_sampler: sampler;
-")
+  "Emitted WGSL for shared mesh Vertex/Matrices structs and bindings."
+  (emit-wgsl! [:wgsl/module mesh-bindings-edn]))
+
+
+(defn mesh-image-edn
+  "Build `yang.wgsl` EDN declarations for the mesh image binding and
+   `sample_image`: a linear/filterable texture (including a hardware-decoded
+   sRGB view), encoded sRGB in a plain view, or a non-filtering depth debug
+   source."
+  [image]
+  (case image
+    :linear
+    [[:var {:group 1 :binding 0} :image [:texture-2d :f32]]
+     [:fn :sample_image [[:uv :vec2f]] :vec4f
+      [:return [:call :textureSample :image :image_sampler :uv]]]]
+
+    :srgb-unorm
+    [[:var {:group 1 :binding 0} :image [:texture-2d :f32]]
+     [:fn :sample_image [[:uv :vec2f]] :vec4f
+      [:let :s [:call :textureSample :image :image_sampler :uv]]
+      [:return [:call :vec4 [:call :linear_rgb [:. :s :rgb]] [:. :s :a]]]]]
+
+    :depth
+    [[:var {:group 1 :binding 0} :image :texture-depth-2d]
+     [:fn :sample_image [[:uv :vec2f]] :vec4f
+      [:return [:call :vec4
+                [:call :textureSampleLevel :image :image_sampler :uv [:i32 0]]
+                0.0 0.0 1.0]]]]
+
+    (throw (ex-info "Unknown mesh image format" {:image image}))))
 
 
 (defn mesh-image
   "Use a linear/filterable texture (including a hardware-decoded sRGB view),
    encoded sRGB in a plain view, or a non-filtering depth debug source."
   [image]
-  (let [[texture sample]
-        (case image
-          :linear ["texture_2d<f32>" "return textureSample(image, image_sampler, uv);"]
-          :srgb-unorm ["texture_2d<f32>"
-                       "let s = textureSample(image, image_sampler, uv); return vec4(linear_rgb(s.rgb), s.a);"]
-          :depth ["texture_depth_2d"
-                  "return vec4(textureSampleLevel(image, image_sampler, uv, 0), 0.0, 0.0, 1.0);"]
-          (throw (ex-info "Unknown mesh image format" {:image image})))]
-    (str "@group(1) @binding(0) var image: " texture ";\n"
-         "fn sample_image(uv: vec2<f32>) -> vec4<f32> { " sample " }\n")))
+  (emit-wgsl! [:wgsl/module (mesh-image-edn image)]))
