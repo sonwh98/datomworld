@@ -7,72 +7,91 @@
                :clj [clojure.test :refer [deftest is testing]])))
 
 
-(defn- box [i width]
+(defn- box
+  [i width]
   {:kind :box :start i :end (inc i) :width width :ascent 8 :descent 2 :cap-height 6})
 
-(defn- space [i]
+
+(defn- space
+  [i]
   {:kind :glue :start i :end (inc i) :width 1 :stretch 2 :shrink 1})
 
-(defn- penalty [i end width cost flagged?]
+
+(defn- penalty
+  [i end width cost flagged?]
   {:kind :penalty :start i :end end :width width :cost cost :flagged? flagged?})
 
-(defn- words [widths]
+
+(defn- words
+  [widths]
   (vec (mapcat (fn [i w]
                  (cond-> [(box (* 2 i) w)]
                    (< i (dec (count widths))) (conj (space (inc (* 2 i))))))
                (range (count widths)) widths)))
 
-(defn- ends [plan]
+
+(defn- ends
+  [plan]
   (mapv :end (:lines plan)))
 
-(defn- diagnostic-types [plan]
+
+(defn- diagnostic-types
+  [plan]
   (mapv :type (:diagnostics plan)))
 
-(defn- nearest-even [x]
+
+(defn- nearest-even
+  [x]
   (let [lower (int x)
         frac (- x lower)]
     (if (or (> frac 0.5) (and (= frac 0.5) (odd? lower)))
       (inc lower)
       lower)))
 
-(defn- partitions [n]
+
+(defn- partitions
+  [n]
   (if (zero? n)
     [[]]
     (for [length (range 1 (inc n))
           tail (partitions (- n length))]
       (into [length] tail))))
 
-(defn- oracle [widths measure]
+
+(defn- oracle
+  [widths measure]
   (let [n (count widths)
         scores
         (keep
-         (fn [partition]
-           (loop [parts (seq partition), start 0, fitness 1, cost 0, breaks [], states [1]]
-             (if-let [length (first parts)]
-               (let [end (+ start length)
-                     spaces (dec length)
-                     natural (+ spaces (reduce + (subvec widths start end)))
-                     delta (- measure natural)
-                     final? (= end n)
-                     coefficient (if (neg? delta) spaces (* 2 spaces))]
-                 (when (and (>= delta (- spaces))
-                            (or (zero? delta) (and final? (pos? delta)) (pos? coefficient)))
-                   (let [r (if (and final? (not (neg? delta))) 0
-                               (if (zero? delta) 0 (/ (double delta) coefficient)))
-                         magnitude (if (neg? r) (- r) r)
-                         b (min 10000 (nearest-even (* 100 magnitude magnitude magnitude)))
-                         f (cond (< r -0.5) 0 (<= r 0.5) 1 (<= r 1) 2 :else 3)
-                         base (+ 10 b)]
-                     (recur (next parts) end f
-                            (+ cost (* base base) (if (> (max (- f fitness) (- fitness f)) 1) 3000 0))
-                            (conj breaks (dec (* 2 end))) (conj states f)))))
-               {:cost cost :ends breaks
-                :rank [cost (count breaks)
-                       (vec (mapcat (fn [i] [(nth breaks (dec i) 0)
-                                             (nth states (inc i)) (nth states i)])
-                                    (reverse (range (count breaks)))))]})))
-         (partitions n))]
+          (fn [partition]
+            (loop [parts (seq partition), start 0, fitness 1, cost 0, breaks [], states [1]]
+              (if-let [length (first parts)]
+                (let [end (+ start length)
+                      spaces (dec length)
+                      natural (+ spaces (reduce + (subvec widths start end)))
+                      delta (- measure natural)
+                      final? (= end n)
+                      coefficient (if (neg? delta) spaces (* 2 spaces))]
+                  (when (and (>= delta (- spaces))
+                             (or (zero? delta) (and final? (pos? delta)) (pos? coefficient)))
+                    (let [r (if (and final? (not (neg? delta))) 0
+                                (if (zero? delta) 0 (/ (double delta) coefficient)))
+                          magnitude (if (neg? r) (- r) r)
+                          b (min 10000 (nearest-even (* 100 magnitude magnitude magnitude)))
+                          f (cond (< r -0.5) 0 (<= r 0.5) 1 (<= r 1) 2 :else 3)
+                          base (+ 10 b)]
+                      (recur (next parts) end f
+                             (+ cost (* base base) (if (> (max (- f fitness) (- fitness f)) 1) 3000 0))
+                             (conj breaks (dec (* 2 end))) (conj states f)))))
+                {:cost cost :ends breaks
+                 :rank [cost (count breaks)
+                        (vec (mapcat (fn [i]
+                                       [(nth breaks (dec i) 0)
+                                        (nth states (inc i)) (nth states i)])
+                                     (reverse (range (count breaks)))))]})))
+          (partitions n))]
     (first (sort-by :rank scores))))
+
 
 (deftest optimal-compared-with-exhaustive-oracle
   (doseq [a [2 3 5], b [2 3 5], c [2 3 5], d [2 3 5], width [6 9 12]]
@@ -85,6 +104,7 @@
             (is (= (:ends expected) (ends actual)) (pr-str [width widths])))
         (is (= ::paragraph/dp-infeasible-fallback (first (diagnostic-types actual)))
             (pr-str [width widths]))))))
+
 
 (deftest optimal-improves-on-greedy
   (let [items (words [3 3 2 5 7])
@@ -100,6 +120,7 @@
   (let [items (words [3 3 3 3])]
     (is (= 2 (count (:lines (paragraph/break-lines items 7 {:align :left})))))
     (is (= 3 (count (:lines (paragraph/break-lines items 7 {:align :left :looseness 1})))))))
+
 
 (deftest discretionary-and-mandatory-breaks
   (let [items [(box 0 4) (penalty 1 1 1 5 true)
@@ -119,16 +140,16 @@
                        (assoc-in items [1 :cost] 10000) 4)))))
   (doseq [mode [:greedy :knuth-plass]]
     (let [plan (paragraph/break-lines [(space 0) (box 1 2) (space 2)
-                                      (penalty 3 4 0 :forced false)
-                                      (penalty 4 5 0 -10000 false)]
-                                     20 {:mode mode})]
+                                       (penalty 3 4 0 :forced false)
+                                       (penalty 4 5 0 -10000 false)]
+                                      20 {:mode mode})]
       (is (= mode (:mode plan)))
       (is (= [2 4 5] (ends plan)))
       (is (= [true true false] (mapv :forced? (:lines plan))))
       (is (= [2.0 0.0 0.0] (mapv :width (:lines plan))))
       (is (== 300 (:demerits plan))))
     (let [plan (paragraph/break-lines [(box 0 3) (penalty 1 1 0 :forced false)]
-                                     #(when (zero? %) 5) {:mode mode})]
+                                      #(when (zero? %) 5) {:mode mode})]
       (is (= [1] (ends plan)))
       (is (empty? (:diagnostics plan)))))
   (let [items [(box 0 4) (penalty 1 1 0 10000 false) (space 1) (box 2 4)]
@@ -137,9 +158,10 @@
     (is (= [::paragraph/overfull ::paragraph/dp-infeasible-fallback]
            (diagnostic-types plan)))))
 
+
 (deftest alignment-and-width-measures
   (doseq [[align x] [[:left 0.0] [:ragged-right 0.0] [:right 7.0]
-                    [:ragged-left 7.0] [:center 3.5] [:justify 0.0]]]
+                     [:ragged-left 7.0] [:center 3.5] [:justify 0.0]]]
     (let [line (first (:lines (paragraph/break-lines [(box 0 3)] 10 {:align align})))]
       (is (= x (:x line)))
       (is (= [3.0 8.0 2.0 6.0] (mapv line [:width :ascent :descent :cap-height])))))
@@ -159,6 +181,7 @@
     (is (= [3 5] (ends plan)))
     (is (= [2.0 3.0 2.0] (mapv :extent (:placements (first (:lines plan))))))))
 
+
 (deftest bounded-and-overfull
   (let [items (words (vec (repeat 1000 2)))
         greedy (paragraph/break-lines items 20 {:mode :greedy})]
@@ -177,8 +200,11 @@
     (is (= [::paragraph/overfull ::paragraph/dp-infeasible-fallback] (diagnostic-types plan)))
     (is (= 24.0 (get-in plan [:diagnostics 0 :overflow])))))
 
-(defn- incremental [items width opts]
+
+(defn- incremental
+  [items width opts]
   (paragraph/break-lines items width (merge {:mode :incremental-greedy :align :left} opts)))
+
 
 (deftest incremental-does-suffix-work-only
   (let [items (words (vec (repeat 1024 3)))
@@ -212,6 +238,7 @@
           after (incremental items measure {:width-key :grid :previous-plan before :dirty-offset 8})]
       (is (= 2 (:frozen-prefix-lines after))))))
 
+
 (deftest scalar-invalidation-and-resynchronization
   (let [value "😀 😀 😀 😀 😀 😀 😀 😀"
         shape (fn [value]
@@ -237,16 +264,18 @@
     (is (= 1 (get-in later [:work :reflowed-lines])))
     (is (= "🦊" (get-in later [:shape :items 12 :cluster])))))
 
+
 (deftest reusable-shaping-and-selected-line-realization
   (let [shape (paragraph/shape-text (fn [spans]
-                                     {:shaping-key :fixture
-                                      :items (words (mapv :advance spans))
-                                      :clusters [[:rtl "ש"] [:ltr "😀"]]})
-                                   [{:advance 4} {:advance 5}])
+                                      {:shaping-key :fixture
+                                       :items (words (mapv :advance spans))
+                                       :clusters [[:rtl "ש"] [:ltr "😀"]]})
+                                    [{:advance 4} {:advance 5}])
         narrow (paragraph/break-lines shape 5 {:align :left})
         wide (paragraph/break-lines shape 10 {:align :left})
-        realize (fn [plan] {:clusters (get-in plan [:shape :clusters])
-                            :ranges (mapv (juxt :start :end) (:lines plan))})]
+        realize (fn [plan]
+                  {:clusters (get-in plan [:shape :clusters])
+                   :ranges (mapv (juxt :start :end) (:lines plan))})]
     (is (identical? shape (:shape narrow)))
     (is (identical? shape (:shape wide)))
     (is (= [1 3] (ends narrow)))
@@ -255,6 +284,7 @@
            (paragraph/realize-lines realize narrow)))
     (is (= [::paragraph/unsupported-realization]
            (diagnostic-types (paragraph/realize-lines nil wide))))))
+
 
 (deftest malformed-input-and-empty-stream
   (is (= [] (:lines (paragraph/break-lines [] 5))))
@@ -297,6 +327,7 @@
     (is (= 0 (:frozen-prefix-lines after)))
     (is (= [1 3 5] (ends after)))))
 
+
 (deftest ragged-lines-balance-slack-without-adjusting-glue
   (doseq [align [:left :ragged-right :right :ragged-left :center]]
     (let [items (words [3 2 4 1])
@@ -317,12 +348,14 @@
       (is (= 7.0 (:width line)))
       (is (= 1.0 (get-in plan [:diagnostics 0 :overflow]))))))
 
+
 (deftest consecutive-newlines-have-distinct-empty-caret-ranges
   (doseq [mode [:knuth-plass :greedy :incremental-greedy]]
     (let [items [(penalty 0 1 0 :forced false) (penalty 1 2 0 :forced false)]
           lines (:lines (paragraph/break-lines items 10 {:mode mode}))]
       (is (= [[0 0] [1 1] [2 2]] (mapv (juxt :start :end) lines)))
       (is (= [1 2 2] (mapv :next-offset lines))))))
+
 
 (deftest resync-checks-the-trailing-newline
   (doseq [tail [[] [(space 4)]]]
@@ -334,6 +367,7 @@
       (is (= [3] (ends after)))
       (is (= 0 (:resynced-suffix-lines after)))
       (is (= (:lines (incremental edited 10 {})) (:lines after))))))
+
 
 (deftest malformed-options-items-and-unavailable-shaping
   (doseq [[options field] [[nil :options] [[:greedy] :options] [42 :options]
@@ -358,5 +392,11 @@
       (is (= [::paragraph/unsupported-shaping] (diagnostic-types shape)))
       (is (= [::paragraph/unsupported-shaping]
              (diagnostic-types (paragraph/break-lines shape 10))))))
-  (let [line (first (:lines (paragraph/break-lines [(box 0 -0.0)] 5)))]
-    (is (= "0.0" (pr-str (:width line))))))
+  ;; -0.0 must canonicalize to +0.0, not merely to some zero: `==` accepts
+  ;; either sign of zero, and only +0.0 divides 1.0 to +Inf (IEEE-754 on
+  ;; JVM, CLJS, CLJD and Jolt alike). pr-str is not portable here — CLJS
+  ;; prints 0.0 as "0".
+  (let [line (first (:lines (paragraph/break-lines [(box 0 -0.0)] 5)))
+        width (:width line)]
+    (is (== 0.0 width))
+    (is (= ##Inf (/ 1.0 width)))))
