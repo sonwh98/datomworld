@@ -1,4 +1,4 @@
-(ns dao.nao.wgpu.web-ui
+(ns dao.postgraphics.web-ui
   "OD-5A live browser WebGPU UI host bridging:
      :dao.star/ui snapshot
        -> yang.gui.stage1/expand & resolve-theme

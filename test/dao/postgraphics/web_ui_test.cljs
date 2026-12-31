@@ -1,13 +1,13 @@
-(ns dao.nao.wgpu.web-ui-test
+(ns dao.postgraphics.web-ui-test
   "Comprehensive CLJS/Node coverage for the OD-5A browser WebGPU UI host
-   (`dao.nao.wgpu.web-ui`): the pure host state machine (vertical pipeline,
+   (`dao.postgraphics.web-ui`): the pure host state machine (vertical pipeline,
    OD-4 on-demand/cadence scheduling, OD-3A bounded terminal-local ephemeral
    state vs committed :dao.star/input, DPI/resize recompilation) and the thin
    `mount-web-ui!`/`unmount-web-ui!` browser adapter driving an injected mock
    WebGPU backend — no real GPU or browser DOM anywhere."
   (:require [cljs.test :refer [deftest is testing]]
             [dao.nao.wgpu.command :as command]
-            [dao.nao.wgpu.web-ui :as ui]
+            [dao.postgraphics.web-ui :as ui]
             [dao.postgraphics.geometry :as geometry]
             [dao.star.ui :as star-ui]
             [dao.stream :as stream]))
