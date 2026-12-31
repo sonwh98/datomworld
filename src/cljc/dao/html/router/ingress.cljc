@@ -1,12 +1,12 @@
-(ns yang.html.router.ingress
+(ns dao.html.router.ingress
   "Pure Mode 1 complete-history lineage/occurrence indexing & ingress routing
-   for `yang.html.router` (`yang.html.md` §4.2/§4.3): `:dao.star/*` fact
+   for `dao.html.router` (`yang.html.md` §4.2/§4.3): `:dao.star/*` fact
    constructors, verbatim `dao.star.facts` index folding, token resolution,
    HTTP path classification, and router forward-outcome recording.
 
    Pure, portable `.cljc` (CLJ, CLJS, CLJD, Jolt) middle namespace:
-   `yang.html.router -> yang.html.router.ingress -> yang.html.router.request`;
-   requires nothing from `yang.html.router`.
+   `dao.html.router -> dao.html.router.ingress -> dao.html.router.request`;
+   requires nothing from `dao.html.router`.
    - Zero `atom`, `volatile!`, `array-map`, callbacks, or blocking socket I/O.
    - Total functions: malformed or forged inputs return deterministic
      classifications and never throw.
@@ -21,7 +21,7 @@
    shared `empty-facts-index` value; `non-empty-str?` stays private."
   (:require [clojure.string :as str]
             [yang.html.wire :as wire]
-            [yang.html.router.request :as request]))
+            [dao.html.router.request :as request]))
 
 
 ;; =============================================================================

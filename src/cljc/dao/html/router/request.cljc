@@ -1,10 +1,10 @@
-(ns yang.html.router.request
-  "Pure request primitives for `yang.html.router` (`html-2`): portable RFC 8259
+(ns dao.html.router.request
+  "Pure request primitives for `dao.html.router` (`html-2`): portable RFC 8259
    JSON & pre-validated safe EDN readers, strict typed target decoding,
    `dao.stream.http` request-map normalization, and signal/body byte bounds.
 
    Pure, portable `.cljc` (CLJ, CLJS, CLJD, Jolt) leaf namespace: requires
-   nothing from `yang.html.router` or `yang.html.router.ingress`.
+   nothing from `dao.html.router` or `dao.html.router.ingress`.
    - Zero `atom`, `volatile!`, `array-map`, callbacks, or blocking socket I/O.
    - Zero dependency on `dao.postgraphics`, `yang.postgraphics.*`,
      `dao.nao.wgpu`, or HTTP socket/wire libraries.
@@ -36,7 +36,7 @@
 
 (def default-max-body-bytes
   "Shared default cap (`65536` bytes) for request-body / query-signal size.
-   Referenced from `yang.html.router` (`router -> request`)."
+   Referenced from `dao.html.router` (`router -> request`)."
   65536)
 
 
@@ -327,10 +327,10 @@
   ([s max-bytes]
    (cond
      (not (string? s))
-     {:ok? false :code :yang.html.router/malformed-json}
+     {:ok? false :code :dao.html.router/malformed-json}
 
      (> (utf8-byte-length s) max-bytes)
-     {:ok? false :code :yang.html.router/payload-too-large}
+     {:ok? false :code :dao.html.router/payload-too-large}
 
      :else
      (let [cps (host-text/code-points s)
@@ -340,8 +340,8 @@
          (let [end (skip-ws cps n next)]
            (if (= end n)
              {:ok? true :value value}
-             {:ok? false :code :yang.html.router/malformed-json}))
-         {:ok? false :code :yang.html.router/malformed-json})))))
+             {:ok? false :code :dao.html.router/malformed-json}))
+         {:ok? false :code :dao.html.router/malformed-json})))))
 
 
 ;; --- Pre-Read EDN Structural Validator (Nesting Cap, Zero Reader Macros, Exact Single-Form EOF) ---
@@ -458,13 +458,13 @@
   [s max-bytes max-depth require-map?]
   (cond
     (not (string? s))
-    {:ok? false :code :yang.html.router/malformed-edn}
+    {:ok? false :code :dao.html.router/malformed-edn}
 
     (> (utf8-byte-length s) max-bytes)
-    {:ok? false :code :yang.html.router/payload-too-large}
+    {:ok? false :code :dao.html.router/payload-too-large}
 
     (contains-disallowed-body-control? s)
-    {:ok? false :code :yang.html.router/control-char-injection}
+    {:ok? false :code :dao.html.router/control-char-injection}
 
     :else
     (let [cps (host-text/code-points s)
@@ -472,18 +472,18 @@
           start (skip-edn-ws-and-comments cps n 0)]
       (cond
         (>= start n)
-        {:ok? false :code :yang.html.router/malformed-edn}
+        {:ok? false :code :dao.html.router/malformed-edn}
 
         (and require-map? (not= 0x7B (nth cps start)))
-        {:ok? false :code :yang.html.router/malformed-edn}
+        {:ok? false :code :dao.html.router/malformed-edn}
 
         :else
         (if-let [after (scan-edn-form cps n start 0 max-depth)]
           (let [end (skip-edn-ws-and-comments cps n after)]
             (if (= end n)
               {:ok? true}
-              {:ok? false :code :yang.html.router/malformed-edn}))
-          {:ok? false :code :yang.html.router/malformed-edn})))))
+              {:ok? false :code :dao.html.router/malformed-edn}))
+          {:ok? false :code :dao.html.router/malformed-edn})))))
 
 
 (defn parse-edn-map
@@ -494,13 +494,13 @@
   ([s max-bytes]
    (cond
      (not (string? s))
-     {:ok? false :code :yang.html.router/malformed-edn}
+     {:ok? false :code :dao.html.router/malformed-edn}
 
      (> (utf8-byte-length s) max-bytes)
-     {:ok? false :code :yang.html.router/payload-too-large}
+     {:ok? false :code :dao.html.router/payload-too-large}
 
      (contains-disallowed-body-control? s)
-     {:ok? false :code :yang.html.router/control-char-injection}
+     {:ok? false :code :dao.html.router/control-char-injection}
 
      (str/blank? s)
      {:ok? true :value {}}
@@ -515,7 +515,7 @@
                           ::failed))]
            (if (map? parsed)
              {:ok? true :value parsed}
-             {:ok? false :code :yang.html.router/malformed-edn})))))))
+             {:ok? false :code :dao.html.router/malformed-edn})))))))
 
 
 (defn decode-target-id-strict
@@ -631,21 +631,21 @@
               queued (count rest-stack)]
           (cond
             (> depth max-json-depth)
-            {:ok? false :code :yang.html.router/malformed-body}
+            {:ok? false :code :dao.html.router/malformed-body}
 
             (> nodes' max-nodes)
-            {:ok? false :code :yang.html.router/payload-too-large}
+            {:ok? false :code :dao.html.router/payload-too-large}
 
             (string? v)
             (let [bytes' (+ bytes (utf8-byte-length v) 2)]
               (if (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
                 (recur rest-stack nodes' bytes')))
 
             (or (keyword? v) (symbol? v))
             (let [bytes' (+ bytes (utf8-byte-length (str v)) 2)]
               (if (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
                 (recur rest-stack nodes' bytes')))
 
             (map? v)
@@ -655,13 +655,13 @@
                   needed (* 2 c)]
               (cond
                 (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
 
                 (> next-depth max-json-depth)
-                {:ok? false :code :yang.html.router/malformed-body}
+                {:ok? false :code :dao.html.router/malformed-body}
 
                 (> (+ nodes' queued needed) max-nodes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
 
                 :else
                 (recur (reduce (fn [st [k val]]
@@ -679,13 +679,13 @@
                   c (count v)]
               (cond
                 (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
 
                 (> next-depth max-json-depth)
-                {:ok? false :code :yang.html.router/malformed-body}
+                {:ok? false :code :dao.html.router/malformed-body}
 
                 (> (+ nodes' queued c) max-nodes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
 
                 :else
                 (recur (reduce (fn [st item] (conj st [item next-depth]))
@@ -696,12 +696,12 @@
 
             ;; Reject arbitrary/lazy seqs immediately without realizing them!
             (seq? v)
-            {:ok? false :code :yang.html.router/malformed-body}
+            {:ok? false :code :dao.html.router/malformed-body}
 
             :else
             (let [bytes' (+ bytes 4)]
               (if (> bytes' max-bytes)
-                {:ok? false :code :yang.html.router/payload-too-large}
+                {:ok? false :code :dao.html.router/payload-too-large}
                 (recur rest-stack nodes' bytes')))))))))
 
 
@@ -715,19 +715,19 @@
     (string? body)
     (let [sz (utf8-byte-length body)]
       (if (> sz max-bytes)
-        {:ok? false :code :yang.html.router/payload-too-large :size sz :limit max-bytes}
+        {:ok? false :code :dao.html.router/payload-too-large :size sz :limit max-bytes}
         {:ok? true :text body}))
 
     (host-bytes/bytes? body)
     (let [sz (host-bytes/length body)]
       (if (> sz max-bytes)
-        {:ok? false :code :yang.html.router/payload-too-large :size sz :limit max-bytes}
+        {:ok? false :code :dao.html.router/payload-too-large :size sz :limit max-bytes}
         (let [decoded (try
                         (host-text/utf8-decode body)
                         (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) _
                           ::invalid-utf8))]
           (if (= ::invalid-utf8 decoded)
-            {:ok? false :code :yang.html.router/invalid-utf8}
+            {:ok? false :code :dao.html.router/invalid-utf8}
             {:ok? true :text decoded}))))
 
     (map? body)
@@ -737,7 +737,7 @@
         vres))
 
     :else
-    {:ok? false :code :yang.html.router/malformed-body}))
+    {:ok? false :code :dao.html.router/malformed-body}))
 
 
 (defn- parse-query-params
@@ -750,10 +750,10 @@
     {:ok? true :params {}}
 
     (not (string? query))
-    {:ok? false :code :yang.html.router/malformed-request}
+    {:ok? false :code :dao.html.router/malformed-request}
 
     (contains-ascii-control? query)
-    {:ok? false :code :yang.html.router/control-char-injection}
+    {:ok? false :code :dao.html.router/control-char-injection}
 
     :else
     (reduce (fn [acc pair]
@@ -766,10 +766,10 @@
                         dv (if (some? rv) (wire/percent-decode rv) "")]
                     (cond
                       (or (nil? dk) (nil? dv))
-                      {:ok? false :code :yang.html.router/malformed-percent-encoding}
+                      {:ok? false :code :dao.html.router/malformed-percent-encoding}
 
                       (or (contains-ascii-control? dk) (contains-ascii-control? dv))
-                      {:ok? false :code :yang.html.router/control-char-injection}
+                      {:ok? false :code :dao.html.router/control-char-injection}
 
                       :else
                       (assoc-in acc [:params dk] dv))))))
@@ -812,7 +812,7 @@
   ([http-req max-body-bytes]
    (if-let [req (normalize-request http-req)]
      (if (:query-invalid? req)
-       {:ok? false :code :yang.html.router/malformed-request}
+       {:ok? false :code :dao.html.router/malformed-request}
        (let [limit (if (and (integer? max-body-bytes) (pos? max-body-bytes))
                      max-body-bytes
                      default-max-body-bytes)
@@ -828,18 +828,18 @@
                    {:ok? true :signals {}}
 
                    (> (utf8-byte-length raw) limit)
-                   {:ok? false :code :yang.html.router/payload-too-large}
+                   {:ok? false :code :dao.html.router/payload-too-large}
 
                    :else
                    (let [parsed (parse-json raw limit)]
                      (cond
                        (not (and (:ok? parsed) (map? (:value parsed))))
-                       {:ok? false :code (if (= :yang.html.router/payload-too-large (:code parsed))
-                                           :yang.html.router/payload-too-large
-                                           :yang.html.router/malformed-body)}
+                       {:ok? false :code (if (= :dao.html.router/payload-too-large (:code parsed))
+                                           :dao.html.router/payload-too-large
+                                           :dao.html.router/malformed-body)}
 
                        (value-contains-disallowed-control? (:value parsed))
-                       {:ok? false :code :yang.html.router/control-char-injection}
+                       {:ok? false :code :dao.html.router/control-char-injection}
 
                        :else {:ok? true :signals (:value parsed)}))))))
            (let [bres (decode-body-bytes (:body req) limit)]
@@ -848,33 +848,33 @@
                (cond
                  (contains? bres :map)
                  (if (value-contains-disallowed-control? (:map bres))
-                   {:ok? false :code :yang.html.router/control-char-injection}
+                   {:ok? false :code :dao.html.router/control-char-injection}
                    {:ok? true :signals (:map bres)})
 
                  (str/blank? (:text bres))
                  {:ok? true :signals {}}
 
                  (contains-disallowed-body-control? (:text bres))
-                 {:ok? false :code :yang.html.router/control-char-injection}
+                 {:ok? false :code :dao.html.router/control-char-injection}
 
                  (str/starts-with? content-type "application/edn")
                  (let [parsed (parse-edn-map (:text bres) limit)]
                    (cond
                      (not (:ok? parsed)) {:ok? false :code (:code parsed)}
                      (value-contains-disallowed-control? (:value parsed))
-                     {:ok? false :code :yang.html.router/control-char-injection}
+                     {:ok? false :code :dao.html.router/control-char-injection}
                      :else {:ok? true :signals (:value parsed)}))
 
                  :else
                  (let [parsed (parse-json (:text bres) limit)]
                    (cond
                      (not (and (:ok? parsed) (map? (:value parsed))))
-                     {:ok? false :code (if (= :yang.html.router/payload-too-large (:code parsed))
-                                         :yang.html.router/payload-too-large
-                                         :yang.html.router/malformed-body)}
+                     {:ok? false :code (if (= :dao.html.router/payload-too-large (:code parsed))
+                                         :dao.html.router/payload-too-large
+                                         :dao.html.router/malformed-body)}
 
                      (value-contains-disallowed-control? (:value parsed))
-                     {:ok? false :code :yang.html.router/control-char-injection}
+                     {:ok? false :code :dao.html.router/control-char-injection}
 
                      :else {:ok? true :signals (:value parsed)}))))))))
-     {:ok? false :code :yang.html.router/malformed-request})))
+     {:ok? false :code :dao.html.router/malformed-request})))

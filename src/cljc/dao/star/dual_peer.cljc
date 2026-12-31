@@ -13,7 +13,7 @@
             [yang.core.uast :as uast]
             [yang.gui :as gui]
             [yang.gui.stage1 :as stage1]
-            [yang.html.router :as router]
+            [dao.html.router :as router]
             [yang.postgraphics.wgpu :as wgpu]
             [yang.postgraphics.wgpu.draw2d :as draw2d]
             [yang.postgraphics.wgpu.text :as text]

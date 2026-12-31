@@ -1,4 +1,4 @@
-(ns yang.html.router
+(ns dao.html.router
   "Peer View B Datastar SSE Router & `:dao.star/input` Normalizer (`html-2`).
 
    Pure, portable `.cljc` (CLJ, CLJS, CLJD, Jolt) request/state/stream
@@ -19,16 +19,16 @@
 
    Public surface: exactly 16 `defn`s. Request primitives (JSON/EDN readers,
    strict target decoding, HTTP-map normalization, signal/body byte bounds)
-   live in `yang.html.router.request`; Mode 1 `:dao.star/*` fact constructors,
+   live in `dao.html.router.request`; Mode 1 `:dao.star/*` fact constructors,
    complete-history index folding, and ingress routing live in
-   `yang.html.router.ingress` (`router -> ingress -> request`)."
+   `dao.html.router.ingress` (`router -> ingress -> request`)."
   (:require [clojure.string :as str]
             [dao.host.text :as host-text]
             [dao.lease :as lease]
             [yang.html :as html]
             [yang.html.wire :as wire]
-            [yang.html.router.ingress :as ingress]
-            [yang.html.router.request :as request]))
+            [dao.html.router.ingress :as ingress]
+            [dao.html.router.request :as request]))
 
 
 ;; =============================================================================
@@ -135,7 +135,7 @@
 
 (def adapter-script-source
   "Self-contained, CSP-strict (`script-src 'self'`, zero `eval` / `Function`)
-   ES module browser adapter for Peer View B (`yang.html` + `yang.html.router`).
+   ES module browser adapter for Peer View B (`yang.html` + `dao.html.router`).
 
    Handles:
    - Datastar SSE consumption (`datastar-patch-elements` multiline framing +
@@ -157,7 +157,7 @@
    - Stale `409` `text/event-stream` reprojection application on POST exchanges."
   (str/join
     "\n"
-    ["// yang.html.router CSP-strict browser adapter (zero eval / zero Function)"
+    ["// dao.html.router CSP-strict browser adapter (zero eval / zero Function)"
      "export const state = {"
      "  signals: {},"
      "  pendingFocusClear: false,"
@@ -735,7 +735,7 @@
 
 
 ;; =============================================================================
-;; Datastar Signal Decoding (`yang.html.md` §3.2) via `yang.html.router.request`
+;; Datastar Signal Decoding (`yang.html.md` §3.2) via `dao.html.router.request`
 ;; =============================================================================
 
 (defn decode-signals
@@ -1136,7 +1136,7 @@
 (defn- make-canonical-holder
   [{:keys [self grantor resolver units renewal-interval subject proposal]}]
   (let [g (if (some? grantor) grantor :dao.star/grantor)
-        s (if (some? self) self :yang.html/router)
+        s (if (some? self) self :dao.html/router)
         u (or units lease/default-units)
         ri (if (lease/duration? renewal-interval) renewal-interval default-renewal-interval)
         r (if (fn? resolver) resolver (default-lease-resolver g))]
@@ -1164,7 +1164,7 @@
 ;; =============================================================================
 
 (defn init-session
-  "Initialize an immutable `yang.html.router` session value.
+  "Initialize an immutable `dao.html.router` session value.
    Options (all optional):
    - `:lineage` / `:dao.star/lineage`   string lineage id (default \"lineage-0\")
    - `:mount-path`                      HTML document root path (default \"/\")
@@ -1198,7 +1198,7 @@
          require-lease? (if (contains? o :require-lease?)
                           (boolean (:require-lease? o))
                           lease-configured?)
-         holder-cfg {:self (or (:self lcfg) (:holder o) :yang.html/router)
+         holder-cfg {:self (or (:self lcfg) (:holder o) :dao.html/router)
                      :grantor (or (:grantor lcfg) (:grantor o) :dao.star/grantor)
                      :resolver (or (:resolver lcfg) (:resolver o))
                      :units (or (:units lcfg) (:units o) lease/default-units)
@@ -1627,10 +1627,10 @@
   [selector]
   (cond
     (nil? selector) {:ok? true :selector nil}
-    (not (string? selector)) {:ok? false :code :yang.html.router/sse-header-injection}
+    (not (string? selector)) {:ok? false :code :dao.html.router/sse-header-injection}
     (str/blank? selector) {:ok? true :selector nil}
     (request/contains-ascii-control? selector)
-    {:ok? false :code :yang.html.router/sse-header-injection}
+    {:ok? false :code :dao.html.router/sse-header-injection}
     :else {:ok? true :selector selector}))
 
 
@@ -1951,7 +1951,7 @@
                    (assoc :facts-index next-idx)
                    (update :diagnostics conj
                            {:severity :warning
-                            :code :yang.html.router/late-renewal-ignored
+                            :code :dao.html.router/late-renewal-ignored
                             :lease (:dao.lease/lease event)}))
                (let [new-holder (lease/observe-grant (:holder lease-st) source event reading)]
                  (-> session
@@ -2063,7 +2063,7 @@
     (-> session
         (update :sse-exchanges dissoc exchange)
         (update :diagnostics conj {:severity :warning
-                                   :code :yang.html.router/egress-append-failed
+                                   :code :dao.html.router/egress-append-failed
                                    :http/exchange exchange
                                    :outcome append-outcome}))))
 
@@ -2110,7 +2110,7 @@
       (assoc :sse-exchanges {}
              :pending-exchange-grants {})
       (assoc-in [:lease :gapped?] true)
-      (update :diagnostics conj {:severity :warning :code :yang.html.router/stream-gap})))
+      (update :diagnostics conj {:severity :warning :code :dao.html.router/stream-gap})))
 
 
 (defn- mark-occurrence-consumed
@@ -2139,10 +2139,10 @@
           (not (non-empty-str? new-lineage))
           (request/contains-ascii-control? new-occ)
           (request/contains-ascii-control? new-lineage))
-      {:ok? false :code :yang.html.router/invalid-occurrence}
+      {:ok? false :code :dao.html.router/invalid-occurrence}
 
       (contains? (get-in session [:facts-index :ended]) new-lineage)
-      {:ok? false :code :yang.html.router/lineage-ended}
+      {:ok? false :code :dao.html.router/lineage-ended}
 
       :else
       (let [first-occ? (nil? prev-occ)
@@ -2165,7 +2165,7 @@
                              (= prev-occ (get-in next-idx [:current new-lineage])))]
         (if-not fold-accepted?
           {:ok? false
-           :code :yang.html.router/fact-fold-rejected
+           :code :dao.html.router/fact-fold-rejected
            :occurrence new-occ
            :predecessor prev-occ
            :lineage new-lineage}
@@ -2183,7 +2183,7 @@
 (defn stage-ui-snapshot
   "Stage a new UI snapshot for fenced append-before-publish Mode 1 commitment.
    - Refuses to stage a second snapshot while an append is already outstanding
-     (`:yang.html.router/append-already-pending`, never overwriting `:unpublished`).
+     (`:dao.html.router/append-already-pending`, never overwriting `:unpublished`).
    - Checks canonical lease authority and fact-fold admissibility BEFORE
      rendering or broadcasting anything.
    - Assigns an immutable `:append-id` (`[seq lineage occurrence]`) that the
@@ -2199,7 +2199,7 @@
        (some? (:unpublished session))
        (let [existing (:unpublished session)
              diag {:severity :error
-                   :code :yang.html.router/append-already-pending
+                   :code :dao.html.router/append-already-pending
                    :pending-append-id (:append-id existing)
                    :pending-occurrence (:new-occ existing)}]
          {:ok? false
@@ -2214,8 +2214,8 @@
        (not (lease-holding? session reading))
        (let [diag {:severity :warning
                    :code (if (or (:ended? session) (get-in session [:lease :retired?]) (get-in session [:lease :lapsed?]))
-                           :yang.html.router/lineage-ended
-                           :yang.html.router/lease-not-granted)
+                           :dao.html.router/lineage-ended
+                           :dao.html.router/lease-not-granted)
                    :lineage (:lineage session)}]
          {:ok? false
           :published? false
@@ -2335,8 +2335,8 @@
        (let [unqualified? (and (map? append-outcome)
                                (not (contains? append-outcome :append-id)))
              code (if unqualified?
-                    :yang.html.router/unqualified-fact-ack
-                    :yang.html.router/mismatched-fact-ack)
+                    :dao.html.router/unqualified-fact-ack
+                    :dao.html.router/mismatched-fact-ack)
              diag {:severity :error
                    :code code
                    :expected-append-id (:append-id staged)
@@ -2356,7 +2356,7 @@
        ;; Refuse conflicting ack-time occurrence/lineage override attempts
        (ack-opts-conflict? staged ack-opts)
        (let [diag {:severity :error
-                   :code :yang.html.router/mismatched-fact-ack
+                   :code :dao.html.router/mismatched-fact-ack
                    :expected-occurrence (:new-occ staged)
                    :expected-lineage (:new-lineage staged)
                    :opts (select-keys ack-opts [:occurrence :dao.star/occurrence :lineage])}]
@@ -2374,7 +2374,7 @@
 
        (not= :dao.stream/ok (:dao.stream/outcome append-outcome))
        (let [diag {:severity :error
-                   :code :yang.html.router/fact-append-failed
+                   :code :dao.html.router/fact-append-failed
                    :append-id (:append-id staged)
                    :outcome append-outcome
                    :occurrence (:new-occ staged)}]
@@ -2394,8 +2394,8 @@
        (not (lease-holding? session reading))
        (let [diag {:severity :warning
                    :code (if (or (:ended? session) (get-in session [:lease :retired?]) (get-in session [:lease :lapsed?]))
-                           :yang.html.router/lineage-ended
-                           :yang.html.router/lease-not-granted)
+                           :dao.html.router/lineage-ended
+                           :dao.html.router/lease-not-granted)
                    :append-id (:append-id staged)
                    :lineage (:new-lineage staged)}]
          {:published? false
@@ -2423,7 +2423,7 @@
                              (= prev-occ (get-in recomputed-idx [:current new-lineage]))))]
          (if-not fold-ok?
            (let [diag {:severity :error
-                       :code :yang.html.router/fact-fold-rejected
+                       :code :dao.html.router/fact-fold-rejected
                        :append-id (:append-id staged)
                        :occurrence new-occ
                        :predecessor prev-occ
@@ -2556,7 +2556,7 @@
                  "x-content-type-options" "nosniff"}
         {:keys [response effects]} (http-response-bundle exchange 409 headers reproj)
         diag {:severity :error
-              :code :yang.html.router/stale-occurrence
+              :code :dao.html.router/stale-occurrence
               :http/status 409
               :occurrence decoded-occ
               :current-occurrence (:occurrence-id session)}]
@@ -2582,7 +2582,7 @@
                  "x-content-type-options" "nosniff"}
         {:keys [response effects]} (http-response-bundle exchange 200 headers sse-body)
         diag {:severity :warning
-              :code :yang.html.router/stale-subscribe
+              :code :dao.html.router/stale-subscribe
               :reason reason}]
     {:session (update session :diagnostics conj diag)
      :response response
@@ -2616,12 +2616,12 @@
            reading (effective-reading session o)]
        (cond
          (not= :get (:method req))
-         (error-reply session exchange 405 :yang.html.router/method-not-allowed
+         (error-reply session exchange 405 :dao.html.router/method-not-allowed
                       {:method (:method req)})
 
          (or (request/contains-ascii-control? (:raw-path req))
              (some (fn [[k v]] (or (contains-crlf-or-null? k) (contains-crlf-or-null? v))) headers))
-         (error-reply session exchange 400 :yang.html.router/control-char-injection
+         (error-reply session exchange 400 :dao.html.router/control-char-injection
                       {:path path})
 
          :else
@@ -2630,7 +2630,7 @@
            (cond
              (or (nil? raw-tok) (nil? decoded-tok) (str/blank? decoded-tok)
                  (request/contains-ascii-control? decoded-tok))
-             (error-reply session exchange 400 :yang.html.router/malformed-url
+             (error-reply session exchange 400 :dao.html.router/malformed-url
                           {:path path})
 
              (not (lease-holding? session reading))
@@ -2716,7 +2716,7 @@
                         :inputs []
                         :input nil
                         :diagnostics (:diagnostics sse-res)})))))))))
-     (error-reply session nil 400 :yang.html.router/malformed-request {}))))
+     (error-reply session nil 400 :dao.html.router/malformed-request {}))))
 
 
 ;; =============================================================================
@@ -2870,16 +2870,16 @@
       ("click" "activate")
       (cond
         (contains? action-targets target-id) {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
       "focus"
       (cond
         (or (contains? active-focus-ids target-id)
             (contains? obs-targets [target-id "focus"]))
         {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
       "blur"
       (cond
@@ -2887,8 +2887,8 @@
             (contains? active-focus-ids target-id)
             (contains? obs-targets [target-id "blur"]))
         {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
       ("tab" "shift-tab")
       (cond
@@ -2897,8 +2897,8 @@
             (contains? action-targets target-id)
             (and (some? active-trap) (= target-id (:node-id active-trap))))
         {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
       ("keyboard" "keydown")
       (cond
@@ -2906,8 +2906,8 @@
             (contains? active-focus-ids target-id)
             (contains? action-targets target-id))
         {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
       ("text-input" "text-commit" "ime-start" "ime-preedit" "ime-end" "ime-cancel")
       (cond
@@ -2916,8 +2916,8 @@
             (contains? obs-targets [target-id "ime-preedit"])
             (contains? obs-targets [target-id "ime-end"]))
         {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
       ("scroll" "wheel")
       (cond
@@ -2925,10 +2925,10 @@
             (contains? obs-targets [target-id "scroll"])
             (contains? obs-targets [target-id "wheel"]))
         {:ok? true}
-        trapped-block? {:ok? false :code :yang.html.router/target-blocked-by-trap}
-        :else {:ok? false :code :yang.html.router/unknown-target})
+        trapped-block? {:ok? false :code :dao.html.router/target-blocked-by-trap}
+        :else {:ok? false :code :dao.html.router/unknown-target})
 
-      {:ok? false :code :yang.html.router/unsupported-observation})))
+      {:ok? false :code :dao.html.router/unsupported-observation})))
 
 
 (defn- normalize-click-focus-blur-obs
@@ -3081,7 +3081,7 @@
                       (keyword (str/lower-case code-raw))
                       :else nil)]
         (if (or (nil? mods) (nil? code-kw))
-          {:ok? false :status 400 :code :yang.html.router/malformed-keyboard-payload}
+          {:ok? false :status 400 :code :dao.html.router/malformed-keyboard-payload}
           (let [active-focus (:focus-id session)]
             (if (not= target-id active-focus)
               (let [diag {:severity :warning
@@ -3142,7 +3142,7 @@
         "ime-start"
         (if closed-comp?
           (let [diag {:severity :warning
-                      :code :yang.html.router/stale-ime-composition
+                      :code :dao.html.router/stale-ime-composition
                       :node-id target-id
                       :composition-id comp-id}]
             {:ok? true
@@ -3189,12 +3189,12 @@
                                  (not= comp-id (:composition-id existing-ime)))]
           (cond
             (not (string? raw-text))
-            {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+            {:ok? false :status 400 :code :dao.html.router/malformed-text-payload}
 
             ;; Reject late updates arriving after cancellation or completion!
             closed-comp?
             (let [diag {:severity :warning
-                        :code :yang.html.router/stale-ime-composition
+                        :code :dao.html.router/stale-ime-composition
                         :node-id target-id
                         :composition-id comp-id}]
               {:ok? true
@@ -3204,7 +3204,7 @@
 
             cid-mismatch?
             (let [diag {:severity :warning
-                        :code :yang.html.router/unmatched-ime-composition
+                        :code :dao.html.router/unmatched-ime-composition
                         :node-id target-id
                         :composition-id comp-id}]
               {:ok? true
@@ -3216,7 +3216,7 @@
             (let [bounded-preedit (truncate-scalars raw-text (:max-preedit-chars session))
                   sel (parse-selection bounded-preedit (payload-get signals "selection" :selection))]
               (if (nil? sel)
-                {:ok? false :status 400 :code :yang.html.router/malformed-text-selection}
+                {:ok? false :status 400 :code :dao.html.router/malformed-text-selection}
                 (let [next-comp (if (map? existing-ime) (or (:comp-seq session) 0) (inc (or (:comp-seq session) 0)))
                       cid (or (:composition-id existing-ime) comp-id (str "comp-" next-comp))
                       eid (or (:edit-id existing-ime) edit-id (str "edit-" next-comp))
@@ -3265,13 +3265,13 @@
                                        (= comp-id (:composition-id active-ime))))]
           (cond
             (not (string? raw-text))
-            {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+            {:ok? false :status 400 :code :dao.html.router/malformed-text-payload}
 
             (not matches-active?)
             (let [diag {:severity :warning
                         :code (if closed-comp?
-                                :yang.html.router/stale-ime-composition
-                                :yang.html.router/unmatched-ime-end)
+                                :dao.html.router/stale-ime-composition
+                                :dao.html.router/unmatched-ime-end)
                         :node-id target-id
                         :composition-id comp-id}]
               {:ok? true
@@ -3361,11 +3361,11 @@
                                   (or (nil? comp-id) (= comp-id (:composition-id last-c))))]
           (cond
             (not (string? raw-text))
-            {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+            {:ok? false :status 400 :code :dao.html.router/malformed-text-payload}
 
             (and composing? closed-comp?)
             (let [diag {:severity :warning
-                        :code :yang.html.router/stale-ime-composition
+                        :code :dao.html.router/stale-ime-composition
                         :node-id target-id
                         :composition-id comp-id}]
               {:ok? true
@@ -3449,7 +3449,7 @@
                                   (= raw-text last-val))]
               (cond
                 (not (string? raw-text))
-                {:ok? false :status 400 :code :yang.html.router/malformed-text-payload}
+                {:ok? false :status 400 :code :dao.html.router/malformed-text-payload}
 
                 duplicate?
                 {:ok? true :session session :inputs [] :diagnostics []}
@@ -3494,7 +3494,7 @@
     (if-not (and (request/finite-number? raw-x) (request/finite-number? raw-y)
                  (>= (double raw-x) 0.0) (>= (double raw-y) 0.0)
                  (request/finite-number? raw-intra) (>= (double raw-intra) 0.0))
-      {:ok? false :status 400 :code :yang.html.router/malformed-scroll-payload}
+      {:ok? false :status 400 :code :dao.html.router/malformed-scroll-payload}
       (let [ox (double raw-x)
             oy (double raw-y)
             anchor-id (decode-optional-target raw-anchor)
@@ -3560,7 +3560,7 @@
                  (contains? allowed-wheel-phases phase)
                  (some? mods)
                  (safe-int? time-us))
-      {:ok? false :status 400 :code :yang.html.router/malformed-wheel-payload}
+      {:ok? false :status 400 :code :dao.html.router/malformed-wheel-payload}
       (let [dirs (wheel-directions dx dy)
             {:keys [matched? node-id target-path]} (select-wheel-target session target-id dirs)]
         (if-not matched?
@@ -3615,7 +3615,7 @@
       "wheel"
       (normalize-wheel-obs session target-id signals next-seq)
 
-      {:ok? false :status 400 :code :yang.html.router/unsupported-observation})))
+      {:ok? false :status 400 :code :dao.html.router/unsupported-observation})))
 
 
 ;; =============================================================================
@@ -3665,7 +3665,7 @@
 
 
 (defn- parse-query-params
-  "Local mirror of `yang.html.router.request`'s private strict RFC 3986
+  "Local mirror of `dao.html.router.request`'s private strict RFC 3986
    query-param parser (control-char & malformed-escape rejection; both
    copies stay private because the request namespace exports exactly its
    9 documented primitives and `handle-action-post` needs the decoded
@@ -3676,10 +3676,10 @@
     {:ok? true :params {}}
 
     (not (string? query))
-    {:ok? false :code :yang.html.router/malformed-request}
+    {:ok? false :code :dao.html.router/malformed-request}
 
     (request/contains-ascii-control? query)
-    {:ok? false :code :yang.html.router/control-char-injection}
+    {:ok? false :code :dao.html.router/control-char-injection}
 
     :else
     (reduce (fn [acc pair]
@@ -3692,10 +3692,10 @@
                         dv (if (some? rv) (wire/percent-decode rv) "")]
                     (cond
                       (or (nil? dk) (nil? dv))
-                      {:ok? false :code :yang.html.router/malformed-percent-encoding}
+                      {:ok? false :code :dao.html.router/malformed-percent-encoding}
 
                       (or (request/contains-ascii-control? dk) (request/contains-ascii-control? dv))
-                      {:ok? false :code :yang.html.router/control-char-injection}
+                      {:ok? false :code :dao.html.router/control-char-injection}
 
                       :else
                       (assoc-in acc [:params dk] dv))))))
@@ -3717,17 +3717,17 @@
                       (or (:consume-observations session) default-consume-observations))]
     (cond
       (not= :post (:method req))
-      (error-reply session exchange 405 :yang.html.router/method-not-allowed
+      (error-reply session exchange 405 :dao.html.router/method-not-allowed
                    {:method (:method req)})
 
       (and (some? query) (not (string? query)))
-      (error-reply session exchange 400 :yang.html.router/malformed-request
+      (error-reply session exchange 400 :dao.html.router/malformed-request
                    {:query query})
 
       (or (request/contains-ascii-control? (:raw-path req))
           (request/contains-ascii-control? query)
           (some (fn [[k v]] (or (contains-crlf-or-null? k) (contains-crlf-or-null? v))) headers))
-      (error-reply session exchange 400 :yang.html.router/control-char-injection
+      (error-reply session exchange 400 :dao.html.router/control-char-injection
                    {:path path})
 
       ;; Strict Origin check: when `:origin` is configured, Origin MUST be present AND match!
@@ -3736,13 +3736,13 @@
              (or (nil? req-origin)
                  (str/blank? req-origin)
                  (not= (:origin session) req-origin))))
-      (error-reply session exchange 403 :yang.html.router/csrf-origin-mismatch
+      (error-reply session exchange 403 :dao.html.router/csrf-origin-mismatch
                    {:origin (get headers "origin")})
 
       (and (some? (:csrf-token session))
            (let [tok (or (get headers "x-dao-csrf") (get headers "x-csrf-token"))]
              (not= (:csrf-token session) tok)))
-      (error-reply session exchange 403 :yang.html.router/csrf-token-mismatch {})
+      (error-reply session exchange 403 :dao.html.router/csrf-token-mismatch {})
 
       :else
       (let [[_ raw-occ] (re-matches #"/k/([^/]+)" (str path))
@@ -3751,7 +3751,7 @@
         (cond
           (or (nil? raw-occ) (nil? decoded-occ) (str/blank? decoded-occ)
               (request/contains-ascii-control? decoded-occ))
-          (error-reply session exchange 400 :yang.html.router/malformed-url
+          (error-reply session exchange 400 :dao.html.router/malformed-url
                        {:path path})
 
           (not (:ok? qres))
@@ -3770,7 +3770,7 @@
                                   (contains? consume-set obs-kind))]
             (cond
               (or (nil? raw-action) (nil? target-id))
-              (error-reply session exchange 400 :yang.html.router/malformed-action-target
+              (error-reply session exchange 400 :dao.html.router/malformed-action-target
                            {:action raw-action})
 
               :else
@@ -3790,12 +3790,12 @@
                       (not (lease-holding? session reading))
                       (error-reply session exchange 409
                                    (if (or (:ended? session) (get-in session [:lease :retired?]) (get-in session [:lease :lapsed?]))
-                                     :yang.html.router/lineage-ended
-                                     :yang.html.router/lease-not-granted)
+                                     :dao.html.router/lineage-ended
+                                     :dao.html.router/lease-not-granted)
                                    {:occurrence decoded-occ})
 
                       (nil? current-occ)
-                      (error-reply session exchange 409 :yang.html.router/no-active-occurrence
+                      (error-reply session exchange 409 :dao.html.router/no-active-occurrence
                                    {:occurrence decoded-occ})
 
                       ;; Serialized consumption recheck: already-consumed occurrence -> 409 + SSE reprojection on input exchange!
@@ -3803,7 +3803,7 @@
                       (stale-reprojection-reply session exchange decoded-occ)
 
                       (not current-by-facts?)
-                      (assoc (error-reply session exchange 409 :yang.html.router/unknown-occurrence
+                      (assoc (error-reply session exchange 409 :dao.html.router/unknown-occurrence
                                           {:occurrence decoded-occ
                                            :current-occurrence current-occ})
                              :classification classified)
@@ -3861,7 +3861,7 @@
   ([session http-req] (handle-request session http-req {}))
   ([session http-req opts]
    (if-not (map? http-req)
-     (error-reply session nil 400 :yang.html.router/malformed-request {})
+     (error-reply session nil 400 :dao.html.router/malformed-request {})
      (if (contains? #{:http/ended :http/closed} (:http/event http-req))
        (handle-terminal-event session http-req)
        (let [o (if (map? opts) opts {})
@@ -3878,18 +3878,18 @@
            (or (nil? method)
                (not (string? path))
                (and (some? query) (not (string? query))))
-           (error-reply session exchange 400 :yang.html.router/malformed-request {})
+           (error-reply session exchange 400 :dao.html.router/malformed-request {})
 
            (or (request/contains-ascii-control? (:raw-path req))
                (request/contains-ascii-control? query)
                (some (fn [[k v]] (or (contains-crlf-or-null? k) (contains-crlf-or-null? v))) headers))
-           (error-reply session exchange 400 :yang.html.router/control-char-injection
+           (error-reply session exchange 400 :dao.html.router/control-char-injection
                         {:path path})
 
            ;; Served CSP-strict browser adapter asset
            (= adapter-url path)
            (if-not (contains? #{:get :head} method)
-             (error-reply session exchange 405 :yang.html.router/method-not-allowed
+             (error-reply session exchange 405 :dao.html.router/method-not-allowed
                           {:method method})
              (let [resp-headers {"content-type" "application/javascript; charset=utf-8"
                                  "cache-control" "no-store"
@@ -3907,15 +3907,15 @@
            (= mount-path path)
            (cond
              (not (contains? #{:get :head} method))
-             (error-reply session exchange 405 :yang.html.router/method-not-allowed
+             (error-reply session exchange 405 :dao.html.router/method-not-allowed
                           {:method method})
 
              (and (get-in session [:lease :require-lease?])
                   (not (lease-holding? session reading)))
              (error-reply session exchange 409
                           (if (or (:ended? session) (get-in session [:lease :retired?]) (get-in session [:lease :lapsed?]))
-                            :yang.html.router/lineage-ended
-                            :yang.html.router/lease-not-granted)
+                            :dao.html.router/lineage-ended
+                            :dao.html.router/lease-not-granted)
                           {:path path})
 
              :else
@@ -3943,4 +3943,4 @@
            (handle-action-post session req o)
 
            :else
-           (error-reply session exchange 404 :yang.html.router/not-found {:path path})))))))
+           (error-reply session exchange 404 :dao.html.router/not-found {:path path})))))))

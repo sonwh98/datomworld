@@ -1,12 +1,12 @@
-(ns yang.html.router-test
+(ns dao.html.router-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dao.lease :as lease]
             [yang.html :as html]
             [yang.html.wire :as wire]
-            [yang.html.router :as router]
-            [yang.html.router.ingress :as ingress]
-            [yang.html.router.request :as request]
+            [dao.html.router :as router]
+            [dao.html.router.ingress :as ingress]
+            [dao.html.router.request :as request]
             #?@(:cljd []
                 :jolt []
                 :cljs []
@@ -154,9 +154,9 @@
        :jolt nil
        :cljs nil
        :clj
-       (let [srcs {"router" (slurp "src/cljc/yang/html/router.cljc")
-                   "request" (slurp "src/cljc/yang/html/router/request.cljc")
-                   "ingress" (slurp "src/cljc/yang/html/router/ingress.cljc")}
+       (let [srcs {"router" (slurp "src/cljc/dao/html/router.cljc")
+                   "request" (slurp "src/cljc/dao/html/router/request.cljc")
+                   "ingress" (slurp "src/cljc/dao/html/router/ingress.cljc")}
              pick-branch (fn [cond-form feature]
                            ;; FIRST matching branch in SOURCE order (Clojure
                            ;; reader semantics) — an earlier :default is never
@@ -239,9 +239,9 @@
                                                        (binding [*read-eval* false]
                                                          (read-string {:read-cond :preserve}
                                                                       (str "[" src "]"))))]))]))
-             ns-syms {"router" 'yang.html.router
-                      "request" 'yang.html.router.request
-                      "ingress" 'yang.html.router.ingress}
+             ns-syms {"router" 'dao.html.router
+                      "request" 'dao.html.router.request
+                      "ingress" 'dao.html.router.ingress}
              ;; Expand EVERY :require spec shape to its lib names: bare symbols,
              ;; `[lib :as alias ...]` vectors, and prefix lists in both list and
              ;; vector form (`(prefix s1 s2)` / `[prefix [s2 :as x]]`, keyed by
@@ -337,16 +337,16 @@
                               (set (map str (keys (ns-publics (get ns-syms k))))))
              expected-req {"router" {:cljd #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
                                              "yang.html.wire"
-                                             "yang.html.router.request" "yang.html.router.ingress"}
+                                             "dao.html.router.request" "dao.html.router.ingress"}
                                      :jolt #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
                                              "yang.html.wire"
-                                             "yang.html.router.request" "yang.html.router.ingress"}
+                                             "dao.html.router.request" "dao.html.router.ingress"}
                                      :cljs #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
                                              "yang.html.wire"
-                                             "yang.html.router.request" "yang.html.router.ingress"}
+                                             "dao.html.router.request" "dao.html.router.ingress"}
                                      :clj #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
                                             "yang.html.wire"
-                                            "yang.html.router.request" "yang.html.router.ingress"}}
+                                            "dao.html.router.request" "dao.html.router.ingress"}}
                            "request" {:cljd #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
                                               "clojure.edn"}
                                       :jolt #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
@@ -355,10 +355,10 @@
                                               "cljs.reader"}
                                       :clj #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
                                              "clojure.edn"}}
-                           "ingress" {:cljd #{"clojure.string" "yang.html.wire" "yang.html.router.request"}
-                                      :jolt #{"clojure.string" "yang.html.wire" "yang.html.router.request"}
-                                      :cljs #{"clojure.string" "yang.html.wire" "yang.html.router.request"}
-                                      :clj #{"clojure.string" "yang.html.wire" "yang.html.router.request"}}}
+                           "ingress" {:cljd #{"clojure.string" "yang.html.wire" "dao.html.router.request"}
+                                      :jolt #{"clojure.string" "yang.html.wire" "dao.html.router.request"}
+                                      :cljs #{"clojure.string" "yang.html.wire" "dao.html.router.request"}
+                                      :clj #{"clojure.string" "yang.html.wire" "dao.html.router.request"}}}
              expected-exports
              {"router" #{"decode-signals" "init-session" "render-sse-events" "render-html-document"
                          "observe-tick" "apply-lease-event" "apply-renewal-outcome"
@@ -405,7 +405,7 @@
            (is (= (get expected-exports k) (loaded-publics k))
                (str k ": exact public export set (ns-publics)")))
          ;; zero postgraphics/wgpu/stream-http aliases from any of the three namespaces
-         (doseq [nsym '[yang.html.router yang.html.router.request yang.html.router.ingress]]
+         (doseq [nsym '[dao.html.router dao.html.router.request dao.html.router.ingress]]
            (let [aliases (set (map (comp str ns-name val) (ns-aliases (the-ns nsym))))]
              (is (not-any? #(or (str/starts-with? % "dao.postgraphics")
                                 (str/starts-with? % "yang.postgraphics")
@@ -428,8 +428,8 @@
           (is (empty? (:inputs res)))
           (is (nil? (:input res)))
           (is (= 400 (get-in res [:response :http/status])))))
-      (is (= {:ok? false :code :yang.html.router/malformed-json} (request/parse-json nil)))
-      (is (= {:ok? false :code :yang.html.router/malformed-edn} (request/parse-edn-map nil)))
+      (is (= {:ok? false :code :dao.html.router/malformed-json} (request/parse-json nil)))
+      (is (= {:ok? false :code :dao.html.router/malformed-edn} (request/parse-edn-map nil)))
       (is (= {} (router/decode-signals nil))))))
 
 
@@ -557,27 +557,27 @@
       (is (some? (get-in staged1 [:session :unpublished])))
 
       (is (false? (:ok? overwrite-attempt)))
-      (is (= :yang.html.router/append-already-pending (get-in overwrite-attempt [:diagnostics 0 :code])))
+      (is (= :dao.html.router/append-already-pending (get-in overwrite-attempt [:diagnostics 0 :code])))
       (is (= aid1 (get-in overwrite-attempt [:session :unpublished :append-id])))
 
       (is (false? (:published? unqual-ack)))
-      (is (= :yang.html.router/unqualified-fact-ack (get-in unqual-ack [:diagnostics 0 :code])))
+      (is (= :dao.html.router/unqualified-fact-ack (get-in unqual-ack [:diagnostics 0 :code])))
 
       (is (false? (:published? wrong-ack)))
-      (is (= :yang.html.router/mismatched-fact-ack (get-in wrong-ack [:diagnostics 0 :code])))
+      (is (= :dao.html.router/mismatched-fact-ack (get-in wrong-ack [:diagnostics 0 :code])))
 
       (is (false? (:published? fail-ack)))
-      (is (= :yang.html.router/fact-append-failed (get-in fail-ack [:diagnostics 0 :code])))
+      (is (= :dao.html.router/fact-append-failed (get-in fail-ack [:diagnostics 0 :code])))
 
       (is (true? (:published? ok-ack)))
       (is (= "lin-main" (:occurrence-id s1)))
 
       (is (false? (:published? ack-after-retire)))
-      (is (= :yang.html.router/lineage-ended (get-in ack-after-retire [:diagnostics 0 :code])))
+      (is (= :dao.html.router/lineage-ended (get-in ack-after-retire [:diagnostics 0 :code])))
       (is (= "lin-main" (:occurrence-id (:session ack-after-retire))))
 
       (is (false? (:ok? dup-stage)))
-      (is (= :yang.html.router/fact-fold-rejected (get-in dup-stage [:diagnostics 0 :code])))))
+      (is (= :dao.html.router/fact-fold-rejected (get-in dup-stage [:diagnostics 0 :code])))))
 
   (testing "full typed targets round-trip & consecutive multiline SSE patches over one open subscription"
     (let [s0 (router/init-session {:lineage "lin-main"})
@@ -639,7 +639,7 @@
                                      (keyword "segment" (str "sha256-" (apply str (repeat 64 "a"))))
                                      "cust-1"
                                      {:yin.k/modules {'app nil}})
-          l-grant (lease/grant "lease-r1" {:dao.star/lineage "lin-replay"} :yang.html/router {:ms 30000})
+          l-grant (lease/grant "lease-r1" {:dao.star/lineage "lin-replay"} :dao.html/router {:ms 30000})
           l-lapse (lease/lapsed "lease-r1" :silence)
           all-facts (conj (vec (:facts s2)) exp-f l-grant l-lapse)
           idx-before-lapse (ingress/fold-facts (conj (vec (:facts s2)) exp-f l-grant))
@@ -753,7 +753,7 @@
                    {:source :grantor-1 :reading {:ms 650}})
           s-gapped (router/handle-stream-gap s2)]
       (is (= 409 (get-in doc-before [:response :http/status])))
-      (is (= :yang.html.router/lease-not-granted (get-in doc-before [:diagnostics 0 :code])))
+      (is (= :dao.html.router/lease-not-granted (get-in doc-before [:diagnostics 0 :code])))
       (is (false? (:ok? snap-before)))
       ;; lease-holding? contract via stage-ui-snapshot: staging is REFUSED while
       ;; the lineage lease is not held (foreign / wrong-holder grants ignored)
@@ -765,7 +765,7 @@
                        s-alive
                        (assoc (basic-app-snapshot "occ-admit" 0) :dao.star/lineage "lin-lease"))]
         (is (false? (:ok? refused)))
-        (is (= :yang.html.router/lease-not-granted (get-in refused [:diagnostics 0 :code])))
+        (is (= :dao.html.router/lease-not-granted (get-in refused [:diagnostics 0 :code])))
         (is (true? (:ok? admitted)))
         (is (false? (:published? admitted)))
         (is (some? (:append-id admitted)))
@@ -801,7 +801,7 @@
 
       (is (true? (:ended? s-lapsed)))
       (is (true? (:ended? s-late)))
-      (is (= :yang.html.router/late-renewal-ignored (:code (peek (:diagnostics s-late)))))
+      (is (= :dao.html.router/late-renewal-ignored (:code (peek (:diagnostics s-late)))))
       (is (empty? (:sse-exchanges s-gapped)))
       (is (true? (get-in s-gapped [:lease :gapped?]))))))
 
@@ -924,7 +924,7 @@
                                        {:compositionId "c-2" :editId "e-2"
                                         :text "a😀0123456789b" :value "a😀0123456789b"}))]
       (is (empty? (:inputs r-orphan)))
-      (is (= :yang.html.router/unmatched-ime-end (get-in r-orphan [:diagnostics 0 :code])))
+      (is (= :dao.html.router/unmatched-ime-end (get-in r-orphan [:diagnostics 0 :code])))
 
       ;; Astral emoji scalar selection {:start 2 :length 1} on "a😀b" (3 scalars) accepted!
       (is (= "a😀b" (get-in r-c1-upd [:input :dao.star/input :text])))
@@ -936,10 +936,10 @@
 
       ;; Late update & late end for cancelled c-1 are REJECTED (never resurrect!)
       (is (empty? (:inputs r-late-upd)))
-      (is (= :yang.html.router/stale-ime-composition (get-in r-late-upd [:diagnostics 0 :code])))
+      (is (= :dao.html.router/stale-ime-composition (get-in r-late-upd [:diagnostics 0 :code])))
       (is (nil? (get-in r-late-upd [:session :ephemeral :ime])))
       (is (empty? (:inputs r-late-end)))
-      (is (= :yang.html.router/stale-ime-composition (get-in r-late-end [:diagnostics 0 :code])))
+      (is (= :dao.html.router/stale-ime-composition (get-in r-late-end [:diagnostics 0 :code])))
 
       ;; Preedit clamped to 4 scalars; commit is full 10 chars; follow-up input/change deduplicated!
       (is (= "abcd" (get-in r-c2-upd [:input :dao.star/input :text])))
@@ -1021,19 +1021,19 @@
           r-edn-bell (router/handle-request
                        s1 (make-post "/k/occ-1" act-q edn-bell-char {"content-type" "application/edn"}))]
       (is (= 400 (get-in r-deep [:response :http/status])))
-      (is (= :yang.html.router/malformed-body (get-in r-deep [:diagnostics 0 :code])))
+      (is (= :dao.html.router/malformed-body (get-in r-deep [:diagnostics 0 :code])))
       (is (empty? (:inputs r-deep)))
 
       (is (= 400 (get-in r-big [:response :http/status])))
-      (is (= :yang.html.router/payload-too-large (get-in r-big [:diagnostics 0 :code])))
+      (is (= :dao.html.router/payload-too-large (get-in r-big [:diagnostics 0 :code])))
       (is (empty? (:inputs r-big)))
 
       (is (= 400 (get-in r-edn-null [:response :http/status])))
-      (is (= :yang.html.router/control-char-injection (get-in r-edn-null [:diagnostics 0 :code])))
+      (is (= :dao.html.router/control-char-injection (get-in r-edn-null [:diagnostics 0 :code])))
       (is (empty? (:inputs r-edn-null)))
 
       (is (= 400 (get-in r-edn-bell [:response :http/status])))
-      (is (= :yang.html.router/control-char-injection (get-in r-edn-bell [:diagnostics 0 :code])))
+      (is (= :dao.html.router/control-char-injection (get-in r-edn-bell [:diagnostics 0 :code])))
       (is (empty? (:inputs r-edn-bell)))
 
       ;; Non-string :http/query values return 400 cleanly (never throw in str/split!)
@@ -1043,11 +1043,11 @@
               r-dec (request/decode-signals-strict {:http/method :get :http/path "/s/occ-1" :http/query bad-q})]
           (is (= 400 (get-in r-get [:response :http/status])))
           (is (= 400 (get-in r-post [:response :http/status])))
-          (is (= {:ok? false :code :yang.html.router/malformed-request} r-dec))))))
+          (is (= {:ok? false :code :dao.html.router/malformed-request} r-dec))))))
 
   (testing "pre-read EDN nesting cap, single-form EOF, canonical targets & overflow-safe selection"
     (let [deep-edn (str (apply str (repeat 70 "{:a ")) "1" (apply str (repeat 70 "}")))]
-      (is (= {:ok? false :code :yang.html.router/malformed-edn} (request/parse-edn-map deep-edn)))
+      (is (= {:ok? false :code :dao.html.router/malformed-edn} (request/parse-edn-map deep-edn)))
       (doseq [bad ["{:a 1} {:b 2}"
                    "{:a #uuid \"00000000-0000-0000-0000-000000000000\"}"
                    "{:a #_ignored 1}"
@@ -1066,7 +1066,7 @@
                                      {:text "abc"
                                       :selection {:start 9223372036854775807 :length 1}}))]
       (is (= 400 (get-in r-huge [:response :http/status])))
-      (is (= :yang.html.router/malformed-text-selection (get-in r-huge [:diagnostics 0 :code]))))))
+      (is (= :dao.html.router/malformed-text-selection (get-in r-huge [:diagnostics 0 :code]))))))
 
 
 ;; =============================================================================
@@ -1283,13 +1283,13 @@
           clean-ack (router/ack-fact-append
                       s-staged {:dao.stream/outcome :dao.stream/ok :append-id aid})]
       (is (false? (:published? no-aid)))
-      (is (= :yang.html.router/unqualified-fact-ack (get-in no-aid [:diagnostics 0 :code])))
+      (is (= :dao.html.router/unqualified-fact-ack (get-in no-aid [:diagnostics 0 :code])))
 
       (is (false? (:published? override-attempt)))
-      (is (= :yang.html.router/mismatched-fact-ack (get-in override-attempt [:diagnostics 0 :code])))
+      (is (= :dao.html.router/mismatched-fact-ack (get-in override-attempt [:diagnostics 0 :code])))
 
       (is (false? (:published? ack-expired)))
-      (is (= :yang.html.router/lease-not-granted (get-in ack-expired [:diagnostics 0 :code])))
+      (is (= :dao.html.router/lease-not-granted (get-in ack-expired [:diagnostics 0 :code])))
 
       (is (true? (:published? clean-ack)))
       (is (= "lin-main" (:occurrence-id (:session clean-ack))))
@@ -1420,13 +1420,13 @@
                           :query [:bad]
                           :http/body "{}"})]
       (is (= 400 (get-in r-lazy [:response :http/status])))
-      (is (= :yang.html.router/malformed-body (get-in r-lazy [:diagnostics 0 :code])))
+      (is (= :dao.html.router/malformed-body (get-in r-lazy [:diagnostics 0 :code])))
       (is (empty? (:inputs r-lazy)))
 
       (is (= 400 (get-in r-huge-vec [:response :http/status])))
-      (is (= :yang.html.router/payload-too-large (get-in r-huge-vec [:diagnostics 0 :code])))
+      (is (= :dao.html.router/payload-too-large (get-in r-huge-vec [:diagnostics 0 :code])))
       (is (empty? (:inputs r-huge-vec)))
 
       (is (= 400 (get-in r-masked-post [:response :http/status])))
-      (is (= :yang.html.router/malformed-request (get-in r-masked-post [:diagnostics 0 :code])))
-      (is (= {:ok? false :code :yang.html.router/malformed-request} r-masked-dec)))))
+      (is (= :dao.html.router/malformed-request (get-in r-masked-post [:diagnostics 0 :code])))
+      (is (= {:ok? false :code :dao.html.router/malformed-request} r-masked-dec)))))
