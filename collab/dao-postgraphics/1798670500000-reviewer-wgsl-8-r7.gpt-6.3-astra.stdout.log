@@ -1,0 +1,1227 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-8
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c8f7-b725-7e90-b8e7-9ade2381588c
+--------
+user
+You are conducting the R7 final sign-off review for wgsl-8 (yang.postgraphics.yin-to-uast) in /Users/sto/workspace/datomworld-wgsl-8.
+
+Prior R6 review (collab/dao-postgraphics/1798669500000-reviewer-wgsl-8-r6.gpt-6.3-astra.findings.md) confirmed BOTH R5 fixes passed completely (all malformed :operands, exhaustive 29/812 projection matrix, exact :max-nodes budgets, :u32 literals), and found ONE remaining P1 regression:
+- Entry expression could observe future module bindings when trailing declarations followed it (g(); def g(): return 0.75; def g(): return h(); g(); def h(): return 0.75; x; x = 0.75; heat; heat = 0.75; Clojure (do (g) (defn g [] 0.75))).
+
+The implementer (GLM-5.3) fixed this in src/cljc/yang/postgraphics/yin_to_uast.cljc by lowering the entry expression ONCE right at its declaration-order position in seq-state's :expr arm (using position-specific env, declared output-type, and check-invoked-declared! with position-specific helper state), stashing :entry-expr-result, and reusing it directly in entry assembly. Added r6-entry-expression-declaration-order-test (44 new assertions) in test/yang/postgraphics/yin_to_uast_test.cljc.
+
+Independent 4-runtime + lint verification after this fix:
+- CLJ: 22 tests / 930 assertions, 0F/0E
+- Jolt (Chez Scheme): 22 tests / 930 assertions, 0F/0E
+- CLJS (Node): 21 tests / 897 assertions, 0F/0E, 0 warnings
+- CLJD (Dart): 21/21 All tests passed
+- clj-kondo: 0 errors, 0 warnings
+
+Please independently inspect src/cljc/yang/postgraphics/yin_to_uast.cljc and test/yang/postgraphics/yin_to_uast_test.cljc, verify all R6 counterexamples (and confirm R5 exact-budget & :u32 & malformed :operands stay intact with zero regressions), and end your report with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll check the declaration-order fix against the R6 examples, then rerun the focused tests and inspect the R5 safeguards.
+exec
+/bin/zsh -lc "rg -n '"'^#|reviewer'"' docs/design/datom.world.md | head -90; cat collab/dao-postgraphics/1798669500000-reviewer-wgsl-8-r6.gpt-6.3-astra.findings.md; git status --short | head -40" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 3414ms:
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+# R6 final sign-off — wgsl-8
+
+**Both R5 reproductions are fixed. One P1 declaration-order regression remains.**
+
+## R5 verification
+
+| Requirement | Independent JVM result |
+|---|---|
+| Malformed projection operands — `nil`, `{}`, empty list, effectful list | PASS |
+| Exact `:malformed-ast` diagnostic path | PASS |
+| Missing projection operands refused | PASS |
+| All 29 canonical projection pairs | PASS |
+| All 812 mismatched projection pairs refused | PASS |
+| `heat` with `:max-nodes 1` | PASS |
+| `(+ heat 0.1)` with `:max-nodes 3` | PASS |
+| Insufficient node budgets refused | PASS |
+| Multiple expressions charged exactly once | PASS |
+| `:u32` literals `2147483648` and `4294967295` through both frontends | PASS |
+| `4294967296` refused through both frontends | PASS |
+| Declaration-order preservation | **FAIL** |
+
+## Blocking finding
+
+### P1 — Entry expression can observe future module bindings
+
+[Source lines 2800–2802](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2800) and [2860–2866](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2860)
+
+The declaration-order pass skips the last expression by path. Entry lowering subsequently processes that expression against the **final module environment**, even when declarations follow it.
+
+I independently reproduced the following cases.
+
+**Python — direct forward invocation**
+
+```python
+g()
+def g():
+    return 0.75
+```
+
+**Python — transitive forward invocation**
+
+```python
+def g():
+    return h()
+g()
+def h():
+    return 0.75
+```
+
+**Python — future assignment**
+
+```python
+x
+x = 0.75
+```
+
+**Clojure — direct forward invocation**
+
+```clojure
+(do (g) (defn g [] 0.75))
+```
+
+All four programs were admitted and evaluated to `0.75`. They should refuse with `:unbound-variable` at the offending reference.
+
+The control case confirms the regression is position-dependent. Appending `heat` after the Python forward declaration correctly produces `:unbound-variable`, because `g()` then undergoes declaration-order validation.
+
+I also confirmed that `heat` followed by `heat = 0.75` incorrectly evaluates to `0.75` when the supplied input is `0.25`.
+
+**Required fix:** Lower the entry expression exactly once at its declaration-order position, using the declared output type and the bindings visible there. Apply `check-invoked-declared!` with the position-specific helper state and retain the lowered result for entry assembly. Add direct, transitive, and future-assignment regression tests.
+
+## Verification summary
+
+- Independently inspected the implementation and regression tests.
+- Independently reran JVM tests — **21 tests, 886 assertions, 0 failures, 0 errors**.
+- Independently executed targeted JVM probes and the exhaustive projection matrix.
+- Accepted the supplied Jolt, CLJS, CLJD, and lint results without rerunning them.
+- No source files modified.
+
+The existing suite passes, but the entry-expression exemption reopens the declaration-order correctness issue for expressions preceding trailing declarations.
+
+**VERDICT: CHANGES REQUESTED**git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-sBlIEg3g' (errno=Operation not permitted)
+2026-12-31 05:00:17.146 xcodebuild[47722:62131839]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 05:00:17.446 xcodebuild[47722:62131836] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-Rjk0cntF' (errno=Operation not permitted)
+2026-12-31 05:00:18.240 xcodebuild[47725:62131891]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 05:00:18.421 xcodebuild[47725:62131889] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.prompt.md
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.prompt.md
+?? collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798663600000-graphics-engineer-wgsl-8-cljs-fix.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798664300000-graphics-engineer-wgsl-8-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798664600000-graphics-engineer-wgsl-8-r3.glm-5.3.findings.md
+?? collab/dao-postgraphics/1798664600000-graphics-engineer-wgsl-8-r3.glm-5.3.stdout.log
+?? collab/dao-postgraphics/1798665500000-reviewer-wgsl-8-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798665500000-reviewer-wgsl-8-r3.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798665900000-graphics-engineer-wgsl-8-r4.glm-5.3.findings.md
+?? collab/dao-postgraphics/1798665900000-graphics-engineer-wgsl-8-r4.glm-5.3.stdout.log
+?? collab/dao-postgraphics/1798666800000-reviewer-wgsl-8-r4.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798666800000-reviewer-wgsl-8-r4.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798667500000-reviewer-wgsl-8-r5.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798667500000-reviewer-wgsl-8-r5.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798669500000-reviewer-wgsl-8-r6.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798669500000-reviewer-wgsl-8-r6.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798670500000-reviewer-wgsl-8-r7.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798670500000-reviewer-wgsl-8-r7.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/yin_to_uast.cljc
+?? test/yang/postgraphics/yin_to_uast_test.cljc
+
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; sed -n '120,165p' docs/design/datom.world.md; head -55 "'$t; rg -n '"'deftest|812' "'$t; sed -n '"'2720,2905p' "'$s; rg -n '"'test|paths' deps.edn | head -25; which clj clj-kondo" in /Users/sto/workspace/datomworld-wgsl-8
+ exited 1 in 0ms:
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+(ns yang.postgraphics.yin-to-uast-test
+  "Portable 4-runtime test suite (CLJ, CLJS, CLJD, Jolt) for
+   `yang.postgraphics.yin-to-uast` (docs/design/yang.postgraphics.wgsl.md
+   §5.2, §7.4, §9, §10 wgsl-8):
+
+   - Gate 1: Polyglot equivalence across two pinned frontends (`yang.clojure`
+             and `yang.python.antlr.*`) lowering to IDENTICAL normalized
+             `dao.postgraphics.uast` graphs, IDENTICAL `specialization-key`
+             digests, and BYTE-IDENTICAL WGSL + SHA-256 `content-hash`.
+   - Gate 2: Static refusals (closures, recursion, unbounded loops, host
+             effects, heap allocation, oversized/deeply nested ASTs, invalid
+             specs) with exact non-empty `:node-path` diagnostics.
+   - Gate 3: Unitarity — content-addressed provenance persistence, retrieval
+             of original Yin Universal AST after cache eviction, and
+             independent replay reproducing identical UAST, specialization key,
+             and byte-identical WGSL.
+   - Gate 4: Negative-contract & layer-isolation verification."
+  (:require
+    #?@(:cljd []
+        :clj [[clojure.java.io :as io]
+              [clojure.string :as str]])
+    [clojure.test :refer [deftest is testing]]
+    [dao.jing.mem :as jing-mem]
+    [dao.postgraphics.uast :as uast]
+    [dao.postgraphics.world :as world]
+    [yang.clojure :as yclj]
+    [yang.postgraphics.wgpu.uast :as wgpu-uast]
+    [yang.postgraphics.yin-to-uast :as y2u]
+    [yang.python.antlr.lower :as py-lower]
+    [yang.python.antlr.parser :as py-parser]
+    [yang.wgsl :as wgsl]))
+
+
+;; =============================================================================
+;; Pinned Frontend Descriptors, Helpers & Shared Shader Specs
+;; =============================================================================
+
+(def ^:private clj-frontend
+  {:id :yang.clojure
+   :revision "yang.clojure-v1"})
+
+
+(def ^:private py-frontend
+  {:id :yang.python.antlr
+   :revision py-parser/grammar-id})
+
+
+(def ^:private manifest-v1
+  (keyword "hash" (str "sha256-" (world/digest {:manifest :wgpu-uast-gen-v1}))))
+
+
+(defn- basis-for
+  ([admit-res] (basis-for admit-res {}))
+  ([admit-res overrides]
+   (let [admitted (:admitted admit-res)
+22:    [clojure.test :refer [deftest is testing]]
+294:(deftest gate-1-polyglot-heat-ramp-equivalence-test
+362:(deftest gate-1-polyglot-velvet-helper-and-fold-equivalence-test
+401:(deftest gate-1-polyglot-vec-component-read-sample-smoothstep-test
+448:(deftest gate-2-static-refusal-closures-test
+480:(deftest gate-2-static-refusal-recursion-test
+514:(deftest gate-2-static-refusal-unbounded-loops-test
+539:(deftest gate-2-static-refusal-effects-and-mutation-test
+574:(deftest gate-2-static-refusal-heap-allocation-test
+609:(deftest gate-2-static-refusal-oversized-ast-and-spec-hardening-test
+672:(deftest r2-p1-1-builtin-shadowing-and-recursion-test
+700:(deftest r2-p1-2-python-module-level-assignments-test
+867:(deftest r2-p1-3-canonical-python-wrapper-validation-test
+1033:(deftest r2-p1-4-python-division-semantics-test
+1080:(deftest r2-p1-5-immediate-lambda-lexical-scope-test
+1089:(deftest r2-p1-6-unreachable-python-statements-validated-test
+1118:(deftest r2-p2-7-trailing-nil-preserved-and-refused-test
+1129:(deftest r2-p2-8-provenance-bounded-validation-test
+1154:(deftest r2-p2-9-replay-exact-stage1-and-policy-verification-test
+1180:(deftest r5-expression-entry-single-lowering-test
+1218:(deftest r6-entry-expression-declaration-order-test
+1282:(deftest gate-3-unitarity-retrieval-and-replay-after-cache-eviction-test
+1375:   (deftest gate-4-layer-and-negative-contract-audit-test
+          assign-pos (into {}
+                           (comp (map-indexed vector)
+                                 (filter (fn [[_ item]] (= :assign (:kind item))))
+                                 (map (fn [[i item]] [(:name (:assign item)) i])))
+                           (:ordered parsed))
+          seq-state
+          (reduce (fn [acc [pos item]]
+                    (case (:kind item)
+                      :fn
+                      (let [fdef (:def item)
+                            nm (:source-name fdef)
+                            hkw (qualify-helper-name spec-info nm)]
+                        (if (= hkw entry-kw)
+                          ;; Entry function: record declaration, lower later
+                          ;; against the FINAL module env (shader-invocation time).
+                          (update acc :seen-fns conj nm)
+                          (let [param-reads (volatile! [])
+                                constant-reads (volatile! [])
+                                lctx (-> base-ctx
+                                         (assoc :param-reads param-reads)
+                                         (assoc :constant-reads constant-reads))
+                                res (lower-helper-def lctx spec-info hkw fdef
+                                                      (get-in acc [:env :locals]))]
+                            ;; R3 P1-2: helper bodies are inlined with only their
+                            ;; own params in scope, so a declaration-time read of a
+                            ;; module INPUT (a module-global not yet bound at this
+                            ;; declaration) is structurally inadmissible — refuse
+                            ;; cleanly at the exact read node instead of emitting a
+                            ;; body admission would reject as an opaque
+                            ;; `:unbound-param` (Codex R3 repro (a)).
+                            (when-let [[pkw rpath] (first @param-reads)]
+                              (refuse! :unbound-variable rpath
+                                       (str "Module input '" (name pkw)
+                                            "' is read inside helper '" nm
+                                            "' before any module-level binding for it is declared;"
+                                            " declaration-time helper lowering cannot observe future bindings")
+                                       {:input pkw :function nm}))
+                            (let [rt (infer-uast-type (:body res) base-ctx {:param-types {}})
+                                  acc' (-> acc
+                                           (update :seen-fns conj nm)
+                                           (assoc-in [:helpers hkw] {:params (:params res)
+                                                                     :body (:body res)})
+                                           (assoc-in [:calls hkw] (:invoked res))
+                                           (cond-> (seq @constant-reads)
+                                             (assoc-in [:creads hkw] {:pos pos
+                                                                      :name nm
+                                                                      :reads @constant-reads})))]
+                              (if rt (assoc-in acc' [:ret-types hkw] rt) acc')))))
+
+                      :assign
+                      (let [{:keys [name rhs rhs-path]} (:assign item)
+                            env (:env acc)
+                            invoked (volatile! [])
+                            assign-ctx (assoc base-ctx :invoked-helpers invoked)
+                            v (lower-expr assign-ctx env rhs nil rhs-path)
+                            ;; R3 P1-2: transitive declaration check — every helper
+                            ;; this initializer invokes, directly or through
+                            ;; already-declared helpers, must be declared here.
+                            _ (check-invoked-declared! base-ctx spec-info helper-defs-with-entry
+                                                       entry-kw (:seen-fns acc) (:calls acc)
+                                                       env invoked)]
+                        (assoc-in acc [:env :locals (symbol name)] v))
+
+                      :expr
+                      ;; R4/R5/R6 P1-2: EVERY executable module expression —
+                      ;; including the ENTRY expression — lowers exactly ONCE at
+                      ;; its declaration-order position, against ONLY the
+                      ;; bindings visible there. Non-entry statements validate
+                      ;; for dependency closure (`g()` or `1.0 + g()` before
+                      ;; `def h` refuses); the ENTRY expression lowers with the
+                      ;; declared output type and its result is stashed for
+                      ;; entry assembly (R6: `g(); def g(): ...`, `x; x = 0.75`,
+                      ;; and `heat; heat = 0.75` must not observe future module
+                      ;; bindings — the entry lowers at ITS position, and the
+                      ;; shared node budget charges exactly once with output
+                      ;; literals typing against the output, R5). No-op `nil` /
+                      ;; `:py/None` terminators stay skipped (P2-7 keeps
+                      ;; refusing a trailing `nil` entry expression via the
+                      ;; entry-assembly fallback).
+                      (cond
+                        (or (py-none-literal? (:stmt item))
+                            (nil-literal? (:stmt item)))
+                        acc
+
+                        (and (= :expr entry-mode)
+                             (= (:path item) (second (peek exprs))))
+                        (let [env (:env acc)
+                              out-type (:type (first (:outputs spec-info)))
+                              invoked (volatile! [])
+                              expr-ctx (-> base-ctx
+                                           (assoc :function-return-types (:ret-types acc))
+                                           (assoc :invoked-helpers invoked))
+                              entry-uast (lower-expr expr-ctx env (:stmt item) out-type (:path item))
+                              _ (check-invoked-declared! base-ctx spec-info helper-defs-with-entry
+                                                         entry-kw (:seen-fns acc) (:calls acc)
+                                                         env invoked)]
+                          (assoc acc :entry-expr-result entry-uast))
+
+                        :else
+                        (let [env (:env acc)
+                              invoked (volatile! [])
+                              expr-ctx (assoc base-ctx :invoked-helpers invoked)
+                              _ (lower-expr expr-ctx env (:stmt item) nil (:path item))
+                              _ (check-invoked-declared! base-ctx spec-info helper-defs-with-entry
+                                                         entry-kw (:seen-fns acc) (:calls acc)
+                                                         env invoked)]
+                          acc))))
+                  {:env init-mod-env
+                   :seen-fns #{}
+                   :helpers (:functions spec-info)
+                   :calls {}
+                   :ret-types {}
+                   :creads {}}
+                  (map-indexed vector (:ordered parsed)))
+          mod-env (:env seq-state)
+          module-locals (:locals mod-env)
+          ;; Helper functions were lowered at their declaration positions above;
+          ;; their recorded invoke edges feed direct & mutual recursion detection.
+          lowered-helpers (:helpers seq-state)
+          helper-calls (:calls seq-state)
+          helper-ret-types (:ret-types seq-state)
+          ;; R4 P1-2: conservative stale-capture refusal — a helper's frozen
+          ;; constant read must not be shadowed by any LATER module assignment.
+          _ (doseq [[_ {:keys [pos name reads]}] (:creads seq-state)
+                    [s _ rpath] reads
+                    :let [ap (get assign-pos s)]
+                    :when (and ap (> ap pos))]
+              (refuse! :unbound-variable rpath
+                       (str "Constant '" s "' captured by helper '" name
+                            "' is shadowed by a later module assignment;"
+                            " declaration-time helper lowering cannot observe future bindings")
+                       {:name s :function name}))
+          _ (check-helper-cycles! helper-calls)
+          ;; Lower entry body for declared output(s)
+          out0 (first (:outputs spec-info))
+          _ (when (> (count (:outputs spec-info)) 1)
+              (refuse! :unsupported-multi-output [:spec :outputs]
+                       "Single-expression Yin AST lowering currently expects 1 declared output; pass one output in :outputs"))
+          entry-invoked (volatile! [])
+          entry-ctx (cond-> (assoc base-ctx
+                                   :function-return-types helper-ret-types
+                                   :invoked-helpers entry-invoked)
+                      entry-kw (-> (update :call-stack conj entry-kw)
+                                   (update :call-stack-vec conj entry-kw)))
+          entry-body
+          (case entry-mode
+            :fn
+            (let [eenv (bind-entry-params entry-ctx entry-target module-locals)]
+              (case (:kind entry-target)
+                :clj-fn (lower-expr entry-ctx eenv (:body entry-target) (:type out0) (:body-path entry-target))
+                :py-fn (lower-py-function-body entry-ctx eenv (:body entry-target) (:body-path entry-target) (:type out0))))
+
+            :expr
+            ;; R5/R6 P1-2: the ENTRY expression was already lowered exactly
+            ;; ONCE by the declaration-order pass — at its own position, with
+            ;; the bindings visible there and the declared output type — so
+            ;; reuse the stashed result directly. The fallback only covers a
+            ;; skipped no-op terminator entry (`nil`), which refuses here as
+            ;; before (P2-7).
+            (or (:entry-expr-result seq-state)
+                (let [[last-e last-ep] (peek exprs)]
+                  (lower-expr entry-ctx mod-env last-e (:type out0) last-ep))))
+          ;; Also check for mutual recursion cycles passing through the entry function
+          _ (when entry-kw
+              (check-helper-cycles! (assoc helper-calls entry-kw @entry-invoked)))
+          definition {:dao.postgraphics.model/definition (:id spec-info)
+                      :version uast/version
+                      :stage (:stage spec-info)
+                      :inputs (:inputs spec-info)
+                      :outputs (:outputs spec-info)
+                      :constants (:constants spec-info)
+                      :fields (:fields spec-info)
+                      :textures (:textures spec-info)
+                      :bodies {(:name out0) entry-body}
+                      :functions lowered-helpers}]
+      {:status :ok
+       :definition definition
+       :diagnostics []})))
+
+
+;; =============================================================================
+;; Public Lowering & Local Admission API (§5.2, §7.4)
+;; =============================================================================
+
+(defn source-ast-address
+  "Canonical BLAKE3 content address (`:segment/blake3-<64-hex>`) of a canonical
+23: :paths ["src/clj" "src/cljc" "src/cljs" "src/cljd"
+26: :aliases {:clean {:extra-paths ["src/dev"]
+28:           :profile-btree {:extra-paths ["src/dev"]
+32:           :test {:extra-paths ["test"]
+33:                  :extra-deps {io.github.cognitect-labs/test-runner
+44:                  ;; before it can raise Python's RecursionError, so the same tests
+51:                  ;; clojure.test's printer on shiva (verified green at -Xss64m;
+54:                  :main-opts ["-m" "cognitect.test-runner"]
+55:                  :exec-fn cognitect.test-runner.api/test}
+56:           :nREPL {:extra-paths ["test"]
+60:           :cljs {:extra-paths ["test" "src/dev" "build/antlr/python3/js" "build/antlr/php/js"]
+64:           :dev {:extra-paths ["src/dev"]
+81:           :cljd {:extra-paths ["test"]
+96:           :jolt {:replace-paths ["src/jolt" "src/cljc" "src/clj"]
+98:           :earth-moon-hash {:extra-paths ["tools/earth-moon-mobile"]}
+100:           ;; composed after :jolt (-M:jolt:jolt-test): the oracle tests and
+101:           ;; src/dev (src/dev/jolt_test_runner.clj and its sentinel)
+102:           :jolt-test {:extra-paths ["test" "src/dev"]}
+103:           ;; DIAGNOSTIC only (-M:jolt:jolt-diag:jolt-test): a jolt stand-in
+105:           ;; precede test (src/dev/jolt_diag/dao/jing/cbor_fixtures.cljc);
+106:           ;; jolt puts :extra-paths roots first, in alias order (-Spath)
+107:           :jolt-diag {:extra-paths ["src/dev/jolt_diag"]}
+109:           {:extra-paths ["test" "src/dev"]
+114:           :fmt {:extra-paths ["src/dev"]
+118:           :antlr-gen {:extra-paths ["src/dev"]
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+clj-kondo not found
+
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; sed -n '1180,1276p;950,1032p' "'$t; rg -n '"'clj -M:test|kondo' docs/agents/build-n-test.md | head; rg -n 'check-invoked-declared|projection|:operands.*stmt|entry-mode' "'$s | tail -30' in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+                                     {}))))
+            np (assert-refused-at-node!
+                 ast
+                 (y2u/admit-yin-ast ast simple-f32-spec)
+                 :unsupported-effect
+                 #(= 'clojure.core/println (get-in % [:operator :name])))]
+        (is (= [:root :operands 1 :body :consequent :operands 2] np))))
+
+    (testing "R4 P1-3: forged (assoc {} :value (clojure.core/rand)) projection refuses :unsupported-effect at the exact node-path"
+      (let [ast (yclj/compile '(clj.py/run-main
+                                 (fn [%globals %globals-fn] heat)
+                                 (fn [%ambient-name]
+                                   (if (= %ambient-name "identity")
+                                     (assoc {} :value (clojure.core/rand))
+                                     {}))))
+            np (assert-refused-at-node!
+                 ast
+                 (y2u/admit-yin-ast ast simple-f32-spec)
+                 :unsupported-effect
+                 #(= 'clojure.core/rand (get-in % [:operator :name])))]
+        (is (= [:root :operands 1 :body :consequent :operands 2] np))))
+
+    (testing "R4 P1-3: mismatched alias/target projection (alias \"inc\" targeting (clojure.core/dec)) refuses"
+      (let [ast (yclj/compile '(clj.py/run-main
+                                 (fn [%globals %globals-fn] heat)
+                                 (fn [%ambient-name]
+                                   (if (= %ambient-name "inc")
+                                     (assoc {} :value (clojure.core/dec))
+                                     {}))))
+            np (assert-refused-at-node!
+                 ast
+                 (y2u/admit-yin-ast ast simple-f32-spec)
+                 :unsupported-effect
+                 #(= 'clojure.core/dec (get-in % [:operator :name])))]
+        (is (= [:root :operands 1 :body :consequent :operands 2] np))))
+
+    (testing "R5 P1-1: malformed non-vector :operands on a canonical-looking projection refuse :malformed-ast at the exact node-path"
+      ;; Codex R5: `app-operands` coerced nil/{}/list to [], so a forged
+      ;; projection with non-vector :operands passed as a 0-arg cell accessor
+      ;; and silently discarded embedded effects. Only an explicit empty
+      ;; vector is canonical now.
+      (let [base (yclj/compile '(clj.py/run-main
+                                  (fn [%globals %globals-fn] heat)
+                                  (fn [%ambient-name]
+                                    (if (= %ambient-name "inc")
+                                      (assoc {} :value (clojure.core/inc))
+                                      {}))))
+            forge (fn [ops]
+                    (assoc-in base [:operands 1 :body :consequent :operands 2 :operands] ops))]
+        (doseq [[label ops] [["nil" nil]
+                             ["empty map" {}]
+                             ["effectful list" (list (yclj/compile '(println)))]]]
+          (let [ast (forge ops)
+                np (assert-refused-at-node!
+                     ast
+                     (y2u/admit-yin-ast ast simple-f32-spec)
+                     :malformed-ast
+                     #(= 'clojure.core/inc (get-in % [:operator :name])))]
+            (is (= [:root :operands 1 :body :consequent :operands 2] np)
+                (str "malformed :operands (" label ") must refuse, never coerce to []"))))))
+
+    (testing "R5 P1-1: explicit empty-vector :operands stays canonical; direct malformed applications refuse"
+      (let [base (yclj/compile '(clj.py/run-main
+                                  (fn [%globals %globals-fn] heat)
+                                  (fn [%ambient-name]
+                                    (if (= %ambient-name "inc")
+                                      (assoc {} :value (clojure.core/inc))
+                                      {}))))
+            ok-res (y2u/admit-yin-ast
+                     (assoc-in base [:operands 1 :body :consequent :operands 2 :operands] [])
+                     simple-f32-spec)
+            direct (assoc (yclj/compile '(print heat))
+                          :operands (list (yclj/compile '(println))))
+            np (assert-refused-at-node!
+                 direct
+                 (y2u/admit-yin-ast direct simple-f32-spec)
+                 :malformed-ast
+                 #(= 'print (get-in % [:operator :name]))
+                 false)]
+        (is (= :ok (:status ok-res)))
+        (is (= [:root] np))))))
+
+
+(deftest r5-expression-entry-single-lowering-test
+  (testing "R5 P1-2: expression entry lowers ONCE — exact :max-nodes budgets admit"
+    ;; Codex R5: the declaration-order pass pre-lowered every expression with a
+    ;; nil expected type and entry lowering lowered it again, so `heat` needed
+    ;; 2 nodes and `(+ heat 0.1)` needed 6. Each expression now lowers exactly
+    ;; once (the entry expression at entry lowering with the output type).
+    (let [heat-res (y2u/admit-yin-ast (yclj/compile 'heat)
+                                      (assoc simple-f32-spec :policy {:max-nodes 1}))
+          sum-res (y2u/admit-yin-ast (yclj/compile '(+ heat 0.1))
+                                     (assoc simple-f32-spec :policy {:max-nodes 3}))]
+      (is (= :ok (:status heat-res)) "heat needs exactly 1 node")
+      (is (= {:outputs {:out/val 0.3}}
+             (uast/evaluate (:admitted heat-res) {:params {:sim/heat 0.3}})))
+      (is (= :ok (:status sum-res)) "(+ heat 0.1) needs exactly 3 nodes")))
+
+  (testing "R5 P1-2: entry expression literals type against the declared output (:u32 2147483648)"
+    ;; Codex R5: with a declared :u32 output, the expression `2147483648` was
+    ;; refused as exceeding :i32 bounds because the pre-lowering pass typed it
+    ;; with a nil expected type. The entry expression now lowers once WITH the
+    ;; output type, matching the already-correct def-entry behavior.
+    (let [u32-spec (assoc simple-f32-spec :outputs [{:name :out/val :type :u32}])
+          clj-res (y2u/admit-yin-ast (yclj/compile '2147483648) u32-spec)]
+      (is (= :ok (:status clj-res)) "Clojure expression entry")
+      (is (= {:outputs {:out/val 2147483648}}
+             (uast/evaluate (:admitted clj-res) {:params {:sim/heat 0.0}}))))
+    (when (py-parser/available?)
+      (let [u32-py-spec (-> simple-f32-spec
+                            (assoc :outputs [{:name :out/val :type :u32}])
+                            (assoc :frontend py-frontend))
+            py-res (y2u/admit-yin-ast (py->yin-ast "2147483648\n") u32-py-spec)
+            fn-res (y2u/admit-yin-ast (py->yin-ast "def f():\n    return 2147483648\n")
+                                      u32-py-spec)]
+        (is (= :ok (:status py-res)) "Python expression entry")
+        (is (= {:outputs {:out/val 2147483648}}
+               (uast/evaluate (:admitted py-res) {:params {:sim/heat 0.0}})))
+        (is (= :ok (:status fn-res)) "Python def entry control")))))
+
+
+(deftest r6-entry-expression-declaration-order-test
+  ;; Codex R6: the R5 entry-expression exemption let the entry observe FUTURE
+  ;; module bindings whenever declarations followed it. The entry expression now
+  ;; lowers exactly ONCE at its own declaration-order position (position env +
+  ;; declared output type + transitive dependency validation) and its stashed
+  ;; result feeds entry assembly directly.
+  (testing "R6: Clojure (do (g) (defn g [] 0.75)) refuses at the forward g call node"
+    (let [ast (yclj/compile '(do (g) (defn g [] 0.75)))]
+      (assert-refused-at-node!
+        ast
+        (y2u/admit-yin-ast ast simple-f32-spec)
+        :unbound-variable
+        #(= 'g (get-in % [:operator :name])))))
+
+  (when (py-parser/available?)
+    (let [py-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "R6: Python g(); def g(): return 0.75 refuses at the forward g call node"
+        (let [ast (py->yin-ast "g()\ndef g():\n    return 0.75\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unbound-variable
+            #(and (= 'py/call (get-in % [:operator :name]))
+                  (= "g" (get-in % [:operands 0 :operands 1 :value :py/str]))))))
+
+      (testing "R6: Python def g(): return h(); g(); def h(): return 0.75 refuses at the transitive forward call node"
+        (let [ast (py->yin-ast (str "def g():\n"
+                                    "    return h()\n"
+                                    "g()\n"
+                                    "def h():\n"
+                                    "    return 0.75\n"))]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unbound-variable
+            #(and (= 'py/call (get-in % [:operator :name]))
+                  (= "h" (get-in % [:operands 0 :operands 1 :value :py/str]))))))
+
+      (testing "R6: Python x; x = 0.75 refuses at the future assignment's read node"
+        (let [ast (py->yin-ast "x\nx = 0.75\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unbound-variable
+            #(and (= 'py/global-get (get-in % [:operator :name]))
+                  (= "x" (get-in % [:operands 1 :value :py/str]))))))
+
+      (testing "R6: Python heat; heat = 0.75 evaluates the INPUT at the entry position (0.25, not the future 0.75)"
+        (let [res (y2u/admit-yin-ast (py->yin-ast "heat\nheat = 0.75\n") py-spec)]
+          (is (= :ok (:status res)))
+          (is (= {:outputs {:out/val 0.25}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.25}})))))
+
+      (testing "R6 control: heat = 0.75; heat (binding declared BEFORE the entry) evaluates the module value"
+        (let [res (y2u/admit-yin-ast (py->yin-ast "heat = 0.75\nheat\n") py-spec)]
+          (is (= :ok (:status res)))
+          (is (= {:outputs {:out/val 0.75}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.25}}))))))))
+
+15:bb test:clj          # JVM, fast: skips ^:slow (bare `clj -M:test` runs them too)
+98:antlr/ .clj-kondo/ package*/pubspec*): it runs nothing; run `bb test`,
+354:clj -M:kondo --lint <path>
+1087:1. **Run clj-kondo first**:
+1089:   clj -M:kondo --lint path/to/file.cljs
+1092:2. **If clj-kondo reports a mismatch, write a bracket-tracing script**:
+1101:4. **After brackets balance**, rerun `clj-kondo`, then rebuild with `clj -M:cljs -m shadow.cljs.devtools.cli compile <build>`.
+1130:(defn- canonical-ambient-projection?
+1131:  "True ONLY for the exact canonical ambient projection for `alias` under the
+1132:   pinned `canonical-ambient-projections` mirror of
+1133:   `yang.python.antlr.contract/clojure-projections`: every contract entry is a
+1134:   `:cell-accessor`, emitted by `yang.python.antlr.lower/projection-value` as a
+1142:  (when-let [{:keys [module export kind]} (get canonical-ambient-projections alias)]
+1156:        ;; Non-accessor projections lower as bare variables
+1165:   `{}` or nested `(if (= %ambient-name \"alias\") (assoc {} :value <canonical-projection>) <alt>)`
+1166:   (P1-3). Each branch's alias must have a contract entry AND the projection
+1191:                               (canonical-ambient-projection? alias v))))]
+1205:(defn- noncanonical-ambient-projections
+1208:   `(if (= %ambient-name \"alias\") (assoc {} :value <projection>) <alt>)`) and
+1209:   return the ordered vector of `[offending-projection-node path]` pairs for
+1210:   every projection value that is NOT the contract entry's exact canonical
+1211:   projection for its alias (P1-3, R3/R4). Returns nil when the node does not
+1241:                   (if (canonical-ambient-projection? alias v) acc (conj acc [v v-path]))))
+2516:(defn- check-invoked-declared!
+2575:                ;; R3 P1-3: a resolver-shaped lambda with forged projection values
+2577:                ;; at the projection's EXACT inner node-path, not merely as an
+2579:                forged-projections
+2583:                  (noncanonical-ambient-projections (:body arg) '%ambient-name
+2586:              (if (seq forged-projections)
+2587:                (doseq [[v v-path] forged-projections]
+2643:          [entry-mode entry-target helper-fns]
+2676:          entry-kw (when (= :fn entry-mode)
+2778:                            _ (check-invoked-declared! base-ctx spec-info helper-defs-with-entry
+2804:                        (and (= :expr entry-mode)
+2813:                              _ (check-invoked-declared! base-ctx spec-info helper-defs-with-entry
+2823:                              _ (check-invoked-declared! base-ctx spec-info helper-defs-with-entry
+2865:          (case entry-mode
+
+exec
+/bin/zsh -lc 'clj -M:test -n yang.postgraphics.yin-to-uast-test' in /Users/sto/workspace/datomworld-wgsl-8
+exec
+/bin/zsh -lc 'clj -M:kondo --lint src/cljc/yang/postgraphics/yin_to_uast.cljc test/yang/postgraphics/yin_to_uast_test.cljc' in /Users/sto/workspace/datomworld-wgsl-8
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; sed -n '1138,1157p;2516,2556p;2635,2718p' "'$s; rg '"'def.*clojure-projections|:module' src/cljc/yang/python/antlr/contract.cljc | head; sed -n '170,206p' "'$t; sed -n '"'20,28p' deps.edn" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+   Arbitrary qualified calls (`(clojure.core/println)`, `(clojure.core/rand)`),
+   bare variables, mismatched alias/target pairs, and malformed applications
+   whose `:operands` is not an explicit empty vector are forgeries (P1-3, R4/R5)."
+  [alias v]
+  (when-let [{:keys [module export kind]} (get canonical-ambient-projections alias)]
+    (let [target (symbol (str module) (name export))]
+      (case kind
+        :cell-accessor
+        (and (plain-map? v)
+             (= :application (:type v))
+             (let [op (:operator v)]
+               (and (plain-map? op)
+                    (= :variable (:type op))
+                    (= target (:name op))
+                    ;; R5 P1-1: never coerce non-vector `:operands` to `[]` —
+                    ;; an explicitly empty vector is required.
+                    (vector? (:operands v))
+                    (empty? (:operands v)))))
+        ;; Non-accessor projections lower as bare variables
+        ;; (`(u/v target)`); no current contract entry uses this arm.
+(defn- check-invoked-declared!
+  "R3/R4 P1-2: every helper invoked by executable module code — directly or
+   transitively through already-declared helpers — must be declared at that
+   point in the module; a forward helper reference raises NameError in Python
+   and is refused as `:unbound-variable` at the offending call node. The entry
+   function is not lowered during module evaluation, so module code invoking it
+   validates its body on demand under the bindings visible at that position
+   (call-time semantics)."
+  [base-ctx spec-info helper-defs-with-entry entry-kw seen-fns calls env invoked]
+  (loop [work (seq @invoked)
+         visited #{}]
+    (if-let [[hkw cpath] (first work)]
+      (if (contains? visited hkw)
+        (recur (next work) visited)
+        (let [hdef (get helper-defs-with-entry hkw)]
+          (when (and hdef
+                     (not (contains? seen-fns (:source-name hdef))))
+            (refuse! :unbound-variable cpath
+                     (str "Function '" (:source-name hdef) "' invoked before definition")
+                     {:name (:source-name hdef)}))
+          (let [edges (or (get calls hkw)
+                          (when (and hdef (= hkw entry-kw))
+                            (:invoked (lower-helper-def base-ctx spec-info hkw hdef
+                                                        (:locals env)))))]
+            (recur (concat (next work) edges)
+                   (conj visited hkw)))))
+      nil)))
+
+
+(defn- lower-program
+  [yin-ast spec-info]
+  (let [uast-node-limit (get-in spec-info [:policy :uast-limits :max-nodes] max-uast-output-nodes)
+        name-idx (build-name-index spec-info)
+        init-mod-env {:locals {}
+                      :local-cells #{}
+                      :param-types (into {} (map (fn [inp] [(:name inp) (:type inp)])) (:inputs spec-info))}
+        unwrap (unwrap-run-main yin-ast [:root])]
+    ;; P1-3: Non-canonical `py/run-main` or `clj.py/run-main` — validate every
+    ;; non-canonical operand at its exact `:node-path` so embedded effects refuse
+    ;; cleanly instead of being silently dropped.
+    (when-let [{:keys [op operands path]} (:invalid-run-main unwrap)]
+          ;; Strip trailing `nil` ONLY when it is the `clojure-core-v1` Python module
+          ;; terminator following Python `def`/assignments with zero other expressions.
+          py-module? (and (empty? (remove nil-literal? (map first (:exprs parsed))))
+                          (or (some #(= :py-fn (:kind %)) fns) (seq top-assigns)))
+          exprs (if (and py-module? (= 1 (count (:exprs parsed))) (nil-literal? (ffirst (:exprs parsed))))
+                  []
+                  (:exprs parsed))
+          ;; Determine entry expression vs entry function + helper functions
+          [entry-mode entry-target helper-fns]
+          (cond
+            ;; Case 1: One or more trailing expressions (Clojure expr / `(do (defn helper ...) expr)` / Python top-level script)
+            (seq exprs)
+            [:expr exprs fns]
+
+            ;; Case 2: Only top-level function definitions -> pick `:entry` if specified, else last defined function
+            (seq fns)
+            (if-let [ename (:entry spec-info)]
+              (let [norm-e (normalize-ident ename)
+                    match (first (filter #(= norm-e (normalize-ident (:source-name %))) fns))]
+                (if match
+                  [:fn match (vec (remove #(= (:source-name %) (:source-name match)) fns))]
+                  (refuse! :entry-not-found [:spec :entry]
+                           (str "Entry function '" ename "' not found in Yin AST")
+                           {:entry ename})))
+              [:fn (peek fns) (pop fns)])
+
+            :else
+            (refuse! :empty-program [:root]
+                     "Yin Universal AST contains no shader expression or function definition"))
+          ;; Register helper function names
+          helper-entries (mapv (fn [h]
+                                 (let [hkw (qualify-helper-name spec-info (:source-name h))]
+                                   {:kw hkw :def h}))
+                               helper-fns)
+          helper-by-source (into {}
+                                 (mapcat (fn [{:keys [kw def]}]
+                                           [[(:source-name def) kw]
+                                            [(normalize-ident (:source-name def)) kw]]))
+                                 helper-entries)
+          helper-defs (into {} (map (fn [{:keys [kw def]}] [kw def])) helper-entries)
+          ;; Include self-name of entry function in helper-by-source ONLY for recursion detection!
+          entry-kw (when (= :fn entry-mode)
+                     (qualify-helper-name spec-info (:source-name entry-target)))
+          helper-by-source-with-entry (if entry-kw
+                                        (assoc helper-by-source
+                                               (:source-name entry-target) entry-kw
+                                               (normalize-ident (:source-name entry-target)) entry-kw)
+                                        helper-by-source)
+          helper-defs-with-entry (if entry-kw
+                                   (assoc helper-defs entry-kw entry-target)
+                                   helper-defs)
+          base-ctx (merge name-idx
+                          {:id (:id spec-info)
+                           :stage (:stage spec-info)
+                           :inputs (:inputs spec-info)
+                           :outputs (:outputs spec-info)
+                           :param-map (:param-map spec-info)
+                           :predeclared-functions (:functions spec-info)
+                           :helper-by-source-name helper-by-source-with-entry
+                           :helper-defs helper-defs-with-entry
+                           :function-return-types {}
+                           :call-stack #{}
+                           :call-stack-vec []
+                           :uast-node-limit uast-node-limit
+                           :uast-budget (volatile! uast-node-limit)})
+          ;; P1-2 (R3/R4): Lower every module-level helper def strictly against the
+          ;; module bindings declared UP TO ITS DECLARATION (declaration-time env),
+          ;; never the final module env, so a helper invoked by an earlier module
+          ;; initializer can never observe a future binding (Codex R3 repro (a):
+          ;; `def g(): return heat; x = g(); heat = 0.75` binds the external heat
+          ;; input, not the future module `heat`). Single-assignment is enforced
+          ;; above, so declaration-time is a sound freeze point. The ENTRY function
+          ;; is excluded: it runs at shader-invocation time, after the module has
+          ;; fully executed, so it still lowers against the final module env.
+          ;; A helper's declaration-time read of a DECLARED CONSTANT is admissible
+          ;; only while no later module statement assigns the same name — Python
+          ;; resolves globals at invocation time, so a later assignment would
+          ;; leave the frozen constant read stale (Codex R4: `def g(): return k`
+          ;; before `k = 0.75` must NOT evaluate to the declared constant).
+          ;; Every helper invoked by executable module code (assignment initializers
+          ;; AND standalone expression statements) — directly OR transitively
+          ;; through already-declared helpers — must be declared at that point in
+          ;; the module (Codex R3 repro (b), R4 repro: `g()` before `def h`): a
+          ;; forward helper reference raises NameError in Python and is refused
+    [import 2 :modules/import]
+    [import-fail 1 :modules/import]
+    [import-from 2 :modules/import]
+    [import-module? 1 :modules/import]
+    [import-star 2 :modules/import]
+    [import-sub 4 :modules/import]
+   :modules/import :ambient-only})
+(def clojure-projections
+  (into {"ex_info" {:module 'clj.py :export 'ex-info :kind :cell-accessor}}
+               [alias {:module 'clojure.core :export export :kind :cell-accessor}]))
+              :units :linear-radiance
+              :domain :linear-srgb}]
+   :constants [{:name :paint/idx :type :i32 :value 2}]
+   :fields [{:name :field/lut :type :f32 :length 4}]
+   :textures [{:name :tex/albedo :kind :texture-2d :format :rgba8unorm :components [:vec :f32 4]}]})
+
+
+;; Pinned digests matching `test/yang/postgraphics/wgpu/uast_test.cljc`
+(def ^:private pinned-heat-ramp-linear
+  {:sk-digest "89c14593df40893d48f43a14c47eb47792456e073b8ef6081960a02a9f9af2a9"
+   :content-hash "33537d36b9d90804a9053d75ce7fbccb727be6a542223a6cbb257d4f256e4830"})
+
+
+(def ^:private pinned-heat-ramp-srgb
+  {:sk-digest "db2eaf2ee445a6dc9b47327f23aea1ddc84c154cee207c3849a1f44bd8d3a2b2"
+   :content-hash "893ce56959bc5bb186ba649228e4500b09b62e88450fc0ca41900915e4f255ce"})
+
+
+(def ^:private pinned-velvet
+  {:sk-digest "e3e7f40cb2a2c08d94662c672fcaadf3f16efc75061d33101591e94cedd56870"
+   :content-hash "1e9fb628c4e72e65b9e77e6b55ac61c9f62cfc56234e7913a2ff89f1a8b18b17"})
+
+
+;; Canonical heat-ramp shader in Clojure & Python
+(def ^:private clj-heat-ramp-form
+  '(let [t (clamp heat zero one)]
+     (if (< heat ember)
+       (mix cold ember-color (/ t ember))
+       (mix ember-color peak (/ (- t ember) (- one ember))))))
+
+
+(def ^:private clj-heat-ramp-defn-form
+  '(defn heat-ramp [heat]
+     (let [t (clamp heat zero one)]
+       (if (< heat ember)
+         (mix cold ember-color (/ t ember))
+         (mix ember-color peak (/ (- t ember) (- one ember)))))))
+ :cljd/opts {}
+ ;; build/antlr/python3/classes: the generated Python3 parser, produced by
+ ;; `clj -M:antlr-gen` (antlr/python3/manifest.edn); absent until generated
+ :paths ["src/clj" "src/cljc" "src/cljs" "src/cljd"
+         "build/antlr/python3/classes" "build/antlr/php/classes"
+         "build/antlr/typescript/classes"]
+ :aliases {:clean {:extra-paths ["src/dev"]
+                   :exec-fn clean/clean}
+           :profile-btree {:extra-paths ["src/dev"]
+
+ succeeded in 7460ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+
+Testing yang.postgraphics.yin-to-uast-test
+
+Ran 22 tests containing 930 assertions.
+0 failures, 0 errors.
+
+ succeeded in 7294ms:
+Loading initial Timbre config from: :default
+linting took 1437ms, errors: 0, warnings: 0
+
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; sed -n '248,290p' "'$t; rg -n '"'max-nodes' "'$s | head -20' in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+                (and (map? cur) (contains? cur seg)) (get cur seg)
+                (and (vector? cur) (integer? seg) (<= 0 seg) (< seg (count cur))) (nth cur seg)
+                :else (reduced ::not-found)))
+            yin-ast
+            (rest node-path))))
+
+
+(defn- assert-refused-with-path!
+  ([res expected-reason]
+   (assert-refused-with-path! res expected-reason nil))
+  ([res expected-reason expected-path-prefix]
+   (is (= :refused (:status res)))
+   (is (= expected-reason (:reason res)))
+   (is (seq (:diagnostics res)))
+   (let [d0 (first (:diagnostics res))
+         np (:node-path d0)]
+     (is (= expected-reason (:reason d0)))
+     (is (vector? np))
+     (is (pos? (count np)))
+     (when expected-path-prefix
+       (is (= expected-path-prefix (vec (take (count expected-path-prefix) np)))
+           (str "Expected node-path prefix " expected-path-prefix " but got " np)))
+     np)))
+
+
+(defn- assert-refused-at-node!
+  "Assert refusal with `expected-reason`, resolve `:node-path` directly against
+   `yin-ast`, verify non-trivial depth when `nested?` is true, and check
+   `(node-pred offending-node)` (P3-10)."
+  ([yin-ast res expected-reason node-pred]
+   (assert-refused-at-node! yin-ast res expected-reason node-pred true))
+  ([yin-ast res expected-reason node-pred nested?]
+   (let [np (assert-refused-with-path! res expected-reason [:root])
+         node (resolve-ast-path yin-ast np)]
+     (when nested?
+       (is (> (count np) 1) (str "Expected nested non-trivial node-path, got " np)))
+     (is (not= ::not-found node) (str "Diagnostic path " np " did not resolve in Yin AST"))
+     (is (true? (boolean (node-pred node)))
+         (str "Node at " np " did not match predicate; got: " (pr-str node)))
+     np)))
+
+
+;; =============================================================================
+65:  (:max-nodes uast/policy-limits))
+183:  [x root-path max-depth max-nodes]
+184:  (bounded-walk x 0 root-path max-depth (volatile! max-nodes)))
+2547:  (let [uast-node-limit (get-in spec-info [:policy :uast-limits :max-nodes] max-uast-output-nodes)
+3050:  [payload path max-depth max-nodes]
+3051:  (if-let [err (bounded-check payload path max-depth max-nodes)]
+
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; rg -n 'policy|uast-budget' "'$s | head -28; head -4 src/cljc/yang/python/antlr/contract.cljc' in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+19:   - `policy-digest`         (limits -> :hash/blake3-<64-hex>)
+65:  (:max-nodes uast/policy-limits))
+193:    :functions :param-map :entry :policy})
+196:(def ^:private allowed-policy-keys
+197:  (into #{:max-ast-depth :max-ast-nodes} (keys uast/policy-limits)))
+238:(defn- validate-policy
+239:  "Validate optional `:policy` map. Caller policy may tighten bounds below local
+241:  [policy]
+243:    (nil? policy)
+249:    (not (closed-plain-map? policy allowed-policy-keys))
+250:    (refuse :invalid-policy [:spec :policy]
+253:    (not (every? (fn [[_ v]] (and (integer/exact-integer? v) (<= 1 v))) policy))
+254:    (refuse :invalid-policy [:spec :policy]
+258:    (let [ast-depth (min max-yin-ast-depth (get policy :max-ast-depth max-yin-ast-depth))
+259:          ast-nodes (min max-yin-ast-nodes (get policy :max-ast-nodes max-yin-ast-nodes))
+260:          uast-overrides (select-keys policy (keys uast/policy-limits))
+264:                                          [k (min v (get uast/policy-limits k))]))
+369:      (let [pol-res (validate-policy (:policy spec))]
+470:                   :policy pol-res})))))))))
+680:  (let [b (:uast-budget ctx)]
+713:        b (:uast-budget ctx)]
+2547:  (let [uast-node-limit (get-in spec-info [:policy :uast-limits :max-nodes] max-uast-output-nodes)
+2570:                              :uast-budget (volatile! uast-node-limit)})]
+2699:                           :uast-budget (volatile! uast-node-limit)})
+2912:(defn policy-digest
+2913:  "Canonical BLAKE3 policy digest keyword (`:hash/blake3-<64-hex>`) derived
+2918:                (world/digest {:policy :dao.postgraphics.uast/local-admission-v1
+2934:      (let [{:keys [ast-depth ast-nodes]} (:policy spec-res)]
+(ns yang.python.antlr.contract
+  "The Python grammar's hook ABI and the two versioned entry call shapes.")
+
+
+
+codex
+The JVM suite passed all 930 assertions, and lint was clean. I’ll now run separate probes for the full projection matrix, malformed operands, budget boundaries, and unsigned literals on both frontends.
+exec
+/bin/zsh -lc "clj -Sdeps '{:paths [\"test\" \"src/clj\" \"src/cljc\" \"build/antlr/python3/classes\"]}' -M -e '(require '\\''yang.postgraphics.yin-to-uast-test '\\''yang.python.antlr.contract)
+(in-ns '\\''yang.postgraphics.yin-to-uast-test)
+(assert (py-parser/available?))
+(defn probe [ast spec] (let [r (y2u/admit-yin-ast ast spec)] (if (= :ok (:status r)) (get-in (uast/evaluate (:admitted r) {:params {:sim/heat 0.25}}) [:outputs :out/val]) [(:status r) (:reason r) (get-in r [:diagnostics 0 :node-path])])))
+(defn pyprobe [s] (probe (py->yin-ast (str s \"\\n\")) (assoc simple-f32-spec :frontend py-frontend)))
+(doseq [s [\"g()\\ndef g():\\n    return 0.75\" \"def g():\\n    return h()\\ng()\\ndef h():\\n    return 0.75\" \"x\\nx = 0.75\" \"heat\\nheat = 0.75\" \"heat = 0.75\\nheat\" \"g()\\ndef g():\\n    return 0.75\\nheat\" \"def g():\\n    return h()\\ndef h():\\n    return 0.75\\ng()\"]] (prn s (pyprobe s)))
+(prn (probe (yclj/compile '\\''(do (g) (defn g [] 0.75))) simple-f32-spec))
+(doseq [[f n] [['\\''heat 1] ['\\''(+ heat 0.1) 3] ['\\''(do heat (+ heat 0.1)) 4]] b [(dec n) n]] (prn f b (probe (yclj/compile f) (assoc simple-f32-spec :policy {:max-nodes b}))))
+(doseq [v [2147483648 4294967295 4294967296] [fe ast] [[clj-frontend (yclj/compile v)] [py-frontend (py->yin-ast (str v \"\\n\"))]]] (prn v (:id fe) (probe ast (assoc simple-f32-spec :frontend fe :outputs [{:name :out/val :type :u32}]))))
+(def base (yclj/compile '\\''(clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name \"inc\") (assoc {} :value (clojure.core/inc)) {})))))
+(def path [:operands 1 :body :consequent :operands 2])
+(doseq [ops [nil {} () (list (yclj/compile '\\''(println))) :missing []]] (prn :ops (probe (if (= :missing ops) (update-in base path dissoc :operands) (assoc-in base (conj path :operands) ops)) simple-f32-spec)))
+(def ps yang.python.antlr.contract/clojure-projections)
+(prn (frequencies (for [a (keys ps) [b {:keys [module export]}] ps] [(= a b) (:status (y2u/admit-yin-ast (-> base (assoc-in [:operands 1 :body :test :operands 1 :value] a) (assoc-in (into path [:operator :name]) (symbol (str module) (name export)))) simple-f32-spec))])))
+(prn (keys (get-in base [:operands 1 :body])))'" in /Users/sto/workspace/datomworld-wgsl-8
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; sed -n '1170,1197p;2605,2635p' "'$s' in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+  [node param-sym]
+  (cond
+    (and (plain-map? node) (= :literal (:type node)) (= {} (:value node)))
+    true
+
+    (and (plain-map? node) (= :if (:type node)))
+    (let [t (:test node)
+          c (:consequent node)
+          a (:alternate node)
+          alias (when (and (plain-map? t) (= :application (:type t))
+                           (= '= (app-op-sym t)) (= 2 (count (app-operands t)))
+                           (= param-sym (var-node-name (nth (app-operands t) 0))))
+                  (let [s (nth (app-operands t) 1)]
+                    (when (and (plain-map? s) (= :literal (:type s)) (string? (:value s)))
+                      (:value s))))
+          cons-ok? (and (some? alias)
+                        (plain-map? c) (= :application (:type c))
+                        (= 'assoc (app-op-sym c)) (= 3 (count (app-operands c)))
+                        (let [[m k v] (app-operands c)]
+                          (and (plain-map? m) (= :literal (:type m)) (= {} (:value m))
+                               (plain-map? k) (= :literal (:type k)) (= :value (:value k))
+                               (canonical-ambient-projection? alias v))))]
+      (and (some? alias) cons-ok? (canonical-ambient-resolver-body? a param-sym)))
+
+    :else false))
+
+
+(defn- canonical-ambient-resolver?
+                                   nm (:source-name fdef)]
+                               (when (contains? (:seen-names acc) nm)
+                                 (refuse! :unsupported-effect spath
+                                          (str "Reassignment or redefinition of module-level binding '" nm "' is forbidden in restricted shaders")
+                                          {:name nm}))
+                               (-> acc
+                                   (update :seen-names conj nm)
+                                   (update :ordered conj {:kind :fn :def fdef})
+                                   (update :fns conj fdef)))
+
+                             (some? (extract-py-top-assign stmt spath))
+                             (let [ta (extract-py-top-assign stmt spath)
+                                   nm (:name ta)]
+                               (when (contains? (:seen-names acc) nm)
+                                 (refuse! :unsupported-effect spath
+                                          (str "Reassignment of module-level binding '" nm "' is forbidden in restricted shaders")
+                                          {:name nm}))
+                               (-> acc
+                                   (update :seen-names conj nm)
+                                   (update :ordered conj {:kind :assign :assign ta})
+                                   (update :top-assigns conj ta)))
+
+                             :else
+                             (-> acc
+                                 (update :ordered conj {:kind :expr :stmt stmt :path spath})
+                                 (update :exprs conj [stmt spath]))))
+                         {:seen-names #{} :ordered [] :fns [] :top-assigns [] :exprs []}
+                         stmts)
+          fns (:fns parsed)
+          top-assigns (:top-assigns parsed)
+          ;; Strip trailing `nil` ONLY when it is the `clojure-core-v1` Python module
+
+ succeeded in 9381ms:
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+#object[clojure.lang.Namespace 0x7d1a7bd8 "yang.postgraphics.yin-to-uast-test"]
+#'yang.postgraphics.yin-to-uast-test/probe
+#'yang.postgraphics.yin-to-uast-test/pyprobe
+"g()\ndef g():\n    return 0.75" [:refused :unbound-variable [:root :operands 0 :operands 0]]
+"def g():\n    return h()\ng()\ndef h():\n    return 0.75" [:refused :unbound-variable [:root :operands 0 :operands 0 :operands 0 :operands 2 :operands 4 :body :operands 0 :body :operands 0 :operands 0]]
+"x\nx = 0.75" [:refused :unbound-variable [:root :operands 0 :operands 0]]
+"heat\nheat = 0.75" 0.25
+"heat = 0.75\nheat" 0.75
+"g()\ndef g():\n    return 0.75\nheat" [:refused :unbound-variable [:root :operands 0 :operands 0 :operands 0]]
+"def g():\n    return h()\ndef h():\n    return 0.75\ng()" 0.75
+[:refused :unbound-variable [:root :operands 0]]
+heat 0 [:refused :invalid-policy [:spec :policy]]
+heat 1 0.25
+(+ heat 0.1) 2 [:refused :node-limit-exceeded [:root]]
+(+ heat 0.1) 3 0.35
+(do heat (+ heat 0.1)) 3 [:refused :node-limit-exceeded [:root :operator :body]]
+(do heat (+ heat 0.1)) 4 0.35
+2147483648 :yang.clojure 2147483648
+2147483648 :yang.python.antlr 2147483648
+4294967295 :yang.clojure 4294967295
+4294967295 :yang.python.antlr 4294967295
+4294967296 :yang.clojure [:refused :literal-out-of-range [:root]]
+4294967296 :yang.python.antlr [:refused :literal-out-of-range [:root :operands 0]]
+#'yang.postgraphics.yin-to-uast-test/base
+#'yang.postgraphics.yin-to-uast-test/path
+:ops [:refused :malformed-ast [:root :operands 1 :body :consequent :operands 2]]
+:ops [:refused :malformed-ast [:root :operands 1 :body :consequent :operands 2]]
+:ops [:refused :malformed-ast [:root :operands 1 :body :consequent :operands 2]]
+:ops [:refused :malformed-ast [:root :operands 1 :body :consequent :operands 2]]
+:ops [:refused :unsupported-effect [:root :operands 1 :body :consequent :operands 2]]
+:ops 0.25
+#'yang.postgraphics.yin-to-uast-test/ps
+{[true :ok] 29, [false :refused] 812}
+(:type :test :consequent :alternate :tail?)
+
+codex
+# R7 Final Sign-off — wgsl-8
+
+**No blocking findings. The R6 P1 regression is fixed, and all R5 safeguards remain intact.**
+
+## R6 declaration-order verification
+
+Independently inspected the [implementation](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2804) and [regression tests](test/yang/postgraphics/yin_to_uast_test.cljc#L1218).
+
+The entry expression lowers exactly once against its position-specific environment, with the declared output type and transitive helper validation. Entry assembly reuses the stored result.
+
+| Counterexample | Independent JVM result |
+|---|---|
+| Python direct forward invocation | PASS — `:unbound-variable` |
+| Python transitive forward invocation | PASS — `:unbound-variable` at `h()` |
+| Python future assignment | PASS — `:unbound-variable` |
+| Clojure direct forward invocation | PASS — `:unbound-variable` |
+| `heat` followed by `heat = 0.75` | PASS — evaluates to `0.25` |
+| Assignment preceding `heat` | PASS — evaluates to `0.75` |
+| Both helpers declared before invocation | PASS — evaluates to `0.75` |
+
+## R5 regression verification
+
+| Requirement | Independent JVM result |
+|---|---|
+| Malformed operands — `nil`, `{}`, empty list, effectful list | PASS — exact `:malformed-ast` path |
+| Missing operands | PASS — refused |
+| Canonical projection matrix | PASS — 29/29 admitted |
+| Mismatched projection matrix | PASS — 812/812 refused |
+| Exact node budgets of 1, 3 and 4 | PASS |
+| Insufficient node budgets | PASS — refused |
+| `:u32` values `2147483648` and `4294967295` | PASS — both frontends |
+| `:u32` overflow `4294967296` | PASS — both frontends refused |
+
+## Verification summary
+
+- **CLJ independently rerun** — 22 tests, 930 assertions, zero failures, zero errors.
+- **clj-kondo independently rerun** — zero errors, zero warnings.
+- **Jolt, CLJS and CLJD** — accepted the supplied passing results without independently rerunning them.
+- No source files modified.
+
+All independently executed counterexamples, boundary probes, and regression checks passed. No remaining sign-off blockers identified.
+
+**VERDICT: APPROVED**
+tokens used
+23,842
+# R7 Final Sign-off — wgsl-8
+
+**No blocking findings. The R6 P1 regression is fixed, and all R5 safeguards remain intact.**
+
+## R6 declaration-order verification
+
+Independently inspected the [implementation](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2804) and [regression tests](test/yang/postgraphics/yin_to_uast_test.cljc#L1218).
+
+The entry expression lowers exactly once against its position-specific environment, with the declared output type and transitive helper validation. Entry assembly reuses the stored result.
+
+| Counterexample | Independent JVM result |
+|---|---|
+| Python direct forward invocation | PASS — `:unbound-variable` |
+| Python transitive forward invocation | PASS — `:unbound-variable` at `h()` |
+| Python future assignment | PASS — `:unbound-variable` |
+| Clojure direct forward invocation | PASS — `:unbound-variable` |
+| `heat` followed by `heat = 0.75` | PASS — evaluates to `0.25` |
+| Assignment preceding `heat` | PASS — evaluates to `0.75` |
+| Both helpers declared before invocation | PASS — evaluates to `0.75` |
+
+## R5 regression verification
+
+| Requirement | Independent JVM result |
+|---|---|
+| Malformed operands — `nil`, `{}`, empty list, effectful list | PASS — exact `:malformed-ast` path |
+| Missing operands | PASS — refused |
+| Canonical projection matrix | PASS — 29/29 admitted |
+| Mismatched projection matrix | PASS — 812/812 refused |
+| Exact node budgets of 1, 3 and 4 | PASS |
+| Insufficient node budgets | PASS — refused |
+| `:u32` values `2147483648` and `4294967295` | PASS — both frontends |
+| `:u32` overflow `4294967296` | PASS — both frontends refused |
+
+## Verification summary
+
+- **CLJ independently rerun** — 22 tests, 930 assertions, zero failures, zero errors.
+- **clj-kondo independently rerun** — zero errors, zero warnings.
+- **Jolt, CLJS and CLJD** — accepted the supplied passing results without independently rerunning them.
+- No source files modified.
+
+All independently executed counterexamples, boundary probes, and regression checks passed. No remaining sign-off blockers identified.
+
+**VERDICT: APPROVED**
