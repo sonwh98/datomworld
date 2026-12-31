@@ -333,6 +333,19 @@
    ;; its color and depth :store entries specify attachment store operations.
    "src/cljc/dao/postgraphics/canvas.cljc"
    {["segment" :map] 2}
+   ;; wgsl-4 software eval: the render batch and its computation stage
+   ;; construct per-batch record maps as pure values (no VM store)
+   "src/cljc/yang/postgraphics/surface.cljc"
+   {["render-batch" :map] 1
+    ["compute-render-batch" :map] 1}
+   ;; wgsl-8 yin→uast lowering: the store-put/store-provenance maps mirror
+   ;; VM store effects into the uast representation as pure data
+   "src/cljc/yang/postgraphics/yin_to_uast.cljc"
+   {["store-put" :map] 3
+    ["store-put" "assoc-in"] 1
+    ["store-provenance" "store-put"] 1
+    ["store-provenance" "assoc"] 1
+    ["store-provenance" :map] 1}
    ;; earth-moon batch demo: the presentation record is a pure value map
    ;; (demo track), not a VM store write
    "src/cljc/datomworld/demo/earth_moon_batch_core.cljc"
