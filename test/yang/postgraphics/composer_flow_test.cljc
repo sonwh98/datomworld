@@ -629,12 +629,16 @@
            _ (physics arb 0 [phys-program])
            ;; The registration itself ran one command through the same seam
            registered (count @executed)
+           ;; Busy is a retryable refusal; pace retries so contenders cannot
+           ;; exhaust an iteration budget while the slot holder is descheduled.
            submit! (fn [tick]
-                     (loop [retries 0]
-                       (let [result (physics arb tick [phys-pass])]
-                         (if (and (:retry? result) (< retries 100000))
-                           (recur (inc retries))
-                           [retries result]))))
+                     (let [deadline (+ (System/nanoTime) (* 30 1000000000))]
+                       (loop [retries 0]
+                         (let [result (physics arb tick [phys-pass])]
+                           (if (and (:retry? result) (< (System/nanoTime) deadline))
+                             (do (Thread/sleep 1)
+                                 (recur (inc retries)))
+                             [retries result])))))
            workers (doall (for [lane (range 8)]
                             (future (mapv (fn [j] (submit! (+ 1 (* lane 25) j))) (range 25)))))
            answers (apply concat (mapv #(deref % 60000 ::timeout) workers))]
@@ -2070,7 +2074,7 @@
                                   :generation-events 10
                                   :generation-bytes 2048
                                   :arbiter arb}))
-          {:keys [session selection plan] :as admitted} (display-frame s 1)]
+          {:keys [session selection plan]} (display-frame s 1)]
       (is (= [1 0] (:attempt-id selection)))
       (is (some? plan)
           "mandatory :authored-plan output must not be silently dropped when exceeding byte cap")
