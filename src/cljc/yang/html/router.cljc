@@ -26,6 +26,7 @@
             [dao.host.text :as host-text]
             [dao.lease :as lease]
             [yang.html :as html]
+            [yang.html.wire :as wire]
             [yang.html.router.ingress :as ingress]
             [yang.html.router.request :as request]))
 
@@ -105,7 +106,7 @@
 
 
 (defn- unescape-html
-  "Exact inverse of `yang.html/escape-html` for decoding emitted HTML attributes."
+  "Exact inverse of `yang.html.wire/escape-html` for decoding emitted HTML attributes."
   [s]
   (if (string? s)
     (-> s
@@ -120,7 +121,7 @@
 (defn- safe-signal-key
   "Exact mirror of `yang.html`'s `data-bind` signal key for `:gui/id`."
   [id]
-  (str "daoVal_" (str/replace (html/encode-dom-key id) "-" "_2D")))
+  (str "daoVal_" (str/replace (wire/encode-dom-key id) "-" "_2D")))
 
 
 (defn- non-empty-str?
@@ -831,11 +832,11 @@
     (reduce
       (fn [acc {:keys [tag attrs]}]
         (let [node-id (when-let [enc (get attrs "data-dao-node")]
-                        (html/decode-target-id enc))
+                        (wire/decode-target-id enc))
               gui-id (when-let [enc (get attrs "data-dao-gui-id")]
-                       (html/decode-target-id enc))
+                       (wire/decode-target-id enc))
               action-id (when-let [enc (get attrs "data-dao-action-id")]
-                          (html/decode-target-id enc))
+                          (wire/decode-target-id enc))
               val-sig (get attrs "data-dao-value-signal")
               ime? (= "true" (get attrs "data-dao-ime"))
               can-scroll (parse-space-keywords (get attrs "data-dao-can-scroll"))
@@ -847,12 +848,12 @@
               scroll-container? (or (some? scroll-axis) virtual? (contains? attrs "data-dao-obs-scroll"))
               has-click-binding? (click-binding-present? tag attrs)
               action-decoded (when has-click-binding?
-                               (html/decode-action-url (get attrs "data-dao-action")))
+                               (wire/decode-action-url (get attrs "data-dao-action")))
               obs-decoded (keep (fn [[k v]]
                                   (when (and (string? v) (str/starts-with? k "data-dao-obs-"))
-                                    (html/decode-action-url v)))
+                                    (wire/decode-action-url v)))
                                 attrs)
-              acc1 (if (html/valid-target-id? node-id)
+              acc1 (if (wire/valid-target-id? node-id)
                      (cond-> (update-in acc [:rendered-nodes node-id]
                                         (fn [prev]
                                           (cond-> (merge {:node-id node-id :tag tag} prev)
@@ -872,7 +873,7 @@
                        ime?
                        (update :active-text-nodes conj node-id))
                      acc)
-              acc2 (if (and action-decoded (html/valid-target-id? (:node-id action-decoded)))
+              acc2 (if (and action-decoded (wire/valid-target-id? (:node-id action-decoded)))
                      (let [tid (:node-id action-decoded)]
                        (-> acc1
                            (update :action-targets conj tid)
@@ -888,7 +889,7 @@
                      acc1)]
           (reduce
             (fn [a {:keys [node-id obs]}]
-              (if (and (html/valid-target-id? node-id) (string? obs))
+              (if (and (wire/valid-target-id? node-id) (string? obs))
                 (-> a
                     (update :obs-targets assoc [node-id obs] true)
                     (update-in [:targets node-id]
@@ -941,8 +942,8 @@
   (let [scope (:focus/scope attrs)
         nid (:node-id attrs)]
     (cond
-      (html/valid-target-id? scope) scope
-      (html/valid-target-id? nid) nid
+      (wire/valid-target-id? scope) scope
+      (wire/valid-target-id? nid) nid
       :else [:trap path])))
 
 
@@ -966,7 +967,7 @@
     (and (vector? node) (seq node) (keyword? (first node)))
     (let [[tag attrs children] (normalize-hiccup-node node)
           nid (:node-id attrs)
-          valid-nid? (html/valid-target-id? nid)
+          valid-nid? (wire/valid-target-id? nid)
           next-path (if valid-nid? (conj ancestor-path nid) ancestor-path)
           this-trap-id (when (and (true? (:focus/trap? attrs))
                                   (not= false (:visible? attrs))
@@ -1636,7 +1637,7 @@
 (defn render-sse-events
   "Render framed Datastar SSE patch events (`datastar-patch-elements` and
    `datastar-patch-signals`) from a `session` or `yang.html/render` result map.
-   Delegates to `yang.html/format-sse-patch` & `yang.html/format-sse-signals`,
+   Delegates to `yang.html.wire/format-sse-patch` & `yang.html.wire/format-sse-signals`,
    preserving multiline framing and rejecting SSE CRLF header injection."
   ([session-or-render]
    (render-sse-events session-or-render {}))
@@ -1662,9 +1663,9 @@
                       (assoc :selector (:selector sel-res))
                       (some? (:mode o))
                       (assoc :mode (:mode o)))
-         elem-frame (html/format-sse-patch html-str patch-opts)
+         elem-frame (wire/format-sse-patch html-str patch-opts)
          sig-frame (when (and (map? signals) (seq signals))
-                     (html/format-sse-signals signals))
+                     (wire/format-sse-signals signals))
          sse (str elem-frame sig-frame)]
      (if strict?
        {:ok? (:ok? sel-res) :sse sse :diagnostics diags}
@@ -1694,28 +1695,28 @@
    (let [o (if (map? opts) opts {})
          title (if (string? (:title o)) (:title o) (:title session))
          raw-adapter (or (:adapter-script-url o) (:adapter-script-url session) default-adapter-script-url)
-         adapter-res (html/sanitize-url raw-adapter :dao-adapter-script [:document :script])
+         adapter-res (wire/sanitize-url raw-adapter :dao-adapter-script [:document :script])
          adapter-tag (if (:ok? adapter-res)
                        (str "<script type=\"module\" src=\""
-                            (html/escape-html (:url adapter-res))
+                            (wire/escape-html (:url adapter-res))
                             "\"></script>")
                        "")
          raw-extra (or (:datastar-script-url o) (:datastar-script-url session))
          extra-res (when (some? raw-extra)
-                     (html/sanitize-url raw-extra :datastar-script [:document :script]))
+                     (wire/sanitize-url raw-extra :datastar-script [:document :script]))
          extra-tag (if (and extra-res (:ok? extra-res)
                             (not= (:url extra-res) (:url adapter-res)))
                      (str "<script type=\"module\" src=\""
-                          (html/escape-html (:url extra-res))
+                          (wire/escape-html (:url extra-res))
                           "\"></script>")
                      "")
          occ (:occurrence-id session)
-         signals-json (html/encode-json (or (:signals session) {}))
+         signals-json (wire/encode-json (or (:signals session) {}))
          sse-attr (when (non-empty-str? occ)
-                    (str " data-dao-sse=\"/s/" (html/percent-encode occ) "\""))
+                    (str " data-dao-sse=\"/s/" (wire/percent-encode occ) "\""))
          csrf-meta (when (non-empty-str? (:csrf-token session))
                      (str "<meta name=\"dao-csrf\" content=\""
-                          (html/escape-html (:csrf-token session))
+                          (wire/escape-html (:csrf-token session))
                           "\">"))
          inner-html (or (:html session) "")]
      (str "<!DOCTYPE html>"
@@ -1723,14 +1724,14 @@
           "<head>"
           "<meta charset=\"utf-8\">"
           "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-          "<title>" (html/escape-html (or title "dao.star")) "</title>"
+          "<title>" (wire/escape-html (or title "dao.star")) "</title>"
           csrf-meta
           adapter-tag
           extra-tag
           "</head>"
           "<body>"
           "<div id=\"dao-root\""
-          " data-signals=\"" (html/escape-html signals-json) "\""
+          " data-signals=\"" (wire/escape-html signals-json) "\""
           sse-attr
           ">"
           inner-html
@@ -1808,7 +1809,7 @@
                (if (and (:staged? entry)
                         (not (:head-sent? entry))
                         (exchange-holding? (:session acc) entry reading))
-                 (let [head-eff (html/sse-head-effect ex-id)
+                 (let [head-eff (wire/sse-head-effect ex-id)
                        chunk-eff (sse-chunk-effect ex-id sse-payload)
                        next-entry (cond-> (assoc entry
                                                  :staged? false
@@ -2530,7 +2531,7 @@
 (defn- error-reply
   [session exchange status code detail]
   (let [diag (merge {:severity :error :code code :http/status status} detail)
-        body (html/encode-json {:error (name code) :status status})
+        body (wire/encode-json {:error (name code) :status status})
         headers {"content-type" "application/json; charset=utf-8"
                  "cache-control" "no-store"
                  "x-content-type-options" "nosniff"}
@@ -2575,7 +2576,7 @@
 (defn- stale-subscribe-reply
   [session exchange reason]
   (let [recovery-html "<div id=\"dao-root\" data-dao-stale=\"true\"><a href=\"/\">Reload session</a></div>"
-        sse-body (html/format-sse-patch recovery-html)
+        sse-body (wire/format-sse-patch recovery-html)
         headers {"content-type" "text/event-stream"
                  "cache-control" "no-cache"
                  "x-content-type-options" "nosniff"}
@@ -2625,7 +2626,7 @@
 
          :else
          (let [[_ raw-tok] (re-matches #"/s/([^/]+)" (str path))
-               decoded-tok (when raw-tok (html/percent-decode raw-tok))]
+               decoded-tok (when raw-tok (wire/percent-decode raw-tok))]
            (cond
              (or (nil? raw-tok) (nil? decoded-tok) (str/blank? decoded-tok)
                  (request/contains-ascii-control? decoded-tok))
@@ -2685,7 +2686,7 @@
                      (let [sse-res (render-sse-events session (assoc o :strict? true))
                            sse-payload (:sse sse-res)
                            already-open? (true? (:head-sent? existing))
-                           head-eff (html/sse-head-effect ex-id)
+                           head-eff (wire/sse-head-effect ex-id)
                            chunk-eff (sse-chunk-effect ex-id sse-payload)
                            effects (if already-open?
                                      [chunk-eff]
@@ -2737,7 +2738,7 @@
   (cond
     (nil? raw) nil
     (string? raw) (request/decode-target-id-strict raw)
-    (html/valid-target-id? raw) raw
+    (wire/valid-target-id? raw) raw
     :else nil))
 
 
@@ -2763,7 +2764,7 @@
   [signals target-meta]
   (let [sig-key (:value-signal target-meta)
         gui-id (:gui/id target-meta)
-        gui-enc (when (some? gui-id) (html/encode-target-id gui-id))
+        gui-enc (when (some? gui-id) (wire/encode-target-id gui-id))
         direct (or (payload-get signals "text" :text)
                    (payload-get signals "data" :data)
                    (payload-get signals "value" :value)
@@ -2975,7 +2976,7 @@
                  (assoc :focus-id target-id
                         :input-seq seq-n)
                  (assoc-in [:focus-model :active-focus-id] target-id)
-                 (assoc-in [:signals "daoFocusId"] (html/encode-target-id target-id)))]
+                 (assoc-in [:signals "daoFocusId"] (wire/encode-target-id target-id)))]
       {:ok? true
        :session s2
        :inputs (conj cancel-evs focus-ev)
@@ -3029,7 +3030,7 @@
                      (assoc :focus-id next-focus)
                      (assoc-in [:focus-model :active-focus-id] next-focus)
                      (assoc-in [:signals "daoFocusId"]
-                               (when (some? next-focus) (html/encode-target-id next-focus))))
+                               (when (some? next-focus) (wire/encode-target-id next-focus))))
                  s1)
             [s3 move-evs]
             (if moved?
@@ -3497,7 +3498,7 @@
       (let [ox (double raw-x)
             oy (double raw-y)
             anchor-id (decode-optional-target raw-anchor)
-            anchor (when (html/valid-target-id? anchor-id)
+            anchor (when (wire/valid-target-id? anchor-id)
                      [anchor-id (double raw-intra)])
             scroll-key (or gui-id target-id)
             scroll-entry (cond-> {:offset [ox oy]
@@ -3687,8 +3688,8 @@
                 (if (str/blank? pair)
                   acc
                   (let [[rk rv] (str/split pair #"=" 2)
-                        dk (html/percent-decode rk)
-                        dv (if (some? rv) (html/percent-decode rv) "")]
+                        dk (wire/percent-decode rk)
+                        dv (if (some? rv) (wire/percent-decode rv) "")]
                     (cond
                       (or (nil? dk) (nil? dv))
                       {:ok? false :code :yang.html.router/malformed-percent-encoding}
@@ -3745,7 +3746,7 @@
 
       :else
       (let [[_ raw-occ] (re-matches #"/k/([^/]+)" (str path))
-            decoded-occ (when raw-occ (html/percent-decode raw-occ))
+            decoded-occ (when raw-occ (wire/percent-decode raw-occ))
             qres (parse-query-params query)]
         (cond
           (or (nil? raw-occ) (nil? decoded-occ) (str/blank? decoded-occ)
@@ -3829,7 +3830,7 @@
                                     headers-out {"content-type" "application/json; charset=utf-8"
                                                  "cache-control" "no-store"
                                                  "x-content-type-options" "nosniff"}
-                                    body-out (html/encode-json {:ok true :accepted (count inputs)})
+                                    body-out (wire/encode-json {:ok true :accepted (count inputs)})
                                     {:keys [response effects]}
                                     (http-response-bundle exchange 200 headers-out body-out)]
                                 {:session next-session

@@ -22,7 +22,7 @@
   (:require [clojure.string :as str]
             [dao.host.bytes :as host-bytes]
             [dao.host.text :as host-text]
-            [yang.html :as html]
+            [yang.html.wire :as wire]
             #?(:cljd [clojure.edn :as edn]
                :jolt [clojure.edn :as edn]
                :cljs [cljs.reader :as edn]
@@ -522,7 +522,7 @@
   "Strictly decode a typed `yang.html` target ID (`k:`, `s:`, `y:`, `n:`, `e:`),
    enforcing byte cap, control-char check, pre-read single-form/nesting-depth/
    no-reader-alias validation on `n:`/`e:`, and exact canonical round-trip
-   `(= raw (html/encode-target-id decoded))`. Returns decoded ID or `nil`."
+   `(= raw (wire/encode-target-id decoded))`. Returns decoded ID or `nil`."
   [raw]
   (when (and (string? raw)
              (>= (count raw) 2)
@@ -537,9 +537,9 @@
                                     body default-max-target-bytes 16 false))
                     false)]
       (when pre-ok?
-        (let [decoded (html/decode-target-id raw)]
-          (when (and (html/valid-target-id? decoded)
-                     (= raw (html/encode-target-id decoded)))
+        (let [decoded (wire/decode-target-id raw)]
+          (when (and (wire/valid-target-id? decoded)
+                     (= raw (wire/encode-target-id decoded)))
             decoded))))))
 
 
@@ -762,8 +762,8 @@
                 (if (str/blank? pair)
                   acc
                   (let [[rk rv] (str/split pair #"=" 2)
-                        dk (html/percent-decode rk)
-                        dv (if (some? rv) (html/percent-decode rv) "")]
+                        dk (wire/percent-decode rk)
+                        dv (if (some? rv) (wire/percent-decode rv) "")]
                     (cond
                       (or (nil? dk) (nil? dv))
                       {:ok? false :code :yang.html.router/malformed-percent-encoding}

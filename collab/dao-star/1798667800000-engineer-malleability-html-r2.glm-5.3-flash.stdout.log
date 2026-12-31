@@ -1,0 +1,25 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+R2 complete. Final report:
+
+## R2 — Codex R1 findings fixed — all 3 items closed
+
+**MAJOR-1 (audit can miss forbidden requires)** — verified the reviewer's claim empirically first: `(read-string {:read-cond :allow :features #{:cljs}} "#?(:clj 1 :cljs 2)")` returns `1` on the JVM — `:clj` stays implicitly active, so the old per-branch reads were provably broken. Both source audits (`html_test.cljc` and the identical latent pattern in `router_test.cljc`) now:
+- read each file **once with `{:read-cond :preserve}`** and resolve every reader conditional through an explicit branch picker with **only the target feature + `:default`** active (map-entry based via `find`, so explicit `false`/`nil` branches work; `.form`/`.splicing` field access since `deref` doesn't work on `ReaderConditional` here);
+- **expand every require spec shape** — bare symbols, `[lib opts…]` vectors, and prefix lists in both list and vector form (`(dao.host bytes)`, `[dao.host [bytes :as b]]`), disambiguated by keyword-after-lib exactly like `require` (so `[lib :refer [x y]]` opts don't false-positive) — and **throw** on anything unrecognizable instead of silently skipping.
+
+**MAJOR-2 (export audit JVM-only)** — public export sets are now compared **per reader branch for all four** (`:cljd`/`:jolt`/`:cljs`/`:clj`) at source level, with the JVM `ns-publics` runtime check retained. A CLJS-only or CLJD-only `defn` can no longer hide.
+
+**NIT (`router.cljc:1640`)** — both `yang.wire/format-sse-patch`/`format-sse-signals` docstring references now read `yang.html.wire/…`. (Root cause: my R1 mechanical `html/`→`wire/` substitution also matched inside the docstring prose.)
+
+**Mutation-resistance validation** — a throwaway probe ran 7/7: hidden `:clj`-first branch selects `:cljs` ✓, unselected `:clj`-only require doesn't leak ✓, CLJS-only `defn` visible in `:cljs` exports ✓, list+vector prefix lists expand ✓, opts-mode sanity ✓ — then deleted (kept nothing outside authorized files).
+
+Note on scope: I also hardened `router_test.cljc`'s shape test (same file slice 3 already owns) because it contained the *identical* two MAJOR patterns — leaving it would guarantee the same findings next round.
+
+**Verification:**
+| Lane | Result |
+|---|---|
+| JVM (brief scope: html-test + router-test) | **22 tests / 865 assertions, 0 failures** (523 + 342, up from 511/324 — the per-branch expansions) |
+| JVM (all 7 namespaces) | **67 tests / 2070 assertions, 0 failures** |
+| Node/CLJS (all 7, `NODE_PATH`, no symlink) | **65 tests / 1965 assertions, 0 failures, 0 warnings** |
+
+`git diff --check` clean; working tree contains exactly the slice-3 authorized files; `.flutter-plugins-dependencies` restored after the flutter run. The paren-surgery traps this round hit (and the four reader traps that produced false greens) are recorded in memory. Ready for reviewer re-dispatch.
