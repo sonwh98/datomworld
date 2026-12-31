@@ -1,0 +1,2776 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-8
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c89a-1f5f-7b70-9070-ed31717600d0
+--------
+user
+Perform a focused read-only R2 final sign-off review of branch feat/wgsl-8-yin-to-uast in /Users/sto/workspace/datomworld-wgsl-8. Read: (1) the R1 review report at /Users/sto/workspace/datomworld-wgsl-8/collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.findings.md, (2) the R2 summary at /Users/sto/workspace/datomworld-wgsl-8/collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.findings.md, and (3) the updated code and tests in src/cljc/yang/postgraphics/yin_to_uast.cljc and test/yang/postgraphics/yin_to_uast_test.cljc. Verify that all 10 R1 findings (P1-1 builtin shadowing/recursion, P1-2 Python module-level initializers & bindings, P1-3 canonical Python wrapper validation, P1-4 Python true / and floor // division semantics, P1-5 immediate-lambda argument env, P1-6 unreachable post-return statement validation, P2-7 trailing nil preservation/refusal, P2-8 bounded provenance validation, P2-9 exact Stage-1 & policy verification in replay-from-derivation, P3-10 specific node-path assertions) are completely resolved with zero regressions. All 4 runtimes (CLJ 99/2094, Jolt 20/657, CLJS 19/624, CLJD 19/19) and clj-kondo (0/0) are already verified green. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll check the branch and review instructions, then trace each R1 finding through the updated code and tests. I’ll keep the review read-only and use the reported green runs as context.
+exec
+/bin/zsh -lc "git status --short --branch; wc -l docs/design/datom.world.md src/cljc/yang/postgraphics/yin_to_uast.cljc test/yang/postgraphics/yin_to_uast_test.cljc; rg '"'^#'"' docs/design/datom.world.md | tail -70; cat collab/dao-postgraphics/179866{2200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra,2900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high}.findings.md" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 7885ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-7s3XY3aI' (errno=Operation not permitted)
+2026-12-31 03:18:05.904 xcodebuild[93796:61843268]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:18:06.414 xcodebuild[93796:61843267] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-VVdK5vUx' (errno=Operation not permitted)
+2026-12-31 03:18:08.160 xcodebuild[93803:61843406]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:18:08.718 xcodebuild[93803:61843376] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-8-yin-to-uast
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.prompt.md
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.prompt.md
+?? collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798663600000-graphics-engineer-wgsl-8-cljs-fix.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/yin_to_uast.cljc
+?? test/yang/postgraphics/yin_to_uast_test.cljc
+     147 docs/design/datom.world.md
+    2885 src/cljc/yang/postgraphics/yin_to_uast.cljc
+    1016 test/yang/postgraphics/yin_to_uast_test.cljc
+    4048 total
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+## Core Philosophy
+### Foundational Axioms
+## Non-Negotiable Invariants
+## Tuples and Datoms
+## Streams
+### Host Boundaries
+## Architectural Commitments
+## Design Principles
+## Code Style
+## Development Workflow
+### Problem Decomposition
+## Operational & Specialized Guides
+## Independent review — `wgsl-8`
+
+**Changes requested.** The reference shaders compile correctly and pass both external validators. Adversarial testing nevertheless exposed silent miscompilations and static-admission bypasses that violate §7.4.
+
+### Validation results
+
+| Check | Result |
+|---|---|
+| Live Clojure and Python ANTLR compilation | PASS |
+| Normalized graphs, specialization digests, WGSL byte equality | PASS |
+| Naga 31.0.1 | **23/23 passed** |
+| Chrome 159 WebGPU, Metal 3 | **23/23 passed**, zero compilation messages or validation errors |
+| Independent JVM rerun | 11 tests, 414 assertions, zero failures |
+| Original AST retrieval and replay under identical policy | PASS |
+| Tampered source, parent and target store entries | Correctly refused |
+| Layer boundaries and tracked-file hygiene | PASS |
+
+The 23 captured modules comprise four distinct WGSL payloads, each emitted by both frontends.
+
+| Shader | SHA-256 prefix |
+|---|---|
+| Heat ramp, linear | `33537d36b9d90804` |
+| Heat ramp, sRGB | `893ce56959bc5bb1` |
+| Velvet | `1e9fb628c4e72e65` |
+| Vector surface | `47da19b539319174` |
+
+I relied on the supplied four-runtime and lint results and independently reran the focused JVM suite.
+
+### P1 — Blocking defects
+
+**1. Builtin names bypass recursion and lexical binding checks.**  
+[yin_to_uast.cljc:1501–1596](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1501)
+
+Both examples were admitted as builtin `:abs` calls.
+
+```clojure
+(defn abs [heat] (abs heat))
+(let [abs heat] (abs heat))
+```
+
+Python `def abs(heat): return abs(heat)` was also admitted.
+
+Resolve lexical bindings and declared functions before builtin dispatch, or reject reserved-name collisions explicitly.
+
+**2. Python module assignments disappear in function-entry mode.**  
+[yin_to_uast.cljc:2059–2095](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2059), [2160–2181](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2160)
+
+```python
+x = print(1)
+def f(heat):
+    return heat
+```
+
+Admission returned `:ok`. The effectful initializer was never checked.
+
+With `heat = 0.25` followed by `def f(): return heat`, evaluation returned the external input `0.4` instead of `0.25`.
+
+Validate every initializer and preserve module bindings during function lowering, or refuse unsupported mixed modules.
+
+**3. Python wrapper recognition silently discards effectful operands.**  
+[yin_to_uast.cljc:886–905](src/cljc/yang/postgraphics/yin_to_uast.cljc#L886), [1696–1702](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1696)
+
+Both live Clojure frontend reproductions returned `:ok`.
+
+```clojure
+(py/global-get (print heat) "heat")
+(py/local-get heat (print heat))
+```
+
+Validate the complete canonical wrapper shape, including globals, local cells and literal metadata. Refuse unexpected operands at their exact paths.
+
+**4. Python division silently changes numeric semantics.**  
+[yin_to_uast.cljc:565](src/cljc/yang/postgraphics/yin_to_uast.cljc#L565), [1306–1325](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1306), [1544–1571](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1544)
+
+| Expression | Expected | Actual CPU oracle |
+|---|---:|---:|
+| `x = 1 / 2; return f32(x)` | 0.5 | 0.0 |
+| `return -3 // 2` with i32 output | −2 | −1 |
+| `return 3 / 2` with i32 output | 1.5 or refusal | 1 |
+
+Implement true-division promotion and signed floor division correctly. Refuse cases whose source semantics cannot be represented.
+
+**5. Immediate-lambda argument substitution violates lexical scope.**  
+[yin_to_uast.cljc:1677–1694](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1677)
+
+```clojure
+(let [x 0.25]
+  ((fn [x y] y) heat x))
+```
+
+At `heat = 0.4`, the admitted shader returned `0.4`. The correct result is `0.25`.
+
+Evaluate all immediate-call arguments in the original environment before binding parameters. Preserve sequential `let` semantics through their canonical nested representation.
+
+**6. Unreachable Python statements escape static validation.**  
+[yin_to_uast.cljc:1927–1941](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1927)
+
+```python
+def f(heat):
+    return heat
+    print(heat)
+```
+
+Admission returned `:ok`. The first return terminates validation of the remaining statements.
+
+Validate unsupported syntax independently of control-flow reachability.
+
+### P2 — Additional correctness and hardening defects
+
+**7. Trailing nil changes the program result.**  
+[yin_to_uast.cljc:511–515](src/cljc/yang/postgraphics/yin_to_uast.cljc#L511), [2062](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2062)
+
+`(do heat nil)` was admitted as `heat`. Preserve final-expression position and refuse a missing typed result.
+
+**8. Provenance persistence bypasses bounded validation.**  
+[yin_to_uast.cljc:2204–2209](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2204), [2446–2449](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2446)
+
+Replacing an admission result’s source AST with a 5,000-level nested literal and calling `store-provenance` raised an uncaught `clojure.lang.ExceptionInfo`.
+
+Run bounded validation before provenance hashing and convert encoding failures into structured refusals.
+
+**9. Replay reports verification despite a different Stage-1 identity.**  
+[yin_to_uast.cljc:2551–2563](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2551)
+
+Replaying the heat ramp with `{:policy {:max-nodes 250}}` returned `:verified? true` while producing a different source-derivation address.
+
+Distinguish restricted-graph equivalence from exact derivation verification. Check the recorded policy and Stage-1 address before claiming complete verification.
+
+### P3 — Test coverage
+
+**10. Exact diagnostic paths are insufficiently asserted.**  
+[yin_to_uast_test.cljc:241–249](test/yang/postgraphics/yin_to_uast_test.cljc#L241)
+
+The shared assertion checks only that the path is a nonempty vector. A generic `[:root]` would satisfy every fixture.
+
+Assert expected paths or resolve each path against the original AST and verify the offending node. Add regression cases for all findings above.
+
+### Repository integrity
+
+The worktree remains at `ae95e4e39`. No tracked files were modified. Review harnesses, emitted WGSL and validator artifacts were confined to a temporary directory.
+
+The golden shader equivalence and external WGSL validation gates pass. The reproducible admission bypasses and semantic errors block acceptance.
+
+VERDICT: CHANGES REQUESTED# Engineering R2 Summary — `wgsl-8`: Resolution of All 10 Independent Review Findings
+
+**Worktree:** `/Users/sto/workspace/datomworld-wgsl-8` (branch `feat/wgsl-8-yin-to-uast`, base `master@ae95e4e39`)  
+**Review addressed:** `collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.findings.md`  
+**Status:** All 10 findings (6 P1, 3 P2, 1 P3) fixed, regression-tested on JVM and ClojureDart, lint-clean, and left uncommitted.
+
+---
+
+## Resolution Matrix
+
+| Finding | Root Cause Fixed in `src/cljc/yang/postgraphics/yin_to_uast.cljc` | Regression Test in `test/yang/postgraphics/yin_to_uast_test.cljc` |
+|---|---|---|
+| **P1-1** Builtin shadowing & recursion bypass | `lower-call-by-name` now resolves non-hook lexical bindings (`(:locals env)`) and user-declared functions (`resolve-user-helper`) *before* builtin/primitive dispatch. | `r2-p1-1-builtin-shadowing-and-recursion-test`: verifies `(defn abs [heat] (abs heat))` and Python `def abs(heat): return abs(heat)` refuse as `:unsupported-recursion` and `(let [abs heat] (abs heat))` refuses as `:unsupported-closure`, each at the exact call node. |
+| **P1-2** Dropped Python module assignments in `:fn` mode | `lower-program` now validates and lowers *every* module-level assignment (`top-assigns`) in source order into `module-locals` and threads `module-locals` into both `lower-helper-def` and `bind-entry-params` (with function params/locals shadowing module bindings). | `r2-p1-2-python-module-level-assignments-test`: verifies `x = print(1); def f(heat): return heat` refuses with `:unsupported-effect` at `print`, and `heat = 0.25; def f(): return heat` evaluates to `0.25` (not external input `0.4`). |
+| **P1-3** Incomplete Python wrapper validation | `py-global-get-name`, `py-local-get-sym`, `extract-top-level-fn`, `extract-py-top-assign`, `unpack-py-function-code` (`cell/new` / `py/arg` / `:py/unbound`), and `cell/set!` now validate complete canonical wrapper shapes (including `%globals`, local cell membership in `:local-cells`, and strict string key literals) and validate operands of non-canonical wrappers before refusal. | `r2-p1-3-canonical-python-wrapper-validation-test`: verifies forged `(py/global-get (print heat) "heat")` refuses at `[:root :operands 0]` and `(py/local-get heat (print heat))` refuses at `[:root :operands 1]`. |
+| **P1-4** Python `/` and `//` division semantics | `py/truediv` & `clj.py/truediv` always promote operands to `:f32` (`promote-to-f32`). `py/floordiv` & `clj.py/floordiv` lower `:f32` to `(:floor (:div a b))`, `:u32` to `(:div a b)`, and signed `:i32` to exact floor division `(:div (:sub a (:mod a b)) b)` using UAST's floor-mod (preserving integer result type without silently coercing from outer `:f32` hint). | `r2-p1-4-python-division-semantics-test`: verifies `x = 1 / 2; return f32(x)` -> `0.5`, `-3 // 2` -> `-2`, `3 // 2` -> `1`, `-3 // -2` -> `1`, `3 // -2` -> `-2`, `-4 // 2` -> `-2`, `-3.0 // 2.0` -> `-2.0`, and `return 3 / 2` with `:i32` output refuses `:type-mismatch`. |
+| **P1-5** Immediate-lambda lexical scope | Immediate-lambda `((fn [x y] body) a b)` evaluates *all* argument expressions in the original `env` before extending `env` with parameter bindings (sequential `let` remains nested 1-arg lambdas). | `r2-p1-5-immediate-lambda-lexical-scope-test`: verifies `(let [x 0.25] ((fn [x y] y) heat x))` evaluates to `0.25` at `heat = 0.4`. |
+| **P1-6** Unreachable Python statements after `return` | `lower-py-stmts` / `lower-py-one-stmt` continue walking and statically validating every subsequent statement after a `return` (with `dead? = true`) so unreachable effects, loops, allocations, closures, and recursion are refused at their exact node-path. | `r2-p1-6-unreachable-python-statements-validated-test`: verifies `def f(heat): return heat; print(heat)` refuses `:unsupported-effect` at `print` and unreachable `while True` after `if/else` returns refuses `:unsupported-unbounded-loop`. |
+| **P2-7** Trailing `nil` stripped in `(do heat nil)` | Separated `py-none-literal?` (`:py/None` only) from `nil-literal?` (`nil`). Trailing `nil` is elided *only* as the module terminator of a pure `clj.py` module, never in Clojure `(do heat nil)`. | `r2-p2-7-trailing-nil-preserved-and-refused-test`: verifies `(do heat nil)` refuses `:unsupported-literal` at `[:root :operator :body]`. |
+| **P2-8** Unbounded provenance hashing | Added `safe-address` and fail-fast `bounded-check` before `jing/segment-key` / CBOR encoding in `store-put`, `store-provenance`, `retrieve-source-ast`, and `replay-from-derivation`, converting depth/node/encoding failures into structured `{:status :refused ...}`. | `r2-p2-8-provenance-bounded-validation-test`: verifies a 5,000-level nested literal in `store-provenance` returns `{:status :refused :reason :depth-exceeded}` at `[:provenance :source-ast]` (and oversized derivation in `retrieve-source-ast` returns `:depth-exceeded` at `[:derivation]`). |
+| **P2-9** Replay policy & Stage-1 identity verification | `replay-from-derivation` now computes `:graph-equivalent?`, `:policy-match?`, and `:stage1-match?` independently, setting `:verified? true` *only* when restricted graph address, recorded `:policy` digest, and exact Stage-1 `source-derivation` / `source-derivation-address` all match. | `r2-p2-9-replay-exact-stage1-and-policy-verification-test`: verifies replay with `{:policy {:max-nodes 250}}` returns `:graph-equivalent? true`, `:policy-match? false`, `:stage1-match? false`, and `:verified? false` (while matching policy returns all `true`). |
+| **P3-10** Strengthened diagnostic path assertions | Added `resolve-ast-path` and `assert-refused-at-node!` in `yin_to_uast_test.cljc` to resolve every AST refusal `:node-path` back into the original `yin-ast`, assert non-trivial depth for nested violations, and assert the offending AST node predicate. | All Gate 2 tests and all R2 regression tests upgraded to exact path/node assertions. |
+
+---
+
+## Verification Results
+
+1. **`clj-kondo`:** `clj -M:kondo --lint src/cljc/yang/postgraphics/yin_to_uast.cljc test/yang/postgraphics/yin_to_uast_test.cljc` -> **0 errors, 0 warnings** (`1364ms`).
+2. **JVM Tests:** `clj -M:test -e :slow -n yang.postgraphics.yin-to-uast-test -n dao.postgraphics.uast-test -n yang.postgraphics.wgpu.uast-test -n yang.postgraphics.dependency-test` -> **Ran 99 tests containing 2094 assertions. 0 failures, 0 errors.**
+3. **ClojureDart + `dart test`:** `clojure -M:clojuredart:cljd compile yang.postgraphics.yin-to-uast-test && dart test test/cljd-out/yang/postgraphics/yin-to-uast-test_test.dart` -> **`Compilation succeeded - Easy peasy!`** and **`+19: All tests passed!`** (`.flutter-plugins-dependencies` restored afterward).
+4. **Worktree Hygiene:** Only `src/cljc/yang/postgraphics/yin_to_uast.cljc`, `test/yang/postgraphics/yin_to_uast_test.cljc`, and the findings reports exist as untracked files; zero tracked files modified, no commits/merges/pushes.
+
+exec
+/bin/zsh -lc "cat docs/design/datom.world.md; grep -n '"'^('"' src/cljc/yang/postgraphics/yin_to_uast.cljc; ls .cpcache | head; which java" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+1:(ns yang.postgraphics.yin-to-uast
+41:(def ^:private max-yin-ast-depth
+48:(def ^:private max-yin-ast-nodes
+53:(def ^:private max-spec-depth
+58:(def ^:private max-spec-nodes
+63:(def ^:private max-uast-output-nodes
+68:(def ^:private max-spec-descriptors
+72:(defn- diag
+80:(defn- refuse
+91:(defn- refuse!
+98:(defn- plain-map?
+103:(defn- to-double
+114:(defn- numeric-scalar?
+119:(defn- finite-number?
+129:(defn- bounded-walk
+182:(defn- bounded-check
+191:(def ^:private allowed-spec-keys
+196:(def ^:private allowed-policy-keys
+200:(def ^:private allowed-input-keys
+204:(def ^:private allowed-output-keys
+208:(def ^:private allowed-frontend-keys
+212:(defn- closed-plain-map?
+219:(defn- validate-frontend
+238:(defn- validate-policy
+272:(defn- normalize-input-descriptor
+303:(defn- normalize-output-descriptor
+333:(defn- validate-param-map
+363:(defn- validate-spec
+477:(defn- normalize-ident
+483:(defn- sym->str
+492:(defn- py-str-literal
+504:(defn- py-float-literal
+511:(defn- py-none-literal?
+520:(defn- nil-literal?
+528:(defn- py-strict-str-literal
+541:(defn- var-node-name
+548:(defn- app-op-sym
+556:(defn- app-operands
+562:(defn- component-index-of
+581:(def ^:private primitive-name->op
+632:(def ^:private effect-op-names
+651:(def ^:private allocation-op-names
+666:(def ^:private loop-op-names
+677:(defn- charge-uast-node!
+687:(defn- uast-node-size
+709:(defn- charge-substituted-node!
+721:(defn- infer-uast-type
+758:(defn- build-name-index
+789:(defn- classify-qualified-name
+801:(defn- resolve-external-name
+829:(defn- qualify-helper-name
+838:(defn- qualify-helper-param
+851:(defn- immediate-let?
+862:(defn- discard-param?
+868:(defn- self-applying-loop-combinator?
+891:(defn- unpack-py-vconj-args
+909:(defn- py-global-get-name
+927:(defn- py-local-get-sym
+950:(defn- py-truthy-inner
+960:(defn- py-short-circuit-bool
+990:(defn- py-make-function-info
+1015:(defn- canonical-py-arg-node?
+1030:(defn- canonical-py-cell-init?
+1048:(defn- unpack-py-function-code
+1090:(defn- unwrap-run-main
+1104:(defn- flatten-discard-seq
+1117:(defn- extract-top-level-fn
+1174:(defn- extract-py-top-assign
+1192:(declare lower-expr lower-py-stmts)
+1195:(defn- coerce-literal-node
+1254:(defn- maybe-retype-literal
+1273:(defn- resolve-var-node
+1309:(defn- resolve-field-target
+1320:(defn- resolve-texture-target
+1331:(defn- lower-fold-combiner
+1370:(defn- promote-to-f32
+1388:(defn- compiler-hook-op?
+1395:(defn- resolve-user-helper
+1408:(defn- lower-call-by-name
+1802:(defn- lower-expr
+2002:(defn- merge-branch-envs
+2025:(defn- lower-py-one-stmt
+2160:(defn- lower-py-stmts
+2183:(defn- lower-py-function-body
+2215:(defn- bind-entry-params
+2247:(defn- lower-helper-def
+2274:(defn- check-helper-cycles!
+2296:(defn- lower-program
+2457:(defn source-ast-address
+2465:(defn policy-digest
+2475:(defn lower-yin-ast
+2505:(defn- normalize-uast-diagnostics
+2513:(defn admit-yin-ast
+2573:(def ^:private provenance-store-entries-key :dao.postgraphics.provenance/entries)
+2576:(defn provenance-store
+2586:(defn- jing-handle?
+2593:(defn- pure-store?
+2599:(defn- safe-address
+2613:(defn store-put
+2651:(defn store-get
+2687:(defn store-provenance
+2779:(defn retrieve-source-ast
+2827:(defn replay-from-derivation
+1736137140.basis
+1736137140.cp
+1736137140.main
+2276128749.basis
+2276128749.cp
+2410757473.basis
+2410757473.cp
+2410757473.main
+2770481537.basis
+2770481537.cp
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+
+exec
+/bin/zsh -lc "nl -ba src/cljc/yang/postgraphics/yin_to_uast.cljc | sed -n '891,1191p'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+   891	(defn- unpack-py-vconj-args
+   892	  "Unpack Python argument vector built by nested `(py/vconj ... (py/vconj [] a0) a1)`
+   893	   into a flat vector of argument AST nodes with their paths, or nil."
+   894	  [node path]
+   895	  (cond
+   896	    (and (plain-map? node) (= :literal (:type node)) (= [] (:value node)))
+   897	    []
+   898	
+   899	    (and (plain-map? node)
+   900	         (= :application (:type node))
+   901	         (contains? #{'py/vconj 'clj.py/vconj} (app-op-sym node))
+   902	         (= 2 (count (app-operands node))))
+   903	    (when-let [prefix (unpack-py-vconj-args (nth (app-operands node) 0) (conj path :operands 0))]
+   904	      (conj prefix [(nth (app-operands node) 1) (conj path :operands 1)]))
+   905	
+   906	    :else nil))
+   907	
+   908	
+   909	(defn- py-global-get-name
+   910	  "Extract the identifier string ONLY from a complete canonical Python
+   911	   global-read wrapper (P1-3):
+   912	   - `(py/global-get %globals {:py/str \"foo\"})`
+   913	   - `(clj.py/global-get %globals \"foo\")`
+   914	   Returns nil if operand 0 is not `%globals` or operand 1 is not the canonical
+   915	   string literal for that hook family."
+   916	  [node]
+   917	  (when (and (plain-map? node)
+   918	             (= :application (:type node))
+   919	             (= 2 (count (app-operands node))))
+   920	    (let [op (app-op-sym node)
+   921	          [g-node k-node] (app-operands node)]
+   922	      (when (and (contains? #{'py/global-get 'clj.py/global-get} op)
+   923	                 (= '%globals (var-node-name g-node)))
+   924	        (py-strict-str-literal k-node (= 'py/global-get op))))))
+   925	
+   926	
+   927	(defn- py-local-get-sym
+   928	  "Extract the local symbol ONLY from a complete canonical Python local-read
+   929	   wrapper (P1-3):
+   930	   - `(py/local-get sym {:py/str \"sym\"})`
+   931	   - `(clj.py/local-get sym \"sym\")`
+   932	   where `sym` is a declared local cell in `env` and operand 1's literal text
+   933	   matches `(name sym)`. Returns nil for any non-canonical or forged call."
+   934	  ([node] (py-local-get-sym node nil))
+   935	  ([node env]
+   936	   (when (and (plain-map? node)
+   937	              (= :application (:type node))
+   938	              (= 2 (count (app-operands node))))
+   939	     (let [op (app-op-sym node)
+   940	           [sym-node k-node] (app-operands node)
+   941	           sym (var-node-name sym-node)
+   942	           k-str (when (contains? #{'py/local-get 'clj.py/local-get} op)
+   943	                   (py-strict-str-literal k-node (= 'py/local-get op)))]
+   944	       (when (and sym
+   945	                  (= k-str (name sym))
+   946	                  (or (nil? env) (contains? (:local-cells env) sym)))
+   947	         sym)))))
+   948	
+   949	
+   950	(defn- py-truthy-inner
+   951	  "Unwrap `(py/truthy x)` / `(clj.py/truthy x)` to `[x path']`, else nil."
+   952	  [node path]
+   953	  (when (and (plain-map? node)
+   954	             (= :application (:type node))
+   955	             (contains? #{'py/truthy 'clj.py/truthy} (app-op-sym node))
+   956	             (= 1 (count (app-operands node))))
+   957	    [(first (app-operands node)) (conj path :operands 0)]))
+   958	
+   959	
+   960	(defn- py-short-circuit-bool
+   961	  "Detect Python `a and b` / `a or b` lowered by `fold-bool`:
+   962	   `((fn [%t] (if (py/truthy %t) b %t)) a)` -> `[:and a b]`
+   963	   `((fn [%t] (if (py/truthy %t) %t b)) a)` -> `[:or a b]`."
+   964	  [node path]
+   965	  (when (and (immediate-let? node) (= 1 (count (app-operands node))))
+   966	    (let [lam (:operator node)
+   967	          tsym (first (:params lam))
+   968	          init (first (app-operands node))
+   969	          body (:body lam)]
+   970	      (when (and (symbol? tsym)
+   971	                 (plain-map? body)
+   972	                 (= :if (:type body)))
+   973	        (let [test-inner (or (first (py-truthy-inner (:test body) (conj path :operator :body :test)))
+   974	                             (:test body))]
+   975	          (when (= tsym (var-node-name test-inner))
+   976	            (cond
+   977	              (= tsym (var-node-name (:alternate body)))
+   978	              {:op :and
+   979	               :lhs init :lhs-path (conj path :operands 0)
+   980	               :rhs (:consequent body) :rhs-path (conj path :operator :body :consequent)}
+   981	
+   982	              (= tsym (var-node-name (:consequent body)))
+   983	              {:op :or
+   984	               :lhs init :lhs-path (conj path :operands 0)
+   985	               :rhs (:alternate body) :rhs-path (conj path :operator :body :alternate)}
+   986	
+   987	              :else nil)))))))
+   988	
+   989	
+   990	(defn- py-make-function-info
+   991	  "Inspect a `(py/make-function name spec defaults kwdefaults (fn [%args] body))`
+   992	   or `clj.py/make-fn` node. Returns structured descriptor map or nil."
+   993	  [node path]
+   994	  (when (and (plain-map? node)
+   995	             (= :application (:type node))
+   996	             (contains? #{'py/make-function 'clj.py/make-fn} (app-op-sym node))
+   997	             (= 5 (count (app-operands node))))
+   998	    (let [[name-node spec-node defs-node kwdefs-node code-node] (app-operands node)
+   999	          fname (when (and (plain-map? name-node) (= :literal (:type name-node)))
+  1000	                  (:value name-node))
+  1001	          fspec (when (and (plain-map? spec-node) (= :literal (:type spec-node)))
+  1002	                  (:value spec-node))
+  1003	          has-defaults? (not (and (plain-map? defs-node) (= :literal (:type defs-node)) (= [] (:value defs-node))))
+  1004	          has-kwdefaults? (not (and (plain-map? kwdefs-node) (= :literal (:type kwdefs-node)) (= [] (:value kwdefs-node))))
+  1005	          has-extra-spec? (or (:star? fspec) (:kwstar? fspec) (seq (:kwonly fspec)))]
+  1006	      {:fname fname
+  1007	       :params (when (and (plain-map? fspec) (vector? (:params fspec))) (:params fspec))
+  1008	       :has-defaults? has-defaults?
+  1009	       :has-kwdefaults? has-kwdefaults?
+  1010	       :has-extra-spec? has-extra-spec?
+  1011	       :code code-node
+  1012	       :code-path (conj path :operands 4)})))
+  1013	
+  1014	
+  1015	(defn- canonical-py-arg-node?
+  1016	  "True iff `node` is `(py/arg args-sym idx)` or `(clj.py/arg args-sym idx)`
+  1017	   (P1-3)."
+  1018	  [node args-sym idx]
+  1019	  (and (plain-map? node)
+  1020	       (= :application (:type node))
+  1021	       (contains? #{'py/arg 'clj.py/arg} (app-op-sym node))
+  1022	       (= 2 (count (app-operands node)))
+  1023	       (= args-sym (var-node-name (nth (app-operands node) 0)))
+  1024	       (let [idx-n (nth (app-operands node) 1)]
+  1025	         (and (plain-map? idx-n)
+  1026	              (= :literal (:type idx-n))
+  1027	              (= idx (:value idx-n))))))
+  1028	
+  1029	
+  1030	(defn- canonical-py-cell-init?
+  1031	  "Validate the complete canonical `cell/new` initializer shape for Python
+  1032	   function entry (P1-3):
+  1033	   - Parameter `i` (`i < n-params`): `(cell/new (py/arg %args i))`
+  1034	   - Local `i` (`i >= n-params`): `(cell/new :py/unbound)` or `(cell/new :clj/unbound)`."
+  1035	  [op args-sym i n-params]
+  1036	  (and (plain-map? op)
+  1037	       (= :application (:type op))
+  1038	       (= 'cell/new (app-op-sym op))
+  1039	       (= 1 (count (app-operands op)))
+  1040	       (let [arg (first (app-operands op))]
+  1041	         (if (< i n-params)
+  1042	           (canonical-py-arg-node? arg args-sym i)
+  1043	           (and (plain-map? arg)
+  1044	                (= :literal (:type arg))
+  1045	                (contains? #{:py/unbound :clj/unbound} (:value arg)))))))
+  1046	
+  1047	
+  1048	(defn- unpack-py-function-code
+  1049	  "Unpack the `(fn [%args] ((fn [p0 ... l0 ...] body) (cell/new (py/arg %args 0)) ... (cell/new :py/unbound) ...))`
+  1050	   body emitted by `yang.python.antlr.lower/function-value`, validating the
+  1051	   complete canonical shape of every `cell/new` initializer (P1-3)."
+  1052	  [code-node code-path param-names]
+  1053	  (when-not (and (plain-map? code-node) (= :lambda (:type code-node))
+  1054	                 (= 1 (count (:params code-node)))
+  1055	                 (symbol? (first (:params code-node))))
+  1056	    (refuse! :unsupported-closure code-path
+  1057	             "Malformed Python function code body"))
+  1058	  (let [args-sym (first (:params code-node))
+  1059	        inner (:body code-node)
+  1060	        inner-path (conj code-path :body)
+  1061	        n-params (count param-names)]
+  1062	    (if (and (immediate-let? inner)
+  1063	             (let [ops (app-operands inner)]
+  1064	               (and (>= (count ops) n-params)
+  1065	                    (every? (fn [i]
+  1066	                              (canonical-py-cell-init? (nth ops i) args-sym i n-params))
+  1067	                            (range (count ops))))))
+  1068	      (let [all-syms (:params (:operator inner))
+  1069	            param-syms (vec (take n-params all-syms))
+  1070	            local-syms (vec (drop n-params all-syms))
+  1071	            body (:body (:operator inner))
+  1072	            body-path (conj inner-path :operator :body)]
+  1073	        {:param-syms param-syms
+  1074	         :local-syms local-syms
+  1075	         :body body
+  1076	         :body-path body-path})
+  1077	      (if (zero? n-params)
+  1078	        {:param-syms []
+  1079	         :local-syms []
+  1080	         :body inner
+  1081	         :body-path inner-path}
+  1082	        (refuse! :unsupported-effect inner-path
+  1083	                 "Non-canonical Python function cell initialization")))))
+  1084	
+  1085	
+  1086	;; =============================================================================
+  1087	;; Top-Level Program Extraction (Clojure & Python Modules)
+  1088	;; =============================================================================
+  1089	
+  1090	(defn- unwrap-run-main
+  1091	  "Unwrap `(py/run-main (fn [%globals %globals-fn] body))` or
+  1092	   `(clj.py/run-main (fn [%globals %globals-fn] body) resolver)` if present."
+  1093	  [node path]
+  1094	  (if (and (plain-map? node)
+  1095	           (= :application (:type node))
+  1096	           (contains? #{'py/run-main 'clj.py/run-main} (app-op-sym node))
+  1097	           (<= 1 (count (app-operands node)) 2)
+  1098	           (plain-map? (first (app-operands node)))
+  1099	           (= :lambda (:type (first (app-operands node)))))
+  1100	    [(:body (first (app-operands node))) (conj path :operands 0 :body)]
+  1101	    [node path]))
+  1102	
+  1103	
+  1104	(defn- flatten-discard-seq
+  1105	  "Flatten arbitrary left-nested (Python `u/seq-nodes`) OR right-nested
+  1106	   (Clojure `compile-do`) discarding `((fn [%_] body) init)` sequences into an
+  1107	   ordered left-to-right vector of `[stmt path]` pairs."
+  1108	  [node path]
+  1109	  (if (and (immediate-let? node)
+  1110	           (= 1 (count (app-operands node)))
+  1111	           (discard-param? (first (:params (:operator node)))))
+  1112	    (into (flatten-discard-seq (first (app-operands node)) (conj path :operands 0))
+  1113	          (flatten-discard-seq (:body (:operator node)) (conj path :operator :body)))
+  1114	    [[node path]]))
+  1115	
+  1116	
+  1117	(defn- extract-top-level-fn
+  1118	  "Recognize a top-level function definition:
+  1119	   - Clojure `defn`: `(yin/def sym (fn [params] body))`
+  1120	   - Python `def`: `(py/global-set %globals {:py/str \"name\"} (py/make-function ...))`
+  1121	   Returns `{:kind :clj-fn|:py-fn :source-name str ...}` or nil."
+  1122	  [stmt path]
+  1123	  (let [op (app-op-sym stmt)
+  1124	        ops (app-operands stmt)]
+  1125	    (cond
+  1126	      ;; Clojure defn -> (yin/def sym (fn [params] body))
+  1127	      (and (= 'yin/def op) (= 2 (count ops)))
+  1128	      (let [[name-node rhs] ops
+  1129	            sym (when (and (plain-map? name-node) (= :literal (:type name-node))
+  1130	                           (symbol? (:value name-node)))
+  1131	                  (:value name-node))]
+  1132	        (if (and sym (plain-map? rhs) (= :lambda (:type rhs)) (vector? (:params rhs)))
+  1133	          {:kind :clj-fn
+  1134	           :source-name (name sym)
+  1135	           :params (mapv name (:params rhs))
+  1136	           :param-syms (:params rhs)
+  1137	           :body (:body rhs)
+  1138	           :body-path (conj path :operands 1 :body)
+  1139	           :path path}
+  1140	          (refuse! :unsupported-effect path
+  1141	                   "yin/def is only permitted for top-level pure function definitions")))
+  1142	
+  1143	      ;; Python def -> (py/global-set %globals {:py/str "name"} (py/make-function ...))
+  1144	      (and (contains? #{'py/global-set 'clj.py/global-set} op) (= 3 (count ops)))
+  1145	      (let [[g-node key-node rhs] ops
+  1146	            nm (when (= '%globals (var-node-name g-node))
+  1147	                 (py-strict-str-literal key-node (= 'py/global-set op)))
+  1148	            finfo (when nm (py-make-function-info rhs (conj path :operands 2)))]
+  1149	        (when (and nm finfo)
+  1150	          (cond
+  1151	            (= "<lambda>" (:fname finfo))
+  1152	            (refuse! :unsupported-closure (conj path :operands 2)
+  1153	                     "First-class lambda closures are not supported in restricted shaders")
+  1154	
+  1155	            (or (:has-defaults? finfo) (:has-kwdefaults? finfo) (:has-extra-spec? finfo)
+  1156	                (nil? (:params finfo)))
+  1157	            (refuse! :unsupported-closure (conj path :operands 2)
+  1158	                     "Functions with default, variadic, or keyword-only parameters are not supported")
+  1159	
+  1160	            :else
+  1161	            (let [unpacked (unpack-py-function-code (:code finfo) (:code-path finfo) (:params finfo))]
+  1162	              {:kind :py-fn
+  1163	               :source-name nm
+  1164	               :params (:params finfo)
+  1165	               :param-syms (:param-syms unpacked)
+  1166	               :local-syms (:local-syms unpacked)
+  1167	               :body (:body unpacked)
+  1168	               :body-path (:body-path unpacked)
+  1169	               :path path}))))
+  1170	
+  1171	      :else nil)))
+  1172	
+  1173	
+  1174	(defn- extract-py-top-assign
+  1175	  "Recognize top-level Python pure binding `(py/global-set %globals {:py/str \"t\"} rhs)`
+  1176	   when `rhs` is NOT a function, validating canonical `%globals` & string key (P1-3)."
+  1177	  [stmt path]
+  1178	  (let [op (app-op-sym stmt)
+  1179	        ops (app-operands stmt)]
+  1180	    (when (and (contains? #{'py/global-set 'clj.py/global-set} op) (= 3 (count ops)))
+  1181	      (let [[g-node key-node rhs] ops
+  1182	            nm (when (= '%globals (var-node-name g-node))
+  1183	                 (py-strict-str-literal key-node (= 'py/global-set op)))]
+  1184	        (when (and nm (nil? (py-make-function-info rhs (conj path :operands 2))))
+  1185	          {:name nm :rhs rhs :rhs-path (conj path :operands 2) :path path})))))
+  1186	
+  1187	
+  1188	;; =============================================================================
+  1189	;; Expression Lowering (Canonical Yin uAST -> Restricted dao.postgraphics.uast)
+  1190	;; =============================================================================
+  1191	
+
+exec
+/bin/zsh -lc "nl -ba src/cljc/yang/postgraphics/yin_to_uast.cljc | sed -n '1408,1448p'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+  1408	(defn- lower-call-by-name
+  1409	  "Lower a direct function/primitive call `op-name` with `arg-entries` = `[[arg-node arg-path] ...]`.
+  1410	   Resolves lexical bindings and user-declared functions BEFORE builtin
+  1411	   dispatch so shadowing a builtin name (e.g. `abs`) cannot bypass lexical
+  1412	   closure or recursion checks (P1-1)."
+  1413	  [ctx env op-name arg-entries expected-type path]
+  1414	  (let [argc (count arg-entries)
+  1415	        norm-op (normalize-ident op-name)
+  1416	        hook? (compiler-hook-op? op-name)
+  1417	        local-bound? (and (not hook?)
+  1418	                          (contains? (:locals env) (symbol op-name)))
+  1419	        user-helper (when (and (not hook?) (not local-bound?))
+  1420	                      (resolve-user-helper ctx op-name norm-op))]
+  1421	    (cond
+  1422	      ;; 0a. Lexical local binding in operator position -> NEVER shadow into builtin! (P1-1)
+  1423	      local-bound?
+  1424	      (refuse! :unsupported-closure path
+  1425	               (str "Indirect invocation of local variable '" op-name "' is forbidden")
+  1426	               {:name op-name})
+  1427	
+  1428	      ;; 0b. Declared user function / entry function -> resolve BEFORE builtins! (P1-1)
+  1429	      (some? user-helper)
+  1430	      (do
+  1431	        (when (contains? (:call-stack ctx) user-helper)
+  1432	          (refuse! :unsupported-recursion path
+  1433	                   (str "Recursive call to '" (name user-helper) "' is forbidden in restricted shaders")
+  1434	                   {:function user-helper :call-stack (conj (:call-stack-vec ctx) user-helper)}))
+  1435	        (when-let [v-calls (:invoked-helpers ctx)]
+  1436	          (vswap! v-calls conj [user-helper path]))
+  1437	        (let [lowered-args (mapv (fn [[a ap]] (lower-expr ctx env a nil ap)) arg-entries)]
+  1438	          (charge-uast-node! ctx path)
+  1439	          {:type :invoke :name user-helper :args lowered-args}))
+  1440	
+  1441	      ;; 1. Unbounded loops
+  1442	      (contains? loop-op-names op-name)
+  1443	      (refuse! :unsupported-unbounded-loop path
+  1444	               (str "Unbounded loop/iteration construct '" op-name "' is forbidden in restricted shaders")
+  1445	               {:op op-name})
+  1446	
+  1447	      ;; 2. Host effects / IO / mutation
+  1448	      (contains? effect-op-names op-name)
+
+exec
+/bin/zsh -lc "nl -ba src/cljc/yang/postgraphics/yin_to_uast.cljc | sed -n '1620,1750p'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+  1620	              field-kw (resolve-field-target ctx env field-node fpath)]
+  1621	          (when-not field-kw
+  1622	            (refuse! :unbound-field fpath "First argument to fold must be a declared field"))
+  1623	          (let [cnt-uast (lower-expr ctx env cnt-node :i32 cpath)
+  1624	                init-uast (lower-expr ctx env init-node expected-type ipath)
+  1625	                acc-type (or (infer-uast-type init-uast ctx env) expected-type)
+  1626	                body-uast (lower-fold-combiner ctx env comb-node combpath field-kw acc-type)]
+  1627	            (charge-uast-node! ctx path)
+  1628	            {:type :fold
+  1629	             :over field-kw
+  1630	             :count cnt-uast
+  1631	             :init init-uast
+  1632	             :body body-uast})))
+  1633	
+  1634	      ;; 11. Derived sugar: select(else_v, then_v, cond) -> :if
+  1635	      (= "select" op-name)
+  1636	      (if (not= 3 argc)
+  1637	        (refuse! :invalid-arity path "select requires 3 arguments: (select false-val true-val cond)" {:arity argc})
+  1638	        (let [[[f-node fp] [t-node tp] [c-node cp]] arg-entries]
+  1639	          (charge-uast-node! ctx path)
+  1640	          {:type :if
+  1641	           :test (lower-expr ctx env c-node :bool cp)
+  1642	           :then (lower-expr ctx env t-node expected-type tp)
+  1643	           :else (lower-expr ctx env f-node expected-type fp)}))
+  1644	
+  1645	      ;; 12. Derived sugar: tan(x) -> sin(x) / cos(x)
+  1646	      (= "tan" op-name)
+  1647	      (if (not= 1 argc)
+  1648	        (refuse! :invalid-arity path "tan requires 1 argument" {:arity argc})
+  1649	        (let [[[x xp]] arg-entries
+  1650	              lx (lower-expr ctx env x :f32 xp)]
+  1651	          (charge-uast-node! ctx path)
+  1652	          (charge-uast-node! ctx path)
+  1653	          (charge-uast-node! ctx path)
+  1654	          {:type :call :op :div
+  1655	           :args [{:type :call :op :sin :args [lx]}
+  1656	                  {:type :call :op :cos :args [(charge-substituted-node! ctx lx xp)]}]}))
+  1657	
+  1658	      ;; 13. Derived sugar: smoothstep(edge0, edge1, x)
+  1659	      (= "smoothstep" op-name)
+  1660	      (if (not= 3 argc)
+  1661	        (refuse! :invalid-arity path "smoothstep requires 3 arguments: (smoothstep edge0 edge1 x)" {:arity argc})
+  1662	        (let [[[e0 p0] [e1 p1] [x px]] arg-entries
+  1663	              le0 (lower-expr ctx env e0 :f32 p0)
+  1664	              le1 (lower-expr ctx env e1 :f32 p1)
+  1665	              lx (lower-expr ctx env x :f32 px)
+  1666	              t {:type :call :op :clamp
+  1667	                 :args [{:type :call :op :div
+  1668	                         :args [{:type :call :op :sub :args [lx le0]}
+  1669	                                {:type :call :op :sub :args [le1 (charge-substituted-node! ctx le0 p0)]}]}
+  1670	                        {:type :literal :value 0.0 :value-type :f32}
+  1671	                        {:type :literal :value 1.0 :value-type :f32}]}]
+  1672	          (charge-uast-node! ctx path)
+  1673	          (charge-uast-node! ctx path)
+  1674	          (charge-uast-node! ctx path)
+  1675	          {:type :call :op :mul
+  1676	           :args [{:type :call :op :mul
+  1677	                   :args [t (charge-substituted-node! ctx t path)]}
+  1678	                  {:type :call :op :sub
+  1679	                   :args [{:type :literal :value 3.0 :value-type :f32}
+  1680	                          {:type :call :op :mul
+  1681	                           :args [{:type :literal :value 2.0 :value-type :f32}
+  1682	                                  (charge-substituted-node! ctx t path)]}]}]}))
+  1683	
+  1684	      ;; 14. Explicit scalar casts (:f32, :i32, :u32)
+  1685	      (contains? #{"f32" "float" "i32" "int" "u32"} op-name)
+  1686	      (if (not= 1 argc)
+  1687	        (refuse! :invalid-arity path (str op-name " cast requires 1 argument") {:op op-name :arity argc})
+  1688	        (let [target-op (get primitive-name->op op-name)
+  1689	              [[a ap]] arg-entries]
+  1690	          ;; Literal cast directly produces a typed literal; non-literal emits :call cast
+  1691	          (if (and (plain-map? a) (= :literal (:type a))
+  1692	                   (or (numeric-scalar? (:value a)) (some? (py-float-literal (:value a)))))
+  1693	            (coerce-literal-node ctx (:value a) target-op ap)
+  1694	            (do (charge-uast-node! ctx path)
+  1695	                {:type :call :op target-op :args [(lower-expr ctx env a nil ap)]}))))
+  1696	
+  1697	      ;; 15. Built-in dao.postgraphics.uast primitives (including Clojure unary `-` and n-ary `+`/`-`/`*`)
+  1698	      (contains? primitive-name->op op-name)
+  1699	      (let [uast-op (get primitive-name->op op-name)]
+  1700	        (cond
+  1701	          ;; Unary `+` in Clojure -> identity
+  1702	          (and (= :add uast-op) (= 1 argc))
+  1703	          (let [[[a ap]] arg-entries]
+  1704	            (lower-expr ctx env a expected-type ap))
+  1705	
+  1706	          ;; Unary `-` in Clojure -> :neg
+  1707	          (and (= :sub uast-op) (= 1 argc))
+  1708	          (let [[[a ap]] arg-entries]
+  1709	            (charge-uast-node! ctx path)
+  1710	            {:type :call :op :neg :args [(lower-expr ctx env a expected-type ap)]})
+  1711	
+  1712	          ;; N-ary left-associative `+`, `-`, `*`, `and`, `or`
+  1713	          (and (contains? #{:add :sub :mul :and :or} uast-op) (> argc 2))
+  1714	          (let [elem-hint (if (contains? #{:and :or} uast-op) :bool expected-type)
+  1715	                lowered (mapv (fn [[a ap]] (lower-expr ctx env a elem-hint ap)) arg-entries)
+  1716	                scalar (when-not (contains? #{:and :or} uast-op)
+  1717	                         (or (some (fn [n]
+  1718	                                     (when (and (plain-map? n)
+  1719	                                                (not (and (= :literal (:type n)) (= :i32 (:value-type n)))))
+  1720	                                       (let [t (infer-uast-type n ctx env)]
+  1721	                                         (when (and t (not= ::uast/none (uast/component-type t)))
+  1722	                                           (uast/component-type t)))))
+  1723	                                   lowered)
+  1724	                             (when (and expected-type (not= ::uast/none (uast/component-type expected-type)))
+  1725	                               (uast/component-type expected-type))))
+  1726	                coerced (if scalar
+  1727	                          (mapv (fn [n [_ ap]] (maybe-retype-literal n scalar ap)) lowered arg-entries)
+  1728	                          lowered)]
+  1729	            (reduce (fn [acc nxt]
+  1730	                      (charge-uast-node! ctx path)
+  1731	                      {:type :call :op uast-op :args [acc nxt]})
+  1732	                    (first coerced)
+  1733	                    (rest coerced)))
+  1734	
+  1735	          :else
+  1736	          (let [f32-only? (contains? #{:pow :sqrt :rsqrt :exp :exp2 :log :log2
+  1737	                                       :sin :cos :floor :ceil :fract :round
+  1738	                                       :mix :step :dot :cross :normalize :length
+  1739	                                       :dpdx :dpdy :fwidth} uast-op)
+  1740	                bool-op? (contains? #{:not :and :or} uast-op)
+  1741	                arg-hint (cond
+  1742	                           bool-op? :bool
+  1743	                           f32-only? :f32
+  1744	                           (and (contains? #{:add :sub :mul :div :min :max :mod :neg :abs :clamp} uast-op)
+  1745	                                expected-type)
+  1746	                           expected-type
+  1747	                           :else nil)
+  1748	                raw-args (mapv (fn [[a ap]] (lower-expr ctx env a arg-hint ap)) arg-entries)
+  1749	                ;; Infer shared numeric scalar across sibling arguments so `heat + 1` or `heat < 1`
+  1750	                ;; coerces untyped integer literals cleanly without altering explicit types
+
+exec
+/bin/zsh -lc "grep -l 'cognitect.*test-runner' .cpcache/*.cp; grep -n '"'^('"' test/yang/postgraphics/yin_to_uast_test.cljc" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+.cpcache/3644903311.cp
+.cpcache/4183786633.cp
+1:(ns yang.postgraphics.yin-to-uast-test
+38:(def ^:private clj-frontend
+43:(def ^:private py-frontend
+48:(def ^:private manifest-v1
+52:(defn- basis-for
+73:(defn- py->yin-ast
+82:(def ^:private heat-ramp-base-spec
+112:(def ^:private velvet-base-spec
+154:(def ^:private vec-surface-base-spec
+178:(def ^:private pinned-heat-ramp-linear
+183:(def ^:private pinned-heat-ramp-srgb
+188:(def ^:private pinned-velvet
+194:(def ^:private clj-heat-ramp-form
+201:(def ^:private clj-heat-ramp-defn-form
+209:(def ^:private py-heat-ramp-src
+218:(def ^:private py-heat-ramp-early-return-src
+226:(def ^:private py-heat-ramp-branch-assign-src
+236:(def ^:private py-heat-ramp-script-src
+241:(defn- resolve-ast-path
+255:(defn- assert-refused-with-path!
+273:(defn- assert-refused-at-node!
+294:(deftest gate-1-polyglot-heat-ramp-equivalence-test
+362:(deftest gate-1-polyglot-velvet-helper-and-fold-equivalence-test
+401:(deftest gate-1-polyglot-vec-component-read-sample-smoothstep-test
+440:(def ^:private simple-f32-spec
+448:(deftest gate-2-static-refusal-closures-test
+480:(deftest gate-2-static-refusal-recursion-test
+514:(deftest gate-2-static-refusal-unbounded-loops-test
+539:(deftest gate-2-static-refusal-effects-and-mutation-test
+574:(deftest gate-2-static-refusal-heap-allocation-test
+609:(deftest gate-2-static-refusal-oversized-ast-and-spec-hardening-test
+664:(def ^:private simple-i32-spec
+672:(deftest r2-p1-1-builtin-shadowing-and-recursion-test
+700:(deftest r2-p1-2-python-module-level-assignments-test
+719:(deftest r2-p1-3-canonical-python-wrapper-validation-test
+739:(deftest r2-p1-4-python-division-semantics-test
+775:(deftest r2-p1-5-immediate-lambda-lexical-scope-test
+784:(deftest r2-p1-6-unreachable-python-statements-validated-test
+804:(deftest r2-p2-7-trailing-nil-preserved-and-refused-test
+815:(deftest r2-p2-8-provenance-bounded-validation-test
+840:(deftest r2-p2-9-replay-exact-stage1-and-policy-verification-test
+870:(deftest gate-3-unitarity-retrieval-and-replay-after-cache-eviction-test
+
+exec
+/bin/zsh -lc 'for f in .cpcache/{3644903311,4183786633}.cp; do head -c 300 $f; done; sed -n '"'38,81p;241,293p;440,447p;664,869p' test/yang/postgraphics/yin_to_uast_test.cljc; nl -ba src/cljc/yang/postgraphics/yin_to_uast.cljc | sed -n '1460,1535p;1840,1999p'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/repository/com/cognitect/transit-clj/1.0.333/transit-clj-1.0.333.jar:/Users/sto/.m2/repository/com/datomic/peer/1.0.7364/peer-1.0.7364.jar:/Users/sto/.m2/repositotest:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.m2/repository/com/cognitect/transit-clj/1.0.333/transit-clj-1.0.333.jar:/Users/sto/.m2/repository/com/datomic/peer/1.0.7364/peer-1.0.7364.jar:/Users/sto/.m2/reposito(def ^:private clj-frontend
+  {:id :yang.clojure
+   :revision "yang.clojure-v1"})
+
+
+(def ^:private py-frontend
+  {:id :yang.python.antlr
+   :revision py-parser/grammar-id})
+
+
+(def ^:private manifest-v1
+  (keyword "hash" (str "sha256-" (world/digest {:manifest :wgpu-uast-gen-v1}))))
+
+
+(defn- basis-for
+  ([admit-res] (basis-for admit-res {}))
+  ([admit-res overrides]
+   (let [admitted (:admitted admit-res)
+         g (:graph admitted)
+         addr (get-in admitted [:key :graph])
+         manifest (get overrides :manifest manifest-v1)]
+     (merge {:manifest manifest
+             :approved [addr manifest]
+             :binding-realization :packed-uniform-v1
+             :entry :shader/main
+             :attribute-signature (mapv (juxt :name :type :uniform) (:inputs g))
+             :precision :f32
+             :features #{}
+             :output-transfer :linear
+             :alpha-mode :premultiplied
+             :source-derivation (:source-derivation admit-res)
+             :parent (:source-derivation-address admit-res)}
+            overrides))))
+
+
+(defn- py->yin-ast
+  "Parse Python source through the pinned `yang.python.antlr.parser` and lower
+   to canonical Yin Universal AST via `yang.python.antlr.lower/lower-module-body`."
+  ([src] (py->yin-ast src false))
+  ([src display?]
+   (let [pk (py-parser/parse-source src)]
+     (py-lower/lower-module-body pk nil display?))))
+
+
+(defn- resolve-ast-path
+  "Walk a diagnostic `:node-path` (`[:root k1 k2 ...]`) into the original Yin
+   Universal AST `yin-ast`, returning the referenced node (or `::not-found`)."
+  [yin-ast node-path]
+  (when (and (vector? node-path) (= :root (first node-path)))
+    (reduce (fn [cur seg]
+              (cond
+                (and (map? cur) (contains? cur seg)) (get cur seg)
+                (and (vector? cur) (integer? seg) (<= 0 seg) (< seg (count cur))) (nth cur seg)
+                :else (reduced ::not-found)))
+            yin-ast
+            (rest node-path))))
+
+
+(defn- assert-refused-with-path!
+  ([res expected-reason]
+   (assert-refused-with-path! res expected-reason nil))
+  ([res expected-reason expected-path-prefix]
+   (is (= :refused (:status res)))
+   (is (= expected-reason (:reason res)))
+   (is (seq (:diagnostics res)))
+   (let [d0 (first (:diagnostics res))
+         np (:node-path d0)]
+     (is (= expected-reason (:reason d0)))
+     (is (vector? np))
+     (is (pos? (count np)))
+     (when expected-path-prefix
+       (is (= expected-path-prefix (vec (take (count expected-path-prefix) np)))
+           (str "Expected node-path prefix " expected-path-prefix " but got " np)))
+     np)))
+
+
+(defn- assert-refused-at-node!
+  "Assert refusal with `expected-reason`, resolve `:node-path` directly against
+   `yin-ast`, verify non-trivial depth when `nested?` is true, and check
+   `(node-pred offending-node)` (P3-10)."
+  ([yin-ast res expected-reason node-pred]
+   (assert-refused-at-node! yin-ast res expected-reason node-pred true))
+  ([yin-ast res expected-reason node-pred nested?]
+   (let [np (assert-refused-with-path! res expected-reason [:root])
+         node (resolve-ast-path yin-ast np)]
+     (when nested?
+       (is (> (count np) 1) (str "Expected nested non-trivial node-path, got " np)))
+     (is (not= ::not-found node) (str "Diagnostic path " np " did not resolve in Yin AST"))
+     (is (true? (boolean (node-pred node)))
+         (str "Node at " np " did not match predicate; got: " (pr-str node)))
+     np)))
+
+
+;; =============================================================================
+;; Gate 1: Polyglot Equivalence Across Two Distinct Pinned Frontends
+;; =============================================================================
+
+(def ^:private simple-f32-spec
+  {:id :test/simple
+   :stage :fragment
+   :frontend clj-frontend
+   :inputs [{:name :sim/heat :type :f32 :range [0 1] :uniform false}]
+   :outputs [{:name :out/val :type :f32}]})
+
+
+(def ^:private simple-i32-spec
+  {:id :test/simple-i32
+   :stage :fragment
+   :frontend py-frontend
+   :inputs [{:name :sim/n :type :i32 :range [-100 100] :uniform false}]
+   :outputs [{:name :out/val :type :i32}]})
+
+
+(deftest r2-p1-1-builtin-shadowing-and-recursion-test
+  (testing "P1-1: Clojure (defn abs [heat] (abs heat)) refuses as :unsupported-recursion at exact call site"
+    (let [ast (yclj/compile '(defn abs [heat] (abs heat)))]
+      (assert-refused-at-node!
+        ast
+        (y2u/admit-yin-ast ast simple-f32-spec)
+        :unsupported-recursion
+        #(= 'abs (get-in % [:operator :name])))))
+
+  (testing "P1-1: Clojure (let [abs heat] (abs heat)) refuses as :unsupported-closure at exact call site"
+    (let [ast (yclj/compile '(let [abs heat] (abs heat)))]
+      (assert-refused-at-node!
+        ast
+        (y2u/admit-yin-ast ast simple-f32-spec)
+        :unsupported-closure
+        #(= 'abs (get-in % [:operator :name])))))
+
+  (when (py-parser/available?)
+    (testing "P1-1: Python def abs(heat): return abs(heat) refuses as :unsupported-recursion at exact call site"
+      (let [py-spec (assoc simple-f32-spec :frontend py-frontend)
+            ast (py->yin-ast "def abs(heat):\n    return abs(heat)\n")]
+        (assert-refused-at-node!
+          ast
+          (y2u/admit-yin-ast ast py-spec)
+          :unsupported-recursion
+          #(= 'py/call (get-in % [:operator :name])))))))
+
+
+(deftest r2-p1-2-python-module-level-assignments-test
+  (when (py-parser/available?)
+    (let [py-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "P1-2: effectful module initializer before def is statically refused at exact print node"
+        (let [ast (py->yin-ast "x = print(1)\ndef f(heat):\n    return heat\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-effect
+            #(= 'py/call (get-in % [:operator :name])))))
+
+      (testing "P1-2: pure module binding shadows external input inside 0-arg def"
+        (let [ast (py->yin-ast "heat = 0.25\ndef f():\n    return heat\n")
+              res (y2u/admit-yin-ast ast py-spec)]
+          (is (= :ok (:status res)))
+          (is (= {:outputs {:out/val 0.25}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.4}}))))))))
+
+
+(deftest r2-p1-3-canonical-python-wrapper-validation-test
+  (testing "P1-3: forged (py/global-get (print heat) \"heat\") refuses print at [:root :operands 0]"
+    (let [ast (yclj/compile '(py/global-get (print heat) "heat"))
+          np (assert-refused-at-node!
+               ast
+               (y2u/admit-yin-ast ast simple-f32-spec)
+               :unsupported-effect
+               #(= 'print (get-in % [:operator :name])))]
+      (is (= [:root :operands 0] np))))
+
+  (testing "P1-3: forged (py/local-get heat (print heat)) refuses print at [:root :operands 1]"
+    (let [ast (yclj/compile '(py/local-get heat (print heat)))
+          np (assert-refused-at-node!
+               ast
+               (y2u/admit-yin-ast ast simple-f32-spec)
+               :unsupported-effect
+               #(= 'print (get-in % [:operator :name])))]
+      (is (= [:root :operands 1] np)))))
+
+
+(deftest r2-p1-4-python-division-semantics-test
+  (when (py-parser/available?)
+    (let [py-f32-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "P1-4 row 1: Python true division promotes ints to :f32 (x = 1 / 2; return f32(x) => 0.5)"
+        (let [ast (py->yin-ast "def f(heat):\n    x = 1 / 2\n    return f32(x)\n")
+              res (y2u/admit-yin-ast ast py-f32-spec)]
+          (is (= :ok (:status res)))
+          (is (= {:outputs {:out/val 0.5}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.2}})))))
+
+      (testing "P1-4 row 2: Python integer floor division // rounds toward -infinity"
+        (doseq [[expr expected]
+                [["-3 // 2" -2]
+                 ["3 // 2" 1]
+                 ["-3 // -2" 1]
+                 ["3 // -2" -2]
+                 ["-4 // 2" -2]]]
+          (let [ast (py->yin-ast (str "def f(n):\n    return " expr "\n"))
+                res (y2u/admit-yin-ast ast simple-i32-spec)]
+            (is (= :ok (:status res)) (str "Expected admission for " expr))
+            (is (= {:outputs {:out/val expected}}
+                   (uast/evaluate (:admitted res) {:params {:sim/n 0}}))
+                (str "Expected " expr " == " expected))))
+        (testing "Float floor division // lowers to floor(a / b)"
+          (let [ast (py->yin-ast "def f(heat):\n    return -3.0 // 2.0\n")
+                res (y2u/admit-yin-ast ast py-f32-spec)]
+            (is (= :ok (:status res)))
+            (is (= {:outputs {:out/val -2.0}}
+                   (uast/evaluate (:admitted res) {:params {:sim/heat 0.0}}))))))
+
+      (testing "P1-4 row 3: Python true division 3 / 2 with :i32 output refuses type mismatch instead of truncating to 1"
+        (let [ast (py->yin-ast "def f(n):\n    return 3 / 2\n")
+              res (y2u/admit-yin-ast ast simple-i32-spec)]
+          (assert-refused-with-path! res :type-mismatch [:bodies :out/val]))))))
+
+
+(deftest r2-p1-5-immediate-lambda-lexical-scope-test
+  (testing "P1-5: ((fn [x y] y) heat x) evaluates all args in original lexical env before binding"
+    (let [ast (yclj/compile '(let [x 0.25] ((fn [x y] y) heat x)))
+          res (y2u/admit-yin-ast ast simple-f32-spec)]
+      (is (= :ok (:status res)))
+      (is (= {:outputs {:out/val 0.25}}
+             (uast/evaluate (:admitted res) {:params {:sim/heat 0.4}}))))))
+
+
+(deftest r2-p1-6-unreachable-python-statements-validated-test
+  (when (py-parser/available?)
+    (let [py-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "P1-6: statement after return is still statically validated and refused at print's node-path"
+        (let [ast (py->yin-ast "def f(heat):\n    return heat\n    print(heat)\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-effect
+            #(= 'py/call (get-in % [:operator :name])))))
+
+      (testing "P1-6: unreachable loop after if/else returns is still statically refused"
+        (let [ast (py->yin-ast "def f(heat):\n    if heat < 0.5:\n        return 0.0\n    else:\n        return 1.0\n    while True:\n        heat = heat + 0.1\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-unbounded-loop
+            #(and (= :application (:type %)) (= :lambda (get-in % [:operator :type])))))))))
+
+
+(deftest r2-p2-7-trailing-nil-preserved-and-refused-test
+  (testing "P2-7: (do heat nil) refuses trailing nil literal at [:root :operator :body] instead of returning heat"
+    (let [ast (yclj/compile '(do heat nil))
+          np (assert-refused-at-node!
+               ast
+               (y2u/admit-yin-ast ast simple-f32-spec)
+               :unsupported-literal
+               #(and (= :literal (:type %)) (nil? (:value %))))]
+      (is (= [:root :operator :body] np)))))
+
+
+(deftest r2-p2-8-provenance-bounded-validation-test
+  (testing "P2-8: 5,000-level nested literal in store-provenance returns structured :depth-exceeded refusal (no throw)"
+    (let [clj-ast (yclj/compile clj-heat-ramp-form)
+          clj-spec (assoc heat-ramp-base-spec :frontend clj-frontend)
+          admit1 (y2u/admit-yin-ast clj-ast clj-spec)
+          wgsl1 (wgpu-uast/compile-wgsl (:admitted admit1) (basis-for admit1))
+          deep-lit (loop [i 0
+                          v {:type :literal :value 1.0}]
+                     (if (= i 5000)
+                       v
+                       (recur (inc i) {:wrap v})))
+          tampered (assoc admit1 :source-ast deep-lit)
+          res (y2u/store-provenance (y2u/provenance-store) tampered wgsl1)]
+      (assert-refused-with-path! res :depth-exceeded [:provenance :source-ast])))
+
+  (testing "P2-8: oversized derivation map in retrieve-source-ast returns structured :depth-exceeded refusal"
+    (let [deep-deriv (loop [i 0
+                            v {:k 1}]
+                       (if (= i 200)
+                         v
+                         (recur (inc i) {:wrap v})))
+          res (y2u/retrieve-source-ast (y2u/provenance-store) deep-deriv)]
+      (assert-refused-with-path! res :depth-exceeded [:derivation]))))
+
+
+(deftest r2-p2-9-replay-exact-stage1-and-policy-verification-test
+  (testing "P2-9: replay with different :policy reports :graph-equivalent? true but :verified? false"
+    (let [clj-ast (yclj/compile clj-heat-ramp-form)
+          clj-spec (assoc heat-ramp-base-spec :frontend clj-frontend)
+          admit1 (y2u/admit-yin-ast clj-ast clj-spec)
+          wgsl1 (wgpu-uast/compile-wgsl (:admitted admit1) (basis-for admit1))
+          stored (:store (y2u/store-provenance (y2u/provenance-store) admit1 wgsl1))
+          replay-same (y2u/replay-from-derivation stored (:derivation wgsl1) (dissoc clj-spec :frontend))
+          replay-diff-policy (y2u/replay-from-derivation
+                               stored
+                               (:derivation wgsl1)
+                               (assoc (dissoc clj-spec :frontend) :policy {:max-nodes 250}))]
+      (is (= :ok (:status replay-same)))
+      (is (true? (:graph-equivalent? replay-same)))
+      (is (true? (:policy-match? replay-same)))
+      (is (true? (:stage1-match? replay-same)))
+      (is (true? (:verified? replay-same)))
+      (is (= :ok (:status replay-diff-policy)))
+      (is (true? (:graph-equivalent? replay-diff-policy)))
+      (is (false? (:policy-match? replay-diff-policy)))
+      (is (false? (:stage1-match? replay-diff-policy)))
+      (is (false? (:verified? replay-diff-policy)))
+      (is (not= (:source-derivation-address admit1)
+                (:source-derivation-address replay-diff-policy))))))
+
+
+;; =============================================================================
+;; Gate 3: Unitarity — Retrieval & Independent Replay After Cache Eviction
+;; =============================================================================
+
+  1460	      (contains? #{"py/pos" "clj.py/pos"} op-name)
+  1461	      (if (= 1 argc)
+  1462	        (let [[a ap] (first arg-entries)]
+  1463	          (lower-expr ctx env a expected-type ap))
+  1464	        (refuse! :invalid-arity path "Unary + requires 1 argument" {:op op-name :arity argc}))
+  1465	
+  1466	      ;; 5a. Python true division `/` (`py/truediv`, `clj.py/truediv`): ALWAYS promotes to `:f32` (P1-4)
+  1467	      (contains? #{"py/truediv" "clj.py/truediv"} op-name)
+  1468	      (if (not= 2 argc)
+  1469	        (refuse! :invalid-arity path "truediv requires 2 arguments" {:op op-name :arity argc})
+  1470	        (let [[[a ap] [b bp]] arg-entries
+  1471	              la (lower-expr ctx env a :f32 ap)
+  1472	              lb (lower-expr ctx env b :f32 bp)
+  1473	              la' (promote-to-f32 ctx env la ap)
+  1474	              lb' (promote-to-f32 ctx env lb bp)]
+  1475	          (charge-uast-node! ctx path)
+  1476	          {:type :call :op :div :args [la' lb']}))
+  1477	
+  1478	      ;; 5b. Python floor division `//` (`py/floordiv`, `clj.py/floordiv`):
+  1479	      ;; - `:f32` -> `floor(div(a, b))`
+  1480	      ;; - `:i32` -> exact signed floor division `div(sub(a, mod(a, b)), b)` via UAST's floor-mod (P1-4)
+  1481	      ;; - `:u32` -> `div(a, b)` (already exact floor division for unsigned integers)
+  1482	      (contains? #{"py/floordiv" "clj.py/floordiv"} op-name)
+  1483	      (if (not= 2 argc)
+  1484	        (refuse! :invalid-arity path "floordiv requires 2 arguments" {:op op-name :arity argc})
+  1485	        (let [[[a ap] [b bp]] arg-entries
+  1486	              ;; Do NOT coerce integer operands to :f32 from outer expected-type:
+  1487	              ;; Python `int // int` produces an exact integer!
+  1488	              la (lower-expr ctx env a nil ap)
+  1489	              lb (lower-expr ctx env b nil bp)
+  1490	              ta (infer-uast-type la ctx env)
+  1491	              tb (infer-uast-type lb ctx env)
+  1492	              sa (when (and ta (not= ::uast/none (uast/component-type ta))) (uast/component-type ta))
+  1493	              sb (when (and tb (not= ::uast/none (uast/component-type tb))) (uast/component-type tb))
+  1494	              f32-mode? (or (= :f32 sa) (= :f32 sb))
+  1495	              u32-mode? (and (not f32-mode?) (or (= :u32 sa) (= :u32 sb)))]
+  1496	          (cond
+  1497	            f32-mode?
+  1498	            (let [la' (promote-to-f32 ctx env la ap)
+  1499	                  lb' (promote-to-f32 ctx env lb bp)]
+  1500	              (charge-uast-node! ctx path)
+  1501	              (charge-uast-node! ctx path)
+  1502	              {:type :call :op :floor
+  1503	               :args [{:type :call :op :div :args [la' lb']}]})
+  1504	
+  1505	            u32-mode?
+  1506	            (let [la' (maybe-retype-literal la :u32 ap)
+  1507	                  lb' (maybe-retype-literal lb :u32 bp)]
+  1508	              (charge-uast-node! ctx path)
+  1509	              {:type :call :op :div :args [la' lb']})
+  1510	
+  1511	            :else
+  1512	            ;; Exact signed `:i32` floor division: (a - floor_mod(a, b)) / b
+  1513	            (let [a-dup (charge-substituted-node! ctx la ap)
+  1514	                  b-dup (charge-substituted-node! ctx lb bp)]
+  1515	              (charge-uast-node! ctx path)
+  1516	              (charge-uast-node! ctx path)
+  1517	              (charge-uast-node! ctx path)
+  1518	              {:type :call :op :div
+  1519	               :args [{:type :call :op :sub
+  1520	                       :args [la
+  1521	                              {:type :call :op :mod :args [a-dup lb]}]}
+  1522	                      b-dup]}))))
+  1523	
+  1524	      ;; 6. Vector constructors vec2 / vec3 / vec4 -> :combine
+  1525	      (contains? #{"vec2" "vec3" "vec4"} op-name)
+  1526	      (let [want (case op-name "vec2" 2 "vec3" 3 "vec4" 4)
+  1527	            elem-hint (when (uast/vector-type? expected-type) (nth expected-type 1))]
+  1528	        (when-not (= want argc)
+  1529	          (refuse! :invalid-arity path
+  1530	                   (str op-name " requires exactly " want " scalar arguments")
+  1531	                   {:op op-name :expected want :actual argc}))
+  1532	        (let [raw-args (mapv (fn [[a ap]] (lower-expr ctx env a elem-hint ap)) arg-entries)
+  1533	              inferred-scalar (or elem-hint
+  1534	                                  (some (fn [n]
+  1535	                                          (when (and (plain-map? n)
+  1840	        (when (or (py-none-literal? alt) (nil-literal? alt))
+  1841	          (refuse! :missing-else-branch (conj path :alternate)
+  1842	                   "Conditional expression must have both then and else branches"))
+  1843	        (let [lt (lower-expr ctx env test-node :bool test-path)
+  1844	              lc (lower-expr ctx env (:consequent node) expected-type (conj path :consequent))
+  1845	              la (lower-expr ctx env alt expected-type (conj path :alternate))
+  1846	              branch-t (or (infer-uast-type lc ctx env) (infer-uast-type la ctx env) expected-type)
+  1847	              branch-s (when (and branch-t (not= ::uast/none (uast/component-type branch-t)))
+  1848	                         (uast/component-type branch-t))]
+  1849	          (charge-uast-node! ctx path)
+  1850	          {:type :if
+  1851	           :test lt
+  1852	           :then (maybe-retype-literal lc branch-s (conj path :consequent))
+  1853	           :else (maybe-retype-literal la branch-s (conj path :alternate))}))
+  1854	
+  1855	      :application
+  1856	      (let [op-node (:operator node)
+  1857	            ops (app-operands node)
+  1858	            op-sym (var-node-name op-node)]
+  1859	        (cond
+  1860	          ;; 1. Unbounded self-applying loop combinator (Clojure loop/recur & Python while/for)
+  1861	          (self-applying-loop-combinator? node)
+  1862	          (refuse! :unsupported-unbounded-loop path
+  1863	                   "Unbounded loops (loop/recur, while, for) are forbidden in restricted shaders")
+  1864	
+  1865	          ;; 2. Python short-circuit `and` / `or`
+  1866	          (some? (py-short-circuit-bool node path))
+  1867	          (let [{:keys [op lhs lhs-path rhs rhs-path]} (py-short-circuit-bool node path)]
+  1868	            (charge-uast-node! ctx path)
+  1869	            {:type :call
+  1870	             :op op
+  1871	             :args [(lower-expr ctx env lhs :bool lhs-path)
+  1872	                    (lower-expr ctx env rhs :bool rhs-path)]})
+  1873	
+  1874	          ;; 3. Immediate-lambda local binding `((fn [x ...] body) init ...)` (Clojure `let` / `do`)
+  1875	          ;; Evaluate ALL arguments in the ORIGINAL lexical `env` BEFORE extending
+  1876	          ;; `env` with the parameter bindings (P1-5). Sequential `let` is already
+  1877	          ;; represented as nested 1-arg lambdas.
+  1878	          (immediate-let? node)
+  1879	          (let [params (:params op-node)
+  1880	                body (:body op-node)
+  1881	                body-path (conj path :operator :body)
+  1882	                evaluated (mapv (fn [i psym init-node]
+  1883	                                  (let [init-path (conj path :operands i)]
+  1884	                                    (if (discard-param? psym)
+  1885	                                      (do (when-not (py-none-literal? init-node)
+  1886	                                            (lower-expr ctx env init-node nil init-path))
+  1887	                                          nil)
+  1888	                                      [psym (lower-expr ctx env init-node nil init-path)])))
+  1889	                                (range) params ops)
+  1890	                env' (reduce (fn [e pair]
+  1891	                               (if pair
+  1892	                                 (assoc-in e [:locals (first pair)] (second pair))
+  1893	                                 e))
+  1894	                             env
+  1895	                             evaluated)]
+  1896	            (lower-expr ctx env' body expected-type body-path))
+  1897	
+  1898	          ;; 4. Python `(py/local-get sym {:py/str "sym"})` / `clj.py/local-get` (strict canonical shape, P1-3)
+  1899	          (contains? #{'py/local-get 'clj.py/local-get} op-sym)
+  1900	          (if-let [lsym (py-local-get-sym node env)]
+  1901	            (resolve-var-node ctx env lsym path)
+  1902	            (do
+  1903	              ;; Validate every operand first so effectful operands report at their exact path!
+  1904	              (doseq [[i arg] (map-indexed vector ops)]
+  1905	                (when-not (or (py-str-literal arg) (py-none-literal? arg))
+  1906	                  (lower-expr ctx env arg nil (conj path :operands i))))
+  1907	              (refuse! :unsupported-effect path
+  1908	                       "Non-canonical py/local-get wrapper is forbidden in restricted shaders"
+  1909	                       {:op (sym->str op-sym)})))
+  1910	
+  1911	          ;; 5. Python `(py/global-get %globals {:py/str "name"})` / `clj.py/global-get` (strict canonical shape, P1-3)
+  1912	          (contains? #{'py/global-get 'clj.py/global-get} op-sym)
+  1913	          (if-let [gname (py-global-get-name node)]
+  1914	            (resolve-var-node ctx env gname path)
+  1915	            (do
+  1916	              ;; Validate every operand first so effectful operands report at their exact path!
+  1917	              (doseq [[i arg] (map-indexed vector ops)]
+  1918	                (when-not (or (= '%globals (var-node-name arg)) (py-str-literal arg) (py-none-literal? arg))
+  1919	                  (lower-expr ctx env arg nil (conj path :operands i))))
+  1920	              (refuse! :unsupported-effect path
+  1921	                       "Non-canonical py/global-get wrapper is forbidden in restricted shaders"
+  1922	                       {:op (sym->str op-sym)})))
+  1923	
+  1924	          ;; 6. Python `(py/truthy x)` / `clj.py/truthy`
+  1925	          (some? (py-truthy-inner node path))
+  1926	          (let [[inner ipath] (py-truthy-inner node path)]
+  1927	            (lower-expr ctx env inner :bool ipath))
+  1928	
+  1929	          ;; 7. Python `(py/result! x)`
+  1930	          (and (= 'py/result! op-sym) (= 1 (count ops)))
+  1931	          (lower-expr ctx env (first ops) expected-type (conj path :operands 0))
+  1932	
+  1933	          ;; 8. Python nested function or lambda -> refused as :unsupported-closure
+  1934	          (some? (py-make-function-info node path))
+  1935	          (refuse! :unsupported-closure path
+  1936	                   "Closures and nested function definitions are forbidden in restricted shaders")
+  1937	
+  1938	          ;; 9. Python `(py/call callee (py/vconj ...))` / `clj.py/call`
+  1939	          (contains? #{'py/call 'clj.py/call} op-sym)
+  1940	          (if (not= 2 (count ops))
+  1941	            (refuse! :malformed-ast path "Malformed Python call node")
+  1942	            (let [[callee-node args-node] ops
+  1943	                  callee-path (conj path :operands 0)
+  1944	                  args-path (conj path :operands 1)
+  1945	                  callee-name (or (py-global-get-name callee-node)
+  1946	                                  (when-let [ls (py-local-get-sym callee-node env)] (sym->str ls))
+  1947	                                  (when-let [vs (var-node-name callee-node)] (sym->str vs)))
+  1948	                  unpacked (unpack-py-vconj-args args-node args-path)]
+  1949	              (cond
+  1950	                (nil? callee-name)
+  1951	                (do
+  1952	                  ;; Validate callee-node so non-canonical wrappers with embedded effects
+  1953	                  ;; report their exact inner diagnostic before indirect-call refusal (P1-3).
+  1954	                  (lower-expr ctx env callee-node nil callee-path)
+  1955	                  (refuse! :unsupported-closure callee-path
+  1956	                           "Indirect or higher-order function calls are forbidden in restricted shaders"))
+  1957	
+  1958	                (nil? unpacked)
+  1959	                (refuse! :unsupported-allocation args-path
+  1960	                         "Dynamic or starred argument lists are forbidden in restricted shaders")
+  1961	
+  1962	                :else
+  1963	                (lower-call-by-name ctx env callee-name unpacked expected-type path))))
+  1964	
+  1965	          ;; 10. Python `(py/call-kw ...)` -> refused
+  1966	          (= 'py/call-kw op-sym)
+  1967	          (refuse! :unsupported-syntax path
+  1968	                   "Keyword arguments in shader calls are not supported")
+  1969	
+  1970	          ;; 11. Clojure keyword accessor `(:x v)` -> :component
+  1971	          (and (plain-map? op-node) (= :literal (:type op-node))
+  1972	               (keyword? (:value op-node))
+  1973	               (some? (component-index-of (:value op-node)))
+  1974	               (= 1 (count ops)))
+  1975	          (do (charge-uast-node! ctx path)
+  1976	              {:type :component
+  1977	               :of (lower-expr ctx env (first ops) nil (conj path :operands 0))
+  1978	               :index (component-index-of (:value op-node))})
+  1979	
+  1980	          ;; 12. Direct named application (Clojure `(op a b)` or Python `py/add` etc.)
+  1981	          (some? op-sym)
+  1982	          (let [arg-entries (mapv (fn [i a] [a (conj path :operands i)])
+  1983	                                  (range (count ops))
+  1984	                                  ops)]
+  1985	            (lower-call-by-name ctx env (sym->str op-sym) arg-entries expected-type path))
+  1986	
+  1987	          ;; 13. Non-variable operator (e.g. `((get-fn) x)` or `((fn [x] ...) a)` with mismatched arity)
+  1988	          :else
+  1989	          (refuse! :unsupported-closure (conj path :operator)
+  1990	                   "Higher-order or indirect call target is forbidden in restricted shaders")))
+  1991	
+  1992	      ;; Any unrecognized Yin uAST node type
+  1993	      (refuse! :unsupported-syntax path
+  1994	               (str "Unsupported Yin AST node type: " ntype)
+  1995	               {:node-type ntype}))))
+  1996	
+  1997	
+  1998	;; =============================================================================
+  1999	;; Python Imperative Statement-Block Lowering (SSA Pure Normalization)
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e '"'(require (quote yang.postgraphics.yin-to-uast-test)) (in-ns (quote yang.postgraphics.yin-to-uast-test)) (defn probe [ast spec param] (let [res (y2u/admit-yin-ast ast spec)] (prn (select-keys res [:status :reason]) (when (:admitted res) (uast/evaluate (:admitted res) {:params param}))))) (doseq [f (quote [(py/run-main (fn [%globals %globals-fn] heat) (print heat)) (clj.py/run-main (fn [%globals %globals-fn] heat) (print heat))])] (probe (yclj/compile f) simple-f32-spec {:sim/heat 0.4}))
+(doseq [src [\"def f(heat):\\n    return abs(heat)\\n    abs = heat\\n\" \"def f(heat):\\n    return 1.0 // 0.1\\n\" \"def f(heat):\\n    return 1 / 0\\n\" \"heat = 0.25\\ndef f():\\n    x = heat\\n    heat = 0.5\\n    return x\\n\"]] (println src) (probe (py->yin-ast src) (assoc simple-f32-spec :frontend py-frontend) {:sim/heat 0.4}))
+(probe (py->yin-ast \"def f(n):\\n    return -2147483647 // 3\\n\") simple-i32-spec {:sim/n 0})'" in /Users/sto/workspace/datomworld-wgsl-8
+exec
+/bin/zsh -lc "nl -ba src/cljc/yang/postgraphics/yin_to_uast.cljc | sed -n '1273,1308p;2025,2269p;2296,2451p'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+  1273	(defn- resolve-var-node
+  1274	  "Resolve a source variable (symbol or string) to a restricted UAST node."
+  1275	  [ctx env var-sym-or-str path]
+  1276	  (let [s (sym->str var-sym-or-str)
+  1277	        local-entry (or (when (symbol? var-sym-or-str) (get (:locals env) var-sym-or-str))
+  1278	                        (get (:locals env) (symbol s)))]
+  1279	    (cond
+  1280	      (= :unbound local-entry)
+  1281	      (refuse! :unbound-variable path
+  1282	               (str "Local variable '" s "' read before assignment")
+  1283	               {:name s})
+  1284	
+  1285	      (some? local-entry)
+  1286	      (charge-substituted-node! ctx local-entry path)
+  1287	
+  1288	      :else
+  1289	      (let [ext (resolve-external-name ctx s path)]
+  1290	        (case (:kind ext)
+  1291	          :param (do (charge-uast-node! ctx path)
+  1292	                     {:type :param :name (:name ext)})
+  1293	          :constant (do (charge-uast-node! ctx path)
+  1294	                        {:type :constant :name (:name ext)})
+  1295	          :helper (refuse! :unsupported-closure path
+  1296	                           (str "Function '" s "' cannot be used as a first-class value")
+  1297	                           {:name s})
+  1298	          :field (refuse! :invalid-field-use path
+  1299	                          (str "Field '" s "' must be indexed via read/getitem or folded")
+  1300	                          {:name s})
+  1301	          :texture (refuse! :invalid-texture-use path
+  1302	                            (str "Texture '" s "' must be sampled via sample")
+  1303	                            {:name s})
+  1304	          (refuse! :unbound-variable path
+  1305	                   (str "Unbound identifier '" s "' in restricted shader")
+  1306	                   {:name s}))))))
+  1307	
+  1308	
+  2025	(defn- lower-py-one-stmt
+  2026	  "Lower a single non-sequence Python statement with access to the remaining
+  2027	   statements `more-stmts` for early-return `if` composition. When `dead?` is
+  2028	   true (statements after an unconditional return), every statement is still
+  2029	   statically validated for effects/loops/allocations/closures/recursion at its
+  2030	   exact `:node-path` without altering the live return value (P1-6).
+  2031	   Returns `{:env env' :return uast-or-nil :consumed-rest? bool}`."
+  2032	  [ctx env ret-sym stmt path more-stmts expected-type dead?]
+  2033	  (cond
+  2034	    ;; No-op `pass` / trailing `:py/None` (and `clj.py` trailing `nil` terminator)
+  2035	    (or (py-none-literal? stmt) (nil-literal? stmt))
+  2036	    {:env env :return nil :consumed-rest? false}
+  2037	
+  2038	    ;; Unbounded loop combinator (`while` / `for`)
+  2039	    (self-applying-loop-combinator? stmt)
+  2040	    (refuse! :unsupported-unbounded-loop path
+  2041	             "Unbounded loops (while/for) are forbidden in restricted shaders")
+  2042	
+  2043	    ;; Return statement `(%ret expr)`
+  2044	    (and ret-sym
+  2045	         (plain-map? stmt)
+  2046	         (= :application (:type stmt))
+  2047	         (= ret-sym (app-op-sym stmt))
+  2048	         (= 1 (count (app-operands stmt))))
+  2049	    (let [val-node (first (app-operands stmt))]
+  2050	      (when (or (py-none-literal? val-node) (nil-literal? val-node))
+  2051	        (refuse! :missing-return-value (conj path :operands 0)
+  2052	                 "Shader function return statement must return a typed value"))
+  2053	      (let [rv (lower-expr ctx env val-node expected-type (conj path :operands 0))]
+  2054	        {:env env
+  2055	         :return (when-not dead? rv)
+  2056	         :consumed-rest? false}))
+  2057	
+  2058	    ;; Local cell assignment `(cell/set! sym rhs)` (strict canonical shape, P1-3)
+  2059	    (and (plain-map? stmt)
+  2060	         (= :application (:type stmt))
+  2061	         (= 'cell/set! (app-op-sym stmt))
+  2062	         (= 2 (count (app-operands stmt))))
+  2063	    (let [[lhs rhs] (app-operands stmt)
+  2064	          lsym (var-node-name lhs)]
+  2065	      (when-not lsym
+  2066	        (lower-expr ctx env lhs nil (conj path :operands 0)))
+  2067	      (when-not (and lsym (contains? (:local-cells env) lsym))
+  2068	        (refuse! :unsupported-effect path
+  2069	                 "Mutation of non-local or undeclared cell is forbidden in restricted shaders"
+  2070	                 {:target lsym}))
+  2071	      (let [val-uast (lower-expr ctx env rhs nil (conj path :operands 1))]
+  2072	        {:env (if dead? env (assoc-in env [:locals lsym] val-uast))
+  2073	         :return nil
+  2074	         :consumed-rest? false}))
+  2075	
+  2076	    ;; Statement `if` / `else`
+  2077	    (and (plain-map? stmt) (= :if (:type stmt)))
+  2078	    (let [test-raw (:test stmt)
+  2079	          [test-node test-path] (or (py-truthy-inner test-raw (conj path :test))
+  2080	                                    [test-raw (conj path :test)])
+  2081	          test-uast (lower-expr ctx env test-node :bool test-path)
+  2082	          then-stmts (flatten-discard-seq (:consequent stmt) (conj path :consequent))
+  2083	          else-stmts (flatten-discard-seq (:alternate stmt) (conj path :alternate))
+  2084	          r-then (lower-py-stmts ctx env ret-sym then-stmts expected-type dead?)
+  2085	          r-else (lower-py-stmts ctx env ret-sym else-stmts expected-type dead?)]
+  2086	      (cond
+  2087	        dead?
+  2088	        {:env env :return nil :consumed-rest? false}
+  2089	
+  2090	        (and (:return r-then) (:return r-else))
+  2091	        (let [rt (:return r-then)
+  2092	              re (:return r-else)
+  2093	              bt (or (infer-uast-type rt ctx env) (infer-uast-type re ctx env) expected-type)
+  2094	              bs (when (and bt (not= ::uast/none (uast/component-type bt)))
+  2095	                   (uast/component-type bt))]
+  2096	          (charge-uast-node! ctx path)
+  2097	          {:env env
+  2098	           :return {:type :if
+  2099	                    :test test-uast
+  2100	                    :then (maybe-retype-literal rt bs (conj path :consequent))
+  2101	                    :else (maybe-retype-literal re bs (conj path :alternate))}
+  2102	           :consumed-rest? false})
+  2103	
+  2104	        ;; Early return on `then` branch -> `more-stmts` forms the `else` continuation!
+  2105	        (and (:return r-then) (nil? (:return r-else)))
+  2106	        (let [r-cont (lower-py-stmts ctx (:env r-else) ret-sym more-stmts expected-type false)]
+  2107	          (if-let [re (:return r-cont)]
+  2108	            (let [rt (:return r-then)
+  2109	                  bt (or (infer-uast-type rt ctx env) (infer-uast-type re ctx env) expected-type)
+  2110	                  bs (when (and bt (not= ::uast/none (uast/component-type bt)))
+  2111	                       (uast/component-type bt))]
+  2112	              (charge-uast-node! ctx path)
+  2113	              {:env (:env r-cont)
+  2114	               :return {:type :if
+  2115	                        :test test-uast
+  2116	                        :then (maybe-retype-literal rt bs (conj path :consequent))
+  2117	                        :else (maybe-retype-literal re bs path)}
+  2118	               :consumed-rest? true})
+  2119	            (refuse! :missing-return-value path
+  2120	                     "All control-flow paths in a shader function must return a value")))
+  2121	
+  2122	        ;; Early return on `else` branch -> `more-stmts` forms the `then` continuation!
+  2123	        (and (nil? (:return r-then)) (:return r-else))
+  2124	        (let [r-cont (lower-py-stmts ctx (:env r-then) ret-sym more-stmts expected-type false)]
+  2125	          (if-let [rt (:return r-cont)]
+  2126	            (let [re (:return r-else)
+  2127	                  bt (or (infer-uast-type rt ctx env) (infer-uast-type re ctx env) expected-type)
+  2128	                  bs (when (and bt (not= ::uast/none (uast/component-type bt)))
+  2129	                       (uast/component-type bt))]
+  2130	              (charge-uast-node! ctx path)
+  2131	              {:env (:env r-cont)
+  2132	               :return {:type :if
+  2133	                        :test test-uast
+  2134	                        :then (maybe-retype-literal rt bs path)
+  2135	                        :else (maybe-retype-literal re bs (conj path :alternate))}
+  2136	               :consumed-rest? true})
+  2137	            (refuse! :missing-return-value path
+  2138	                     "All control-flow paths in a shader function must return a value")))
+  2139	
+  2140	        ;; Neither branch returned -> merge branch local assignments into pure `:if` values
+  2141	        :else
+  2142	        {:env (merge-branch-envs ctx test-uast env (:env r-then) (:env r-else) path)
+  2143	         :return nil
+  2144	         :consumed-rest? false}))
+  2145	
+  2146	    ;; Python `for` loop (`((fn [%it] ...) (py/iterable ...))`)
+  2147	    (and (immediate-let? stmt)
+  2148	         (= 1 (count (app-operands stmt)))
+  2149	         (contains? #{'py/iterable 'py/iter} (app-op-sym (first (app-operands stmt)))))
+  2150	    (refuse! :unsupported-unbounded-loop path
+  2151	             "Unbounded Python for-loops are forbidden in restricted shaders")
+  2152	
+  2153	    ;; Any other statement inside a Python function body (e.g. `print(...)`, `while`, `global-set`, etc.):
+  2154	    ;; lower as expression so effects/allocations/loops get their exact diagnostic!
+  2155	    :else
+  2156	    (do (lower-expr ctx env stmt nil path)
+  2157	        {:env env :return nil :consumed-rest? false})))
+  2158	
+  2159	
+  2160	(defn- lower-py-stmts
+  2161	  "Lower a flat ordered vector of Python `[stmt path]` pairs into
+  2162	   `{:env env' :return uast-or-nil}`, continuing to statically validate every
+  2163	   subsequent unreachable statement even after a `return` (P1-6)."
+  2164	  ([ctx env ret-sym stmts expected-type]
+  2165	   (lower-py-stmts ctx env ret-sym stmts expected-type false))
+  2166	  ([ctx env ret-sym stmts expected-type init-dead?]
+  2167	   (loop [cur-env env
+  2168	          idx 0
+  2169	          first-ret nil
+  2170	          dead? init-dead?]
+  2171	     (if (>= idx (count stmts))
+  2172	       {:env cur-env :return first-ret}
+  2173	       (let [[stmt spath] (nth stmts idx)
+  2174	             more (subvec stmts (inc idx))
+  2175	             res (lower-py-one-stmt ctx cur-env ret-sym stmt spath more expected-type dead?)]
+  2176	         (if (:consumed-rest? res)
+  2177	           {:env (:env res) :return (or first-ret (:return res))}
+  2178	           (let [ret' (or first-ret (:return res))
+  2179	                 dead' (or dead? (some? (:return res)))]
+  2180	             (recur (:env res) (inc idx) ret' dead'))))))))
+  2181	
+  2182	
+  2183	(defn- lower-py-function-body
+  2184	  "Lower a Python function's body (with or without `py/call-ec` return wrapper)
+  2185	   into a single pure restricted UAST expression."
+  2186	  [ctx env body body-path expected-type]
+  2187	  (if (and (plain-map? body)
+  2188	           (= :application (:type body))
+  2189	           (contains? #{'py/call-ec 'clj.py/call-ec} (app-op-sym body))
+  2190	           (= 1 (count (app-operands body)))
+  2191	           (plain-map? (first (app-operands body)))
+  2192	           (= :lambda (:type (first (app-operands body))))
+  2193	           (= 1 (count (:params (first (app-operands body))))))
+  2194	    (let [ret-lam (first (app-operands body))
+  2195	          ret-sym (first (:params ret-lam))
+  2196	          stmts (flatten-discard-seq (:body ret-lam) (conj body-path :operands 0 :body))
+  2197	          res (lower-py-stmts ctx env ret-sym stmts expected-type)]
+  2198	      (if-let [rv (:return res)]
+  2199	        rv
+  2200	        (refuse! :missing-return-value body-path
+  2201	                 "Python shader function must return a value on all paths")))
+  2202	    ;; Function with no `return` statement: still walk statements to catch effects/loops,
+  2203	    ;; then refuse missing return value.
+  2204	    (let [stmts (flatten-discard-seq body body-path)
+  2205	          res (lower-py-stmts ctx env nil stmts expected-type)]
+  2206	      (or (:return res)
+  2207	          (refuse! :missing-return-value body-path
+  2208	                   "Python shader function must contain a return statement")))))
+  2209	
+  2210	
+  2211	;; =============================================================================
+  2212	;; Function & Module Lowering + Static Cycle Detection
+  2213	;; =============================================================================
+  2214	
+  2215	(defn- bind-entry-params
+  2216	  "Bind entry function parameter symbols to their declared shader `:inputs`
+  2217	   (matching by `:param-map`, normalized name, or positional fallback when exact),
+  2218	   inheriting pure module-level bindings `module-locals` (P1-2) with function
+  2219	   parameters and local cells shadowing module bindings."
+  2220	  [ctx fdef module-locals]
+  2221	  (let [param-syms (:param-syms fdef)
+  2222	        param-names (:params fdef)
+  2223	        param-locals (reduce (fn [m [i psym pname]]
+  2224	                               (let [ext (resolve-external-name ctx pname (:path fdef))]
+  2225	                                 (cond
+  2226	                                   (and ext (= :param (:kind ext)))
+  2227	                                   (assoc m psym {:type :param :name (:name ext)})
+  2228	
+  2229	                                   (and (nil? ext) (= (count param-syms) (count (:inputs ctx))))
+  2230	                                   (assoc m psym {:type :param :name (:name (nth (:inputs ctx) i))})
+  2231	
+  2232	                                   :else
+  2233	                                   (refuse! :unbound-variable (:path fdef)
+  2234	                                            (str "Entry function parameter '" pname "' does not match any declared input")
+  2235	                                            {:param pname}))))
+  2236	                             {}
+  2237	                             (map vector (range) param-syms param-names))
+  2238	        local-cells (into (set param-syms) (:local-syms fdef))
+  2239	        locals-full (reduce (fn [m lsym] (assoc m lsym :unbound))
+  2240	                            (merge module-locals param-locals)
+  2241	                            (:local-syms fdef))]
+  2242	    {:locals locals-full
+  2243	     :local-cells local-cells
+  2244	     :param-types (into {} (map (fn [inp] [(:name inp) (:type inp)])) (:inputs ctx))}))
+  2245	
+  2246	
+  2247	(defn- lower-helper-def
+  2248	  "Lower one named helper function into `{:params [kw ...] :body uast-expr}`,
+  2249	   inheriting pure module-level bindings `module-locals` (P1-2)."
+  2250	  [ctx spec hkw fdef module-locals]
+  2251	  (let [q-params (mapv #(qualify-helper-param spec hkw %) (:params fdef))
+  2252	        param-locals (zipmap (:param-syms fdef)
+  2253	                             (map (fn [qk] {:type :param :name qk}) q-params))
+  2254	        local-cells (into (set (:param-syms fdef)) (:local-syms fdef))
+  2255	        locals-full (reduce (fn [m lsym] (assoc m lsym :unbound))
+  2256	                            (merge module-locals param-locals)
+  2257	                            (:local-syms fdef))
+  2258	        henv {:locals locals-full
+  2259	              :local-cells local-cells
+  2260	              :param-types {}}
+  2261	        invoked (volatile! [])
+  2262	        hctx (-> ctx
+  2263	                 (assoc :invoked-helpers invoked)
+  2264	                 (update :call-stack conj hkw)
+  2265	                 (update :call-stack-vec conj hkw))
+  2266	        body-uast (case (:kind fdef)
+  2267	                    :clj-fn (lower-expr hctx henv (:body fdef) nil (:body-path fdef))
+  2268	                    :py-fn (lower-py-function-body hctx henv (:body fdef) (:body-path fdef) nil))]
+  2269	    {:params q-params
+  2296	(defn- lower-program
+  2297	  [yin-ast spec-info]
+  2298	  (let [uast-node-limit (get-in spec-info [:policy :uast-limits :max-nodes] max-uast-output-nodes)
+  2299	        [root root-path] (unwrap-run-main yin-ast [:root])
+  2300	        stmts (flatten-discard-seq root root-path)
+  2301	        ;; Partition top-level statements into named function defs, top-level py assigns, and expressions.
+  2302	        ;; Preserve final-expression position (never strip Clojure `nil` in `(do heat nil)`; P2-7).
+  2303	        ;; Only Python's `:py/None` (or trailing `nil` terminator on a pure `clj.py` module) is elided.
+  2304	        parsed (reduce (fn [acc [stmt spath]]
+  2305	                         (cond
+  2306	                           (py-none-literal? stmt) acc
+  2307	
+  2308	                           (some? (extract-top-level-fn stmt spath))
+  2309	                           (let [fdef (extract-top-level-fn stmt spath)]
+  2310	                             (update acc :fns conj fdef))
+  2311	
+  2312	                           (some? (extract-py-top-assign stmt spath))
+  2313	                           (update acc :top-assigns conj (extract-py-top-assign stmt spath))
+  2314	
+  2315	                           :else
+  2316	                           (update acc :exprs conj [stmt spath])))
+  2317	                       {:fns [] :top-assigns [] :exprs []}
+  2318	                       stmts)
+  2319	        fns (:fns parsed)
+  2320	        top-assigns (:top-assigns parsed)
+  2321	        ;; Strip trailing `nil` ONLY when it is the `clojure-core-v1` Python module
+  2322	        ;; terminator following Python `def`/assignments with zero other expressions.
+  2323	        py-module? (and (empty? (remove nil-literal? (map first (:exprs parsed))))
+  2324	                        (or (some #(= :py-fn (:kind %)) fns) (seq top-assigns)))
+  2325	        exprs (if (and py-module? (= 1 (count (:exprs parsed))) (nil-literal? (ffirst (:exprs parsed))))
+  2326	                []
+  2327	                (:exprs parsed))
+  2328	        ;; Determine entry expression vs entry function + helper functions
+  2329	        [entry-mode entry-target helper-fns]
+  2330	        (cond
+  2331	          ;; Case 1: One or more trailing expressions (Clojure expr / `(do (defn helper ...) expr)` / Python top-level script)
+  2332	          (seq exprs)
+  2333	          [:expr exprs fns]
+  2334	
+  2335	          ;; Case 2: Only top-level function definitions -> pick `:entry` if specified, else last defined function
+  2336	          (seq fns)
+  2337	          (if-let [ename (:entry spec-info)]
+  2338	            (let [norm-e (normalize-ident ename)
+  2339	                  match (first (filter #(= norm-e (normalize-ident (:source-name %))) fns))]
+  2340	              (if match
+  2341	                [:fn match (vec (remove #(= (:source-name %) (:source-name match)) fns))]
+  2342	                (refuse! :entry-not-found [:spec :entry]
+  2343	                         (str "Entry function '" ename "' not found in Yin AST")
+  2344	                         {:entry ename})))
+  2345	            [:fn (peek fns) (pop fns)])
+  2346	
+  2347	          :else
+  2348	          (refuse! :empty-program [:root]
+  2349	                   "Yin Universal AST contains no shader expression or function definition"))
+  2350	        ;; Register helper function names
+  2351	        helper-entries (mapv (fn [h]
+  2352	                               (let [hkw (qualify-helper-name spec-info (:source-name h))]
+  2353	                                 {:kw hkw :def h}))
+  2354	                             helper-fns)
+  2355	        helper-by-source (into {}
+  2356	                               (mapcat (fn [{:keys [kw def]}]
+  2357	                                         [[(:source-name def) kw]
+  2358	                                          [(normalize-ident (:source-name def)) kw]]))
+  2359	                               helper-entries)
+  2360	        helper-defs (into {} (map (fn [{:keys [kw def]}] [kw def])) helper-entries)
+  2361	        ;; Include self-name of entry function in helper-by-source ONLY for recursion detection!
+  2362	        entry-kw (when (= :fn entry-mode)
+  2363	                   (qualify-helper-name spec-info (:source-name entry-target)))
+  2364	        helper-by-source-with-entry (if entry-kw
+  2365	                                      (assoc helper-by-source
+  2366	                                             (:source-name entry-target) entry-kw
+  2367	                                             (normalize-ident (:source-name entry-target)) entry-kw)
+  2368	                                      helper-by-source)
+  2369	        helper-defs-with-entry (if entry-kw
+  2370	                                 (assoc helper-defs entry-kw entry-target)
+  2371	                                 helper-defs)
+  2372	        name-idx (build-name-index spec-info)
+  2373	        base-ctx (merge name-idx
+  2374	                        {:id (:id spec-info)
+  2375	                         :stage (:stage spec-info)
+  2376	                         :inputs (:inputs spec-info)
+  2377	                         :outputs (:outputs spec-info)
+  2378	                         :param-map (:param-map spec-info)
+  2379	                         :predeclared-functions (:functions spec-info)
+  2380	                         :helper-by-source-name helper-by-source-with-entry
+  2381	                         :helper-defs helper-defs-with-entry
+  2382	                         :function-return-types {}
+  2383	                         :call-stack #{}
+  2384	                         :call-stack-vec []
+  2385	                         :uast-node-limit uast-node-limit
+  2386	                         :uast-budget (volatile! uast-node-limit)})
+  2387	        ;; P1-2: ALWAYS validate and lower EVERY module-level assignment in source
+  2388	        ;; order (catching effects like `x = print(1)` and preserving pure module
+  2389	        ;; bindings like `heat = 0.25` in scope for BOTH `:fn` and `:expr` modes!).
+  2390	        init-mod-env {:locals {}
+  2391	                      :local-cells #{}
+  2392	                      :param-types (into {} (map (fn [inp] [(:name inp) (:type inp)])) (:inputs spec-info))}
+  2393	        mod-env (reduce (fn [e {:keys [name rhs rhs-path]}]
+  2394	                          (let [v (lower-expr base-ctx e rhs nil rhs-path)]
+  2395	                            (assoc-in e [:locals (symbol name)] v)))
+  2396	                        init-mod-env
+  2397	                        top-assigns)
+  2398	        module-locals (:locals mod-env)
+  2399	        ;; Lower all helper functions and detect direct & mutual recursion
+  2400	        [lowered-helpers helper-calls helper-ret-types]
+  2401	        (reduce (fn [[hmap cmap rmap] {:keys [kw def]}]
+  2402	                  (let [res (lower-helper-def base-ctx spec-info kw def module-locals)
+  2403	                        rt (infer-uast-type (:body res) base-ctx {:param-types {}})]
+  2404	                    [(assoc hmap kw {:params (:params res) :body (:body res)})
+  2405	                     (assoc cmap kw (:invoked res))
+  2406	                     (cond-> rmap rt (assoc kw rt))]))
+  2407	                [(:functions spec-info) {} {}]
+  2408	                helper-entries)
+  2409	        _ (check-helper-cycles! helper-calls)
+  2410	        ;; Lower entry body for declared output(s)
+  2411	        out0 (first (:outputs spec-info))
+  2412	        _ (when (> (count (:outputs spec-info)) 1)
+  2413	            (refuse! :unsupported-multi-output [:spec :outputs]
+  2414	                     "Single-expression Yin AST lowering currently expects 1 declared output; pass one output in :outputs"))
+  2415	        entry-invoked (volatile! [])
+  2416	        entry-ctx (cond-> (assoc base-ctx
+  2417	                                 :function-return-types helper-ret-types
+  2418	                                 :invoked-helpers entry-invoked)
+  2419	                    entry-kw (-> (update :call-stack conj entry-kw)
+  2420	                                 (update :call-stack-vec conj entry-kw)))
+  2421	        entry-body
+  2422	        (case entry-mode
+  2423	          :fn
+  2424	          (let [eenv (bind-entry-params entry-ctx entry-target module-locals)]
+  2425	            (case (:kind entry-target)
+  2426	              :clj-fn (lower-expr entry-ctx eenv (:body entry-target) (:type out0) (:body-path entry-target))
+  2427	              :py-fn (lower-py-function-body entry-ctx eenv (:body entry-target) (:body-path entry-target) (:type out0))))
+  2428	
+  2429	          :expr
+  2430	          (let [;; Check all leading expressions (must be pure; effects/loops/allocs are caught)
+  2431	                _ (doseq [[e ep] (butlast exprs)]
+  2432	                    (lower-expr entry-ctx mod-env e nil ep))
+  2433	                [last-e last-ep] (peek exprs)]
+  2434	            (lower-expr entry-ctx mod-env last-e (:type out0) last-ep)))
+  2435	        ;; Also check for mutual recursion cycles passing through the entry function
+  2436	        _ (when entry-kw
+  2437	            (check-helper-cycles! (assoc helper-calls entry-kw @entry-invoked)))
+  2438	        definition {:dao.postgraphics.model/definition (:id spec-info)
+  2439	                    :version uast/version
+  2440	                    :stage (:stage spec-info)
+  2441	                    :inputs (:inputs spec-info)
+  2442	                    :outputs (:outputs spec-info)
+  2443	                    :constants (:constants spec-info)
+  2444	                    :fields (:fields spec-info)
+  2445	                    :textures (:textures spec-info)
+  2446	                    :bodies {(:name out0) entry-body}
+  2447	                    :functions lowered-helpers}]
+  2448	    {:status :ok
+  2449	     :definition definition
+  2450	     :diagnostics []}))
+  2451	
+
+ exited 1 in 7916ms:
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+#object[clojure.lang.Namespace 0x365e3ddd "yang.postgraphics.yin-to-uast-test"]
+#'yang.postgraphics.yin-to-uast-test/probe
+{:status :ok} {:outputs #:out{:val 0.4}}
+{:status :ok} {:outputs #:out{:val 0.4}}
+def f(heat):
+    return abs(heat)
+    abs = heat
+
+{:status :refused, :reason :unsupported-closure} nil
+def f(heat):
+    return 1.0 // 0.1
+
+{:status :ok} {:outputs #:out{:val 10.0}}
+def f(heat):
+    return 1 / 0
+
+{:clojure.main/message
+ "Execution error (ExceptionInfo) at dao.postgraphics.uast/refuse! (uast.cljc:2018).\ndao.postgraphics.uast refused: nonfinite-output\n",
+ :clojure.main/triage
+ {:clojure.error/class clojure.lang.ExceptionInfo,
+  :clojure.error/line 2018,
+  :clojure.error/cause
+  "dao.postgraphics.uast refused: nonfinite-output",
+  :clojure.error/symbol dao.postgraphics.uast/refuse!,
+  :clojure.error/source "uast.cljc",
+  :clojure.error/phase :execution},
+ :clojure.main/trace
+ {:via
+  [{:type clojure.lang.ExceptionInfo,
+    :message "dao.postgraphics.uast refused: nonfinite-output",
+    :data
+    {:dao.postgraphics/refusal :nonfinite-output,
+     :path [:bodies :out/val],
+     :detail {:value ##Inf}},
+    :at
+    [dao.postgraphics.uast$refuse_BANG_
+     invokeStatic
+     "uast.cljc"
+     2018]}],
+  :trace
+  [[dao.postgraphics.uast$refuse_BANG_ invokeStatic "uast.cljc" 2018]
+   [dao.postgraphics.uast$refuse_BANG_ invoke "uast.cljc" 2016]
+   [dao.postgraphics.uast$check_output invokeStatic "uast.cljc" 2561]
+   [dao.postgraphics.uast$check_output invoke "uast.cljc" 2556]
+   [dao.postgraphics.uast$evaluate$fn__8324 invoke "uast.cljc" 2650]
+   [clojure.core$map$fn__5952$fn__5953 invoke "core.clj" 2759]
+   [clojure.lang.PersistentVector reduce "PersistentVector.java" 418]
+   [clojure.core$transduce invokeStatic "core.clj" 7025]
+   [clojure.core$into invokeStatic "core.clj" 7042]
+   [clojure.core$into invoke "core.clj" 7029]
+   [dao.postgraphics.uast$evaluate invokeStatic "uast.cljc" 2647]
+   [dao.postgraphics.uast$evaluate invoke "uast.cljc" 2604]
+   [yang.postgraphics.yin_to_uast_test$probe
+    invokeStatic
+    "NO_SOURCE_FILE"
+    1]
+   [yang.postgraphics.yin_to_uast_test$probe invoke "NO_SOURCE_FILE" 1]
+   [yang.postgraphics.yin_to_uast_test$eval20548
+    invokeStatic
+    "NO_SOURCE_FILE"
+    2]
+   [yang.postgraphics.yin_to_uast_test$eval20548
+    invoke
+    "NO_SOURCE_FILE"
+    2]
+   [clojure.lang.Compiler eval "Compiler.java" 7757]
+   [clojure.lang.Compiler eval "Compiler.java" 7712]
+   [clojure.core$eval invokeStatic "core.clj" 3232]
+   [clojure.main$eval_opt invokeStatic "main.clj" 489]
+   [clojure.main$eval_opt invoke "main.clj" 483]
+   [clojure.main$initialize invokeStatic "main.clj" 509]
+   [clojure.main$null_opt invokeStatic "main.clj" 543]
+   [clojure.main$null_opt invoke "main.clj" 540]
+   [clojure.main$main invokeStatic "main.clj" 665]
+   [clojure.main$main doInvoke "main.clj" 617]
+   [clojure.lang.RestFn applyTo "RestFn.java" 140]
+   [clojure.lang.Var applyTo "Var.java" 707]
+   [clojure.main main "main.java" 40]],
+  :cause "dao.postgraphics.uast refused: nonfinite-output",
+  :data
+  {:dao.postgraphics/refusal :nonfinite-output,
+   :path [:bodies :out/val],
+   :detail {:value ##Inf}}}}
+
+Execution error (ExceptionInfo) at dao.postgraphics.uast/refuse! (uast.cljc:2018).
+dao.postgraphics.uast refused: nonfinite-output
+
+
+codex
+I reproduced an effect bypass in both `run-main` wrappers. Admission accepts an extra `(print heat)` operand and drops it. I also found a floor-division discrepancy and will check it alongside module binding order and replay verification.
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e '"'(require (quote yang.postgraphics.yin-to-uast-test)) (in-ns (quote yang.postgraphics.yin-to-uast-test)) (defn probe [ast spec param] (let [res (y2u/admit-yin-ast ast spec)] (prn (select-keys res [:status :reason]) (when (:admitted res) (uast/evaluate (:admitted res) {:params param}))))) (doseq [src [\"heat = 0.25\\ndef g():\\n    return heat\\nx = g()\\nheat = 0.75\\ndef f():\\n    return x\\n\" \"def f(heat):\\n    return heat\\n    x = heat\\n    return x\\n\" \"def f(heat):\\n    return heat\\nf = 0.25\\n\" \"def f(heat):\\n    return (16777217 - 16777216) / 2\\n\"]] (println src) (probe (py->yin-ast src) (assoc simple-f32-spec :frontend py-frontend) {:sim/heat 0.4}))
+(doseq [expr [\"-2147483647 // 3\" \"2147483647 // -2\"]] (println expr) (probe (py->yin-ast (str \"def f(n):\\n    return \" expr \"\\n\")) simple-i32-spec {:sim/n 0}))
+(clojure.test/run-tests (quote yang.postgraphics.yin-to-uast-test))'" in /Users/sto/workspace/datomworld-wgsl-8
+exec
+/bin/zsh -lc "nl -ba src/cljc/yang/postgraphics/yin_to_uast.cljc | sed -n '129,189p;2599,2885p'; python3 -B -c 'print(1.0//0.1, -2147483647//3, 2147483647//-2)' ; rg -n 'mod|:div' src/cljc/yang/postgraphics/wgpu/uast.cljc | grep -E 'mod |:mod|:div' | head -20" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 11876ms:
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+#object[clojure.lang.Namespace 0x253359b0 "yang.postgraphics.yin-to-uast-test"]
+#'yang.postgraphics.yin-to-uast-test/probe
+heat = 0.25
+def g():
+    return heat
+x = g()
+heat = 0.75
+def f():
+    return x
+
+{:status :ok} {:outputs #:out{:val 0.75}}
+def f(heat):
+    return heat
+    x = heat
+    return x
+
+{:status :refused, :reason :unbound-variable} nil
+def f(heat):
+    return heat
+f = 0.25
+
+{:status :ok} {:outputs #:out{:val 0.4}}
+def f(heat):
+    return (16777217 - 16777216) / 2
+
+{:status :ok} {:outputs #:out{:val 0.5}}
+-2147483647 // 3
+{:status :ok} {:outputs #:out{:val 715827882}}
+2147483647 // -2
+{:status :ok} {:outputs #:out{:val 1073741824}}
+
+Testing yang.postgraphics.yin-to-uast-test
+
+Ran 20 tests containing 657 assertions.
+0 failures, 0 errors.
+{:test 20, :pass 657, :fail 0, :error 0, :type :summary}
+
+ succeeded in 7633ms:
+   129	(defn- bounded-walk
+   130	  "Total, fail-fast structural walk over arbitrary EDN/Yin AST values enforcing
+   131	   strict depth and node budgets, rejecting sorted collections and nonfinite
+   132	   numbers BEFORE any `dao.jing/segment-key`, `world/address`, or recursion."
+   133	  [x depth path max-depth budget]
+   134	  (vswap! budget dec)
+   135	  (cond
+   136	    (neg? @budget)
+   137	    (refuse :node-limit-exceeded path
+   138	            "Input structural node count exceeds local budget"
+   139	            {:limit max-yin-ast-nodes})
+   140	
+   141	    (> depth max-depth)
+   142	    (refuse :depth-exceeded path
+   143	            "Input structural depth exceeds local budget"
+   144	            {:depth depth :limit max-depth})
+   145	
+   146	    (sorted? x)
+   147	    (refuse :sorted-collection path
+   148	            "Sorted collections are forbidden in canonical shader inputs")
+   149	
+   150	    (and (numeric-scalar? x) (not (finite-number? x)))
+   151	    (refuse :nonfinite-number path
+   152	            "Nonfinite floating-point value is forbidden")
+   153	
+   154	    (map? x)
+   155	    (if (> (count x) @budget)
+   156	      (refuse :node-limit-exceeded path
+   157	              "Map width exceeds remaining local node budget")
+   158	      (reduce-kv
+   159	        (fn [_ k v]
+   160	          (if-let [err (or (bounded-walk k (inc depth) (conj path :key) max-depth budget)
+   161	                           (bounded-walk v (inc depth)
+   162	                                         (conj path (if (or (keyword? k) (symbol? k) (string? k))
+   163	                                                      k
+   164	                                                      :val))
+   165	                                         max-depth budget))]
+   166	            (reduced err)
+   167	            nil))
+   168	        nil
+   169	        x))
+   170	
+   171	    (or (vector? x) (list? x) (seq? x) (set? x) (coll? x))
+   172	    (loop [i 0
+   173	           s (seq x)]
+   174	      (when s
+   175	        (if-let [err (bounded-walk (first s) (inc depth) (conj path i) max-depth budget)]
+   176	          err
+   177	          (recur (inc i) (next s)))))
+   178	
+   179	    :else nil))
+   180	
+   181	
+   182	(defn- bounded-check
+   183	  [x root-path max-depth max-nodes]
+   184	  (bounded-walk x 0 root-path max-depth (volatile! max-nodes)))
+   185	
+   186	
+   187	;; =============================================================================
+   188	;; Spec Validation & Normalization
+   189	;; =============================================================================
+  2599	(defn- safe-address
+  2600	  "Run bounded fail-fast structural validation BEFORE hashing `payload` with
+  2601	   `dao.jing/segment-key`, converting any encoding failure into a structured
+  2602	   `{:status :refused ...}` map (P2-8)."
+  2603	  [payload path max-depth max-nodes]
+  2604	  (if-let [err (bounded-check payload path max-depth max-nodes)]
+  2605	    err
+  2606	    (try
+  2607	      {:status :ok :address (jing/segment-key payload)}
+  2608	      (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+  2609	        (refuse :encoding-error path
+  2610	                (str "Canonical encoding failed: " e))))))
+  2611	
+  2612	
+  2613	(defn store-put
+  2614	  "Content-address `payload` via canonical CBOR bytes and persist it into `store`
+  2615	   (either a pure `provenance-store` or a `dao.jing` handle). Runs bounded
+  2616	   structural validation BEFORE encoding (P2-8), verifies byte-for-byte
+  2617	   equality on digest hit, and fails closed on collision."
+  2618	  [store payload]
+  2619	  (if-let [err (bounded-check payload [:store :payload] max-yin-ast-depth max-yin-ast-nodes)]
+  2620	    err
+  2621	    (cond
+  2622	      (jing-handle? store)
+  2623	      (try
+  2624	        (let [addr (jing/materialize! store payload)]
+  2625	          {:status :ok :store store :address addr})
+  2626	        (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+  2627	          (refuse :store-error [:store] (str "DaoJing materialize failed: " e))))
+  2628	
+  2629	      (pure-store? store)
+  2630	      (try
+  2631	        (let [bs (jing/canonical-bytes payload)
+  2632	              addr (jing/segment-key payload)
+  2633	              entries (get store provenance-store-entries-key)
+  2634	              existing (get entries addr)]
+  2635	          (if existing
+  2636	            (if (cbor/bytes= existing bs)
+  2637	              {:status :ok :store store :address addr}
+  2638	              (refuse :digest-collision [:store addr]
+  2639	                      "Content-addressed store detected unequal bytes at identical address"))
+  2640	            {:status :ok
+  2641	             :store (assoc-in store [provenance-store-entries-key addr] bs)
+  2642	             :address addr}))
+  2643	        (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+  2644	          (refuse :store-error [:store] (str "Canonical encoding failed: " e))))
+  2645	
+  2646	      :else
+  2647	      (refuse :invalid-store [:store]
+  2648	              "Expected a provenance-store map or dao.jing byte-store handle"))))
+  2649	
+  2650	
+  2651	(defn store-get
+  2652	  "Retrieve and hash-verify the payload stored at BLAKE3 content address `address`."
+  2653	  [store address]
+  2654	  (cond
+  2655	    (not (world/content-address? address))
+  2656	    (refuse :invalid-address [:store :address]
+  2657	            "Provenance lookup requires a canonical BLAKE3 :segment/blake3-... address"
+  2658	            {:address address})
+  2659	
+  2660	    (jing-handle? store)
+  2661	    (try
+  2662	      (let [v (jing/get store address ::missing)]
+  2663	        (if (= ::missing v)
+  2664	          (refuse :not-found [:store address] "Content address not found in DaoJing store")
+  2665	          {:status :ok :value v :address address}))
+  2666	      (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+  2667	        (refuse :integrity-error [:store address]
+  2668	                (str "Stored bytes failed hash verification: " e))))
+  2669	
+  2670	    (pure-store? store)
+  2671	    (let [entries (get store provenance-store-entries-key)]
+  2672	      (if-let [bs (get entries address)]
+  2673	        (try
+  2674	          {:status :ok
+  2675	           :value (jing/segment-value address bs)
+  2676	           :address address}
+  2677	          (catch #?(:jolt Exception :cljd Object :clj Throwable :cljs :default) e
+  2678	            (refuse :integrity-error [:store address]
+  2679	                    (str "Stored bytes failed hash verification: " e))))
+  2680	        (refuse :not-found [:store address] "Content address not found in provenance store")))
+  2681	
+  2682	    :else
+  2683	    (refuse :invalid-store [:store]
+  2684	            "Expected a provenance-store map or dao.jing byte-store handle")))
+  2685	
+  2686	
+  2687	(defn store-provenance
+  2688	  "Persist `source-ast`, Stage-1 `source-derivation`, and optional Stage-2
+  2689	   `target-derivation` into `store`, running bounded validation BEFORE hashing
+  2690	   (P2-8) and verifying hash links between every stage.
+  2691	
+  2692	   Arities:
+  2693	   - `(store-provenance store records-map)` where `records-map` carries any of
+  2694	     `:source-ast`, `:source-derivation`, `:target-derivation` (or `:derivation`
+  2695	     from `wgpu-uast/compile-wgsl`).
+  2696	   - `(store-provenance store admit-result target-derivation)`"
+  2697	  ([store records]
+  2698	   (if-not (plain-map? records)
+  2699	     (refuse :invalid-records [:provenance] "Provenance records must be a plain map")
+  2700	     (let [source-ast (:source-ast records)
+  2701	           src-rec (:source-derivation records)
+  2702	           tgt-rec (or (:target-derivation records)
+  2703	                       (when (and (plain-map? (:derivation records))
+  2704	                                  (= :target-lowering
+  2705	                                     (get-in records [:derivation :dao.postgraphics.derivation/kind])))
+  2706	                         (:derivation records)))
+  2707	           ast-addr-res (when (some? source-ast)
+  2708	                          (safe-address source-ast [:provenance :source-ast]
+  2709	                                        max-yin-ast-depth max-yin-ast-nodes))
+  2710	           src-bound-err (when (some? src-rec)
+  2711	                           (bounded-check src-rec [:provenance :source-derivation]
+  2712	                                          max-spec-depth max-spec-nodes))
+  2713	           tgt-bound-err (when (some? tgt-rec)
+  2714	                           (bounded-check tgt-rec [:provenance :target-derivation]
+  2715	                                          max-spec-depth max-spec-nodes))]
+  2716	       (cond
+  2717	         (and ast-addr-res (not= :ok (:status ast-addr-res)))
+  2718	         ast-addr-res
+  2719	
+  2720	         (some? src-bound-err)
+  2721	         src-bound-err
+  2722	
+  2723	         (some? tgt-bound-err)
+  2724	         tgt-bound-err
+  2725	
+  2726	         (and src-rec (not (and (uast/derivation-record? src-rec)
+  2727	                                (= :source-admission (:dao.postgraphics.derivation/kind src-rec)))))
+  2728	         (refuse :invalid-derivation-record [:provenance :source-derivation]
+  2729	                 "Invalid Stage-1 :source-admission derivation record")
+  2730	
+  2731	         (and tgt-rec (not (and (uast/derivation-record? tgt-rec)
+  2732	                                (= :target-lowering (:dao.postgraphics.derivation/kind tgt-rec)))))
+  2733	         (refuse :invalid-derivation-record [:provenance :target-derivation]
+  2734	                 "Invalid Stage-2 :target-lowering derivation record")
+  2735	
+  2736	         (and ast-addr-res src-rec
+  2737	              (not= (:address ast-addr-res)
+  2738	                    (:dao.postgraphics.derivation/source-ast src-rec)))
+  2739	         (refuse :provenance-mismatch [:provenance :source-ast]
+  2740	                 "Stage-1 derivation :source-ast address does not match canonical address of :source-ast")
+  2741	
+  2742	         (and src-rec tgt-rec
+  2743	              (not= (world/address src-rec)
+  2744	                    (:dao.postgraphics.derivation/parent tgt-rec)))
+  2745	         (refuse :provenance-mismatch [:provenance :target-derivation]
+  2746	                 "Stage-2 derivation :parent address does not match Stage-1 :source-derivation address")
+  2747	
+  2748	         :else
+  2749	         (let [items (cond-> []
+  2750	                       (some? source-ast) (conj [:source-ast source-ast])
+  2751	                       (some? src-rec) (conj [:source-derivation src-rec])
+  2752	                       (some? tgt-rec) (conj [:target-derivation tgt-rec]))]
+  2753	           (if (empty? items)
+  2754	             (refuse :invalid-records [:provenance]
+  2755	                     "Expected at least one of :source-ast, :source-derivation, or :target-derivation")
+  2756	             (reduce (fn [acc [k payload]]
+  2757	                       (if (not= :ok (:status acc))
+  2758	                         (reduced acc)
+  2759	                         (let [r (store-put (:store acc) payload)]
+  2760	                           (if (= :ok (:status r))
+  2761	                             (-> acc
+  2762	                                 (assoc :store (:store r))
+  2763	                                 (assoc-in [:addresses k] (:address r)))
+  2764	                             (reduced r)))))
+  2765	                     {:status :ok :store store :addresses {}}
+  2766	                     items)))))))
+  2767	  ([store admit-result target-derivation]
+  2768	   (if-not (plain-map? admit-result)
+  2769	     (refuse :invalid-records [:provenance] "Admission result must be a plain map")
+  2770	     (store-provenance store
+  2771	                       (assoc (select-keys admit-result [:source-ast :source-derivation])
+  2772	                              :target-derivation
+  2773	                              (if (and (plain-map? target-derivation)
+  2774	                                       (contains? target-derivation :derivation))
+  2775	                                (:derivation target-derivation)
+  2776	                                target-derivation))))))
+  2777	
+  2778	
+  2779	(defn retrieve-source-ast
+  2780	  "Walk immutable derivation provenance in `store` starting ONLY from a Stage-2
+  2781	   `:target-lowering` record (or its address) OR a Stage-1 `:source-admission`
+  2782	   record (or its address) to retrieve and hash-verify the original Yin
+  2783	   Universal AST (§5.2 unitarity), running bounded validation BEFORE hashing (P2-8)."
+  2784	  [store derivation-or-address]
+  2785	  (let [resolved (if (world/content-address? derivation-or-address)
+  2786	                   (store-get store derivation-or-address)
+  2787	                   (if-let [err (bounded-check derivation-or-address [:derivation]
+  2788	                                               max-spec-depth max-spec-nodes)]
+  2789	                     err
+  2790	                     {:status :ok :value derivation-or-address}))]
+  2791	    (if (not= :ok (:status resolved))
+  2792	      resolved
+  2793	      (let [rec (:value resolved)]
+  2794	        (if-not (and (plain-map? rec) (uast/derivation-record? rec))
+  2795	          (refuse :invalid-derivation-record [:derivation]
+  2796	                  "Expected a valid Stage-1 or Stage-2 derivation record")
+  2797	          (let [[tgt-rec src-res]
+  2798	                (case (:dao.postgraphics.derivation/kind rec)
+  2799	                  :target-lowering
+  2800	                  [rec (store-get store (:dao.postgraphics.derivation/parent rec))]
+  2801	                  :source-admission
+  2802	                  [nil {:status :ok :value rec :address (world/address rec)}])]
+  2803	            (if (not= :ok (:status src-res))
+  2804	              src-res
+  2805	              (let [src-rec (:value src-res)
+  2806	                    src-addr (or (:address src-res) (world/address src-rec))]
+  2807	                (if-not (and (plain-map? src-rec)
+  2808	                             (uast/derivation-record? src-rec)
+  2809	                             (= :source-admission (:dao.postgraphics.derivation/kind src-rec)))
+  2810	                  (refuse :invalid-derivation-record [:derivation :parent]
+  2811	                          "Parent record is not a valid Stage-1 :source-admission record")
+  2812	                  (let [ast-addr (:dao.postgraphics.derivation/source-ast src-rec)
+  2813	                        ast-res (store-get store ast-addr)]
+  2814	                    (if (not= :ok (:status ast-res))
+  2815	                      ast-res
+  2816	                      (if-let [ast-err (bounded-check (:value ast-res) [:derivation :source-ast]
+  2817	                                                      max-yin-ast-depth max-yin-ast-nodes)]
+  2818	                        ast-err
+  2819	                        (cond-> {:status :ok
+  2820	                                 :source-ast (:value ast-res)
+  2821	                                 :source-ast-address ast-addr
+  2822	                                 :source-derivation src-rec
+  2823	                                 :source-derivation-address src-addr}
+  2824	                          tgt-rec (assoc :target-derivation tgt-rec))))))))))))))
+  2825	
+  2826	
+  2827	(defn replay-from-derivation
+  2828	  "Independent unitarity replay after cache eviction (§5.2, §10 wgsl-8):
+  2829	   starting ONLY from `derivation-or-address` and content-addressed `store`,
+  2830	   retrieves the original Yin Universal AST, re-lowers and locally re-admits it
+  2831	   from scratch under `spec`, and checks BOTH:
+  2832	   - `:graph-equivalent?` — re-derived restricted UAST graph address equals
+  2833	     recorded `:dao.postgraphics.derivation/restricted` (refuses `:replay-mismatch`
+  2834	     if not), AND
+  2835	   - `:policy-match?` & `:stage1-match?` — re-derived `:policy` digest and
+  2836	     Stage-1 `source-derivation-address` exactly equal the recorded Stage-1
+  2837	     derivation record (P2-9).
+  2838	   Sets `:verified? true` ONLY when restricted graph, recorded policy, AND exact
+  2839	   Stage-1 derivation address all match."
+  2840	  [store derivation-or-address spec]
+  2841	  (let [ret (retrieve-source-ast store derivation-or-address)]
+  2842	    (if (not= :ok (:status ret))
+  2843	      ret
+  2844	      (let [src-rec (:source-derivation ret)
+  2845	            recorded-fe (:dao.postgraphics.derivation/frontend src-rec)
+  2846	            recorded-restricted (:dao.postgraphics.derivation/restricted src-rec)
+  2847	            recorded-policy (:dao.postgraphics.derivation/policy src-rec)
+  2848	            recorded-src-addr (:source-derivation-address ret)
+  2849	            spec-err (when (plain-map? spec)
+  2850	                       (bounded-check spec [:spec] max-spec-depth max-spec-nodes))]
+  2851	        (cond
+  2852	          (not (plain-map? spec))
+  2853	          (refuse :invalid-spec [:spec] "Replay specification must be a plain map")
+  2854	
+  2855	          (some? spec-err)
+  2856	          spec-err
+  2857	
+  2858	          (and (contains? spec :frontend) (not= (:frontend spec) recorded-fe))
+  2859	          (refuse :frontend-mismatch [:spec :frontend]
+  2860	                  "Replay :frontend does not match recorded Stage-1 derivation :frontend"
+  2861	                  {:expected recorded-fe :actual (:frontend spec)})
+  2862	
+  2863	          :else
+  2864	          (let [replay-spec (assoc spec :frontend recorded-fe)
+  2865	                re-admitted (admit-yin-ast (:source-ast ret) replay-spec)]
+  2866	            (if (not= :ok (:status re-admitted))
+  2867	              re-admitted
+  2868	              (let [re-graph-addr (get-in re-admitted [:admitted :key :graph])
+  2869	                    re-policy (get-in re-admitted [:source-derivation :dao.postgraphics.derivation/policy])
+  2870	                    re-src-addr (:source-derivation-address re-admitted)
+  2871	                    graph-equiv? (= re-graph-addr recorded-restricted)
+  2872	                    policy-match? (= re-policy recorded-policy)
+  2873	                    stage1-match? (and (= re-src-addr recorded-src-addr)
+  2874	                                       (= (:source-derivation re-admitted) src-rec))
+  2875	                    exact-verified? (and graph-equiv? policy-match? stage1-match?)]
+  2876	                (if-not graph-equiv?
+  2877	                  (refuse :replay-mismatch [:derivation :restricted]
+  2878	                          "Independent replay produced a different restricted UAST graph address"
+  2879	                          {:recorded recorded-restricted :replayed re-graph-addr})
+  2880	                  (assoc re-admitted
+  2881	                         :retrieved ret
+  2882	                         :graph-equivalent? true
+  2883	                         :policy-match? policy-match?
+  2884	                         :stage1-match? stage1-match?
+  2885	                         :verified? exact-verified?))))))))))
+python3: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+python3: error: couldn't create cache file '/tmp/xcrun_db-4JeXzEp3' (errno=Operation not permitted)
+2026-12-31 03:18:55.957 xcodebuild[94803:61847259]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:18:56.590 xcodebuild[94803:61847257] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+python3: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+python3: error: couldn't create cache file '/tmp/xcrun_db-1KkIg0zv' (errno=Operation not permitted)
+2026-12-31 03:18:58.477 xcodebuild[94843:61847578]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:18:59.264 xcodebuild[94843:61847571] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+9.0 -715827883 -1073741824
+178:  [(mod u 256)
+179:   (mod (quot u 256) 256)
+180:   (mod (quot u 65536) 256)
+181:   (mod (quot u 16777216) 256)])
+1419:   expression with no `:sample`, `:fold`, `:read`, `:div`, `:mod`, or
+1432:      :call (and (not (contains? #{:div :mod :dpdx :dpdy :fwidth} (:op node)))
+1482:        :div (bind-ssa state res-t [:/ a b])
+1493:        :mod
+
+exec
+/bin/zsh -lc "sed -n '1490,1518p' src/cljc/yang/postgraphics/wgpu/uast.cljc; sed -n '448,608p' test/yang/postgraphics/yin_to_uast_test.cljc | grep -E '#\\(|assert-refused|:operator'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+        :min (bind-ssa state res-t [:call :min a b])
+        :max (bind-ssa state res-t [:call :max a b])
+
+        :mod
+        (cond
+          (= :f32 comp-t)
+          (bind-ssa state res-t [:- a [:* b [:call :floor [:/ a b]]]])
+
+          (= :u32 comp-t)
+          (bind-ssa state res-t [:% a b])
+
+          (= :i32 comp-t)
+          (let [z (zero-lit res-t)
+                [s1 r _] (bind-ssa state res-t [:% a b])
+                bool-t (if (vector? res-t) [:vec :bool (nth res-t 2)] :bool)
+                [s2 adj _] (bind-ssa s1 bool-t
+                                     [:bit-and
+                                      [:!= r z]
+                                      [:!= [:< r z] [:< b z]]])]
+            (bind-ssa s2 res-t [:call :select r [:+ r b] adj])))
+
+        :clamp
+        (bind-ssa state res-t
+                  [:call :clamp a
+                   (splat-if-needed b tb res-t)
+                   (splat-if-needed c tc res-t)])
+
+        :mix
+        (bind-ssa state res-t
+      (assert-refused-at-node!
+        #(= :lambda (:type %))
+      (assert-refused-at-node!
+        #(= :lambda (:type %)))))
+        (assert-refused-at-node!
+          #(= 'py/make-function (get-in % [:operator :name])))
+        (assert-refused-at-node!
+          #(= 'py/make-function (get-in % [:operator :name])))))))
+      (assert-refused-at-node!
+        #(= 'rec (get-in % [:operator :name])))
+      (assert-refused-at-node!
+        #(contains? #{'ping 'pong} (get-in % [:operator :name])))))
+        (assert-refused-at-node!
+          #(= 'py/call (get-in % [:operator :name])))
+        (assert-refused-at-node!
+          #(= 'py/call (get-in % [:operator :name])))))))
+      (assert-refused-at-node!
+        #(and (= :application (:type %)) (= :lambda (get-in % [:operator :type]))))))
+        (assert-refused-at-node!
+          #(and (= :application (:type %)) (= :lambda (get-in % [:operator :type]))))
+        (assert-refused-at-node!
+          #(and (= :application (:type %)) (= :lambda (get-in % [:operator :type]))))))))
+      (assert-refused-at-node!
+        :unsupported-effect #(= 'print (get-in % [:operator :name])))
+      (assert-refused-at-node!
+        :unsupported-effect #(= 'set! (get-in % [:operator :name])))
+      (assert-refused-at-node!
+        :unsupported-effect #(= 'dao.stream/put! (get-in % [:operator :name])))
+      (assert-refused-at-node!
+        :unsupported-effect #(= 'yin/def (get-in % [:operator :name])) false)
+      (assert-refused-at-node!
+        :unsupported-effect #(= 'host/side-effect! (get-in % [:operator :name])) false)))
+        (assert-refused-at-node!
+          :unsupported-effect #(= 'py/call (get-in % [:operator :name])))
+        (assert-refused-at-node!
+          :unsupported-effect #(= 'py/try (get-in % [:operator :name])))))))
+      (assert-refused-at-node!
+        :unsupported-allocation #(= :literal (:type %)) false)
+      (assert-refused-at-node!
+        :unsupported-allocation #(= 'assoc (get-in % [:operator :name])) false)
+      (assert-refused-at-node!
+        :unsupported-allocation #(= :literal (:type %)) false)
+      (assert-refused-at-node!
+        :unsupported-allocation #(= 'conj (get-in % [:operator :name])) false)
+      (assert-refused-at-node!
+        :unsupported-allocation #(= :literal (:type %)) false)))
+        (assert-refused-at-node!
+          :unsupported-allocation #(= 'py/list (get-in % [:operator :name])))
+        (assert-refused-at-node!
+          :unsupported-allocation #(= 'py/dict-from (get-in % [:operator :name])))))))
+
+codex
+## R2 final sign-off review — `feat/wgsl-8-yin-to-uast`
+
+**Changes requested.** All ten original regression cases are covered, but independent JVM probes exposed three remaining P1 defects and one regression.
+
+### Blocking findings
+
+**P1-2 — Module initializers observe future bindings.** [Source lines 2393–2408](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2393)
+
+```python
+heat = 0.25
+def g():
+    return heat
+x = g()
+heat = 0.75
+def f():
+    return x
+```
+
+Admission succeeds and the CPU oracle returns `0.75`. Python returns `0.25`. Helpers are lowered against the final module environment, including when invoked by earlier initializers.
+
+**P1-3 — Noncanonical `run-main` wrappers still discard effects.** [Source lines 1090–1101](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1090)
+
+Both live Clojure frontend reproductions return `:ok`.
+
+```clojure
+(py/run-main (fn [%globals %globals-fn] heat) (print heat))
+(clj.py/run-main (fn [%globals %globals-fn] heat) (print heat))
+```
+
+The wrapper recognizer silently drops the second operand. Validate the complete wrapper shape and refuse effectful operands at their exact paths.
+
+**P1-4 — Floor division remains incorrect.** [Source lines 1497–1522](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1497)
+
+| Expression | Python | Admitted CPU oracle |
+|---|---:|---:|
+| `-2147483647 // 3` | −715827883 | 715827882 |
+| `2147483647 // -2` | −1073741824 | 1073741824 |
+| `1.0 // 0.1` | 9.0 | 10.0 |
+
+The signed integer transformation overflows its intermediate subtraction. Floating-point `floor(a / b)` also diverges from Python floor division. Implement equivalent semantics or refuse unsupported cases.
+
+### Regression
+
+**P2 — Unreachable assignments lose their lexical bindings.** [Source line 2072](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2072)
+
+```python
+def f(heat):
+    return heat
+    x = heat
+    return x
+```
+
+Admission incorrectly refuses this pure function as `:unbound-variable`. Dead-code validation needs an evolving environment independent of the live return value.
+
+### R1 resolution matrix
+
+| Finding | R2 assessment |
+|---|---|
+| P1-1 Builtin shadowing and recursion | Resolved |
+| P1-2 Module initializers and bindings | **Incomplete** |
+| P1-3 Canonical wrapper validation | **Incomplete** |
+| P1-4 Python division semantics | **Incomplete** |
+| P1-5 Immediate-lambda argument environment | Resolved |
+| P1-6 Unreachable statement validation | **Regression** |
+| P2-7 Trailing nil | Resolved |
+| P2-8 Bounded provenance validation | Resolved |
+| P2-9 Exact Stage-1 and policy verification | Resolved |
+| P3-10 Specific diagnostic paths | Resolved |
+
+### Verification
+
+- Independent focused JVM rerun — **20 tests, 657 assertions, zero failures or errors**.
+- Supplied four-runtime and clj-kondo results accepted as green.
+- Additional adversarial probes reproduced the defects above.
+- No tracked files modified.
+
+The existing green suite does not establish zero regressions. The remaining semantic errors and effect-validation bypass block sign-off.
+
+VERDICT: CHANGES REQUESTED
+tokens used
+49,051
+## R2 final sign-off review — `feat/wgsl-8-yin-to-uast`
+
+**Changes requested.** All ten original regression cases are covered, but independent JVM probes exposed three remaining P1 defects and one regression.
+
+### Blocking findings
+
+**P1-2 — Module initializers observe future bindings.** [Source lines 2393–2408](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2393)
+
+```python
+heat = 0.25
+def g():
+    return heat
+x = g()
+heat = 0.75
+def f():
+    return x
+```
+
+Admission succeeds and the CPU oracle returns `0.75`. Python returns `0.25`. Helpers are lowered against the final module environment, including when invoked by earlier initializers.
+
+**P1-3 — Noncanonical `run-main` wrappers still discard effects.** [Source lines 1090–1101](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1090)
+
+Both live Clojure frontend reproductions return `:ok`.
+
+```clojure
+(py/run-main (fn [%globals %globals-fn] heat) (print heat))
+(clj.py/run-main (fn [%globals %globals-fn] heat) (print heat))
+```
+
+The wrapper recognizer silently drops the second operand. Validate the complete wrapper shape and refuse effectful operands at their exact paths.
+
+**P1-4 — Floor division remains incorrect.** [Source lines 1497–1522](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1497)
+
+| Expression | Python | Admitted CPU oracle |
+|---|---:|---:|
+| `-2147483647 // 3` | −715827883 | 715827882 |
+| `2147483647 // -2` | −1073741824 | 1073741824 |
+| `1.0 // 0.1` | 9.0 | 10.0 |
+
+The signed integer transformation overflows its intermediate subtraction. Floating-point `floor(a / b)` also diverges from Python floor division. Implement equivalent semantics or refuse unsupported cases.
+
+### Regression
+
+**P2 — Unreachable assignments lose their lexical bindings.** [Source line 2072](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2072)
+
+```python
+def f(heat):
+    return heat
+    x = heat
+    return x
+```
+
+Admission incorrectly refuses this pure function as `:unbound-variable`. Dead-code validation needs an evolving environment independent of the live return value.
+
+### R1 resolution matrix
+
+| Finding | R2 assessment |
+|---|---|
+| P1-1 Builtin shadowing and recursion | Resolved |
+| P1-2 Module initializers and bindings | **Incomplete** |
+| P1-3 Canonical wrapper validation | **Incomplete** |
+| P1-4 Python division semantics | **Incomplete** |
+| P1-5 Immediate-lambda argument environment | Resolved |
+| P1-6 Unreachable statement validation | **Regression** |
+| P2-7 Trailing nil | Resolved |
+| P2-8 Bounded provenance validation | Resolved |
+| P2-9 Exact Stage-1 and policy verification | Resolved |
+| P3-10 Specific diagnostic paths | Resolved |
+
+### Verification
+
+- Independent focused JVM rerun — **20 tests, 657 assertions, zero failures or errors**.
+- Supplied four-runtime and clj-kondo results accepted as green.
+- Additional adversarial probes reproduced the defects above.
+- No tracked files modified.
+
+The existing green suite does not establish zero regressions. The remaining semantic errors and effect-validation bypass block sign-off.
+
+VERDICT: CHANGES REQUESTED

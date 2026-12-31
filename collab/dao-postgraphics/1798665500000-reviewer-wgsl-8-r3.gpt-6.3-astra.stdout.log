@@ -1,0 +1,1256 @@
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgsl-8
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2c8aa-3e61-7592-8b07-d222c4054778
+--------
+user
+Perform a focused read-only R3 final sign-off review of branch feat/wgsl-8-yin-to-uast in /Users/sto/workspace/datomworld-wgsl-8. Read /Users/sto/workspace/datomworld-wgsl-8/collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.findings.md and /Users/sto/workspace/datomworld-wgsl-8/collab/dao-postgraphics/1798664600000-graphics-engineer-wgsl-8-r3.glm-5.3.findings.md, and inspect src/cljc/yang/postgraphics/yin_to_uast.cljc and test/yang/postgraphics/yin_to_uast_test.cljc. Verify that ALL 4 remaining R2 items (P1-2 sequential module lowering + global reassignment refusal, P1-3 canonical py/run-main and clj.py/run-main wrapper operand validation, P1-4 overflow-free i32 floor division + float // refusal, P2 evolving dead-code env for post-return local assignments) are completely resolved with zero regressions. All 4 runtimes (CLJ 99/2152, Jolt 20/715, CLJS 19/682, CLJD 19/19) and clj-kondo (0/0) are already verified green. Do not modify any tracked files. End with VERDICT: APPROVED or VERDICT: CHANGES REQUESTED.
+codex
+I’ll check the branch and both review notes, then trace each R2 item through the implementation and tests. I’ll keep the review read-only and use the green runtime and lint results you supplied.
+exec
+/bin/zsh -lc "git status --short --branch; git log -3 --oneline; wc -l docs/design/datom.world.md {src/cljc/yang/postgraphics/yin_to_uast,test/yang/postgraphics/yin_to_uast_test}.cljc; cat collab/dao-postgraphics/{1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra,1798664600000-graphics-engineer-wgsl-8-r3.glm-5.3}.findings.md; rg -n 'review|Review' docs/design/datom.world.md | head -25" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 6760ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-8dp9ENse' (errno=Operation not permitted)
+2026-12-31 03:35:41.206 xcodebuild[16930:61924547]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:35:41.527 xcodebuild[16930:61924546] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-qe3712Dh' (errno=Operation not permitted)
+2026-12-31 03:35:42.380 xcodebuild[16937:61924652]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:35:42.558 xcodebuild[16937:61924650] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/wgsl-8-yin-to-uast
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798661000000-graphics-engineer-wgsl-8-yin-to-uast.prompt.md
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798662200000-reviewer-wgsl-8-yin-to-uast.prompt.md
+?? collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798662900000-graphics-engineer-wgsl-8-r2.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798663600000-graphics-engineer-wgsl-8-cljs-fix.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798663900000-reviewer-wgsl-8-r2.gpt-6.3-astra.stdout.log
+?? collab/dao-postgraphics/1798664300000-graphics-engineer-wgsl-8-r3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798664600000-graphics-engineer-wgsl-8-r3.glm-5.3.findings.md
+?? collab/dao-postgraphics/1798664600000-graphics-engineer-wgsl-8-r3.glm-5.3.stdout.log
+?? collab/dao-postgraphics/1798665500000-reviewer-wgsl-8-r3.gpt-6.3-astra.findings.md
+?? collab/dao-postgraphics/1798665500000-reviewer-wgsl-8-r3.gpt-6.3-astra.stdout.log
+?? src/cljc/yang/postgraphics/yin_to_uast.cljc
+?? test/yang/postgraphics/yin_to_uast_test.cljc
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-WKohxILq' (errno=Operation not permitted)
+2026-12-31 03:35:44.259 xcodebuild[16944:61924770]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:35:44.457 xcodebuild[16944:61924769] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-Q94Eshko' (errno=Operation not permitted)
+2026-12-31 03:35:45.192 xcodebuild[16950:61924829]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-31 03:35:45.371 xcodebuild[16950:61924827] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ae95e4e39 Merge branch 'feat/wgsl-7-gui-surface' (wgsl-7)
+30b6ed2df docs(collab): archive wgsl-7 implementation and Codex R1-R3 sign-off artifacts
+c43707b4e feat(yang.postgraphics.surface): complete gui/surface fragment & compute contributors and lease custody (wgsl-7)
+     147 docs/design/datom.world.md
+    3039 src/cljc/yang/postgraphics/yin_to_uast.cljc
+    1082 test/yang/postgraphics/yin_to_uast_test.cljc
+    4268 total
+## R2 final sign-off review — `feat/wgsl-8-yin-to-uast`
+
+**Changes requested.** All ten original regression cases are covered, but independent JVM probes exposed three remaining P1 defects and one regression.
+
+### Blocking findings
+
+**P1-2 — Module initializers observe future bindings.** [Source lines 2393–2408](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2393)
+
+```python
+heat = 0.25
+def g():
+    return heat
+x = g()
+heat = 0.75
+def f():
+    return x
+```
+
+Admission succeeds and the CPU oracle returns `0.75`. Python returns `0.25`. Helpers are lowered against the final module environment, including when invoked by earlier initializers.
+
+**P1-3 — Noncanonical `run-main` wrappers still discard effects.** [Source lines 1090–1101](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1090)
+
+Both live Clojure frontend reproductions return `:ok`.
+
+```clojure
+(py/run-main (fn [%globals %globals-fn] heat) (print heat))
+(clj.py/run-main (fn [%globals %globals-fn] heat) (print heat))
+```
+
+The wrapper recognizer silently drops the second operand. Validate the complete wrapper shape and refuse effectful operands at their exact paths.
+
+**P1-4 — Floor division remains incorrect.** [Source lines 1497–1522](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1497)
+
+| Expression | Python | Admitted CPU oracle |
+|---|---:|---:|
+| `-2147483647 // 3` | −715827883 | 715827882 |
+| `2147483647 // -2` | −1073741824 | 1073741824 |
+| `1.0 // 0.1` | 9.0 | 10.0 |
+
+The signed integer transformation overflows its intermediate subtraction. Floating-point `floor(a / b)` also diverges from Python floor division. Implement equivalent semantics or refuse unsupported cases.
+
+### Regression
+
+**P2 — Unreachable assignments lose their lexical bindings.** [Source line 2072](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2072)
+
+```python
+def f(heat):
+    return heat
+    x = heat
+    return x
+```
+
+Admission incorrectly refuses this pure function as `:unbound-variable`. Dead-code validation needs an evolving environment independent of the live return value.
+
+### R1 resolution matrix
+
+| Finding | R2 assessment |
+|---|---|
+| P1-1 Builtin shadowing and recursion | Resolved |
+| P1-2 Module initializers and bindings | **Incomplete** |
+| P1-3 Canonical wrapper validation | **Incomplete** |
+| P1-4 Python division semantics | **Incomplete** |
+| P1-5 Immediate-lambda argument environment | Resolved |
+| P1-6 Unreachable statement validation | **Regression** |
+| P2-7 Trailing nil | Resolved |
+| P2-8 Bounded provenance validation | Resolved |
+| P2-9 Exact Stage-1 and policy verification | Resolved |
+| P3-10 Specific diagnostic paths | Resolved |
+
+### Verification
+
+- Independent focused JVM rerun — **20 tests, 657 assertions, zero failures or errors**.
+- Supplied four-runtime and clj-kondo results accepted as green.
+- Additional adversarial probes reproduced the defects above.
+- No tracked files modified.
+
+The existing green suite does not establish zero regressions. The remaining semantic errors and effect-validation bypass block sign-off.
+
+VERDICT: CHANGES REQUESTEDAll four findings are resolved and both gates are green. Here's the final report.
+
+## What I found
+
+The R2 fixes were already **partially applied to the source** — the earlier gemini r3 round (log `1798664300000`) ran ~40 minutes, edited `yin_to_uast.cljc` (mtime 03:21, after the review at 03:19), then died on quota exhaustion before touching tests or writing findings. So instead of re-editing blindly, I audited each fix and probed all 4 reviewer reproductions against the live code (via a throwaway test namespace, since `clj -M:test <file>` scans every test namespace). All 4 behaved as required, so the remaining surgical work was entirely in the test file.
+
+## Fixes verified in `src/cljc/yang/postgraphics/yin_to_uast.cljc`
+
+1. **P1-2** (module initializers): `lower-program` now evaluates module-level statements sequentially in declaration order (the `seq_state` reduce, binding each assignment before lowering the next) and refuses reassignment/redefinition of any already-seen module-level name as `:unsupported-effect`. Probe: the reviewer's exact repro refuses `"Reassignment of module-level binding 'heat' is forbidden"` at the `heat = 0.75` statement; `heat = 0.25; def g(): return heat; x = g(); def f(): return x` evaluates to **0.25** (not 0.4/0.75).
+2. **P1-3** (`run-main`): `unwrap-run-main` returns `{:invalid-run-main ...}` for any non-canonical arity/shape, and `lower-program` lowers every offending operand with a probe context before refusing the wrapper. Probe: both `(py/run-main (fn [%globals %globals-fn] heat) (print heat))` and the `clj.py/…` variant refuse `:unsupported-effect` at **`[:root :operands 1]`** — arg 1's exact node-path.
+3. **P1-4** (floor division): signed `:i32` `//` lowers to the overflow-free quotient adjustment (`q = div(a,b)`, `r = mod(a,b)`, `if r≠0 ∧ opp-signs then q-1 else q` — never computes `a-(a mod b)`); float `//` is refused `:unsupported-primitive`. Probe on the CPU oracle: `-2147483647 // 3` → **-715827883**, `2147483647 // -2` → **-1073741824** (zero overflow), `1.0 // 0.1` → refused.
+4. **P2** (dead code): `lower-py-one-stmt` always evolves the lexical env for dead `cell/set!`/branch merges, so dead local assignments bind; dead effects are still validated. Probe: `def f(heat): return heat; x = heat; return x` admits and returns 0.3; `print(heat)` after return still refuses.
+
+## Fixes applied in `test/yang/postgraphics/yin_to_uast_test.cljc`
+
+- **`r2-p1-4` float row replaced** — it expected the old `floor(a / b)` lowering (`-3.0 // 2.0` → `-2.0`), which directly contradicts the R2 requirement; it was the only failing row in the suite. Now asserts `:unsupported-primitive` at the `py/floordiv` node for both `1.0 // 0.1` and `-3.0 // 2.0`.
+- **4 new regression tests**: P1-2 reassignment repro (refused at the `py/global-set` node) + sequential declaration-order evaluation (0.25, not the external 0.4); P1-3 both noncanonical `run-main` wrappers refused at `[:root :operands 1]`; P1-4 the two extreme-overflow integer rows added to the row-2 table; P2 dead-assignment admits cleanly while the live return evaluates.
+
+## Verification (final state, after all edits)
+
+- `clj -M:kondo --lint src/cljc/yang/postgraphics/yin_to_uast.cljc test/yang/postgraphics/yin_to_uast_test.cljc` → **0 errors, 0 warnings**
+- `clj -M:test -n yang.postgraphics.yin-to-uast-test` → **20 tests, 715 assertions, 0 failures, 0 errors** (was 657 assertions; the old suite failed 2 assertions on the stale float row)
+
+Nothing committed, merged, or pushed; zero tracked files modified; the probe files were deleted. One scope note: you asked for kondo + JVM only, so I did not rerun the CLJS/CLJD/Jolt lanes — the new tests follow the file's existing 4-runtime guard patterns (Python-parser cases inside `(when (py-parser/available?) …`, run-main cases unguarded like the existing forged-wrapper tests), and the r2 round had all four lanes green.
+130:  leaves to review.
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+
+exec
+/bin/zsh -lc "s=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; tail -40 docs/design/datom.world.md; rg -n 'run-main|floordiv|dead\\?|seq.state|lower-py-one|lower-program|global-set|r3-' "'$s $t' in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+test/yang/postgraphics/yin_to_uast_test.cljc:730:            #(= 'py/global-set (get-in % [:operator :name])))))
+test/yang/postgraphics/yin_to_uast_test.cljc:766:    (testing "R2 P1-3: noncanonical (py/run-main body-fn (print heat)) validates ALL operands and refuses print at arg 1's exact node-path"
+test/yang/postgraphics/yin_to_uast_test.cljc:767:      (let [ast (yclj/compile '(py/run-main (fn [%globals %globals-fn] heat) (print heat)))
+test/yang/postgraphics/yin_to_uast_test.cljc:775:    (testing "R2 P1-3: noncanonical (clj.py/run-main body-fn (print heat)) validates ALL operands and refuses print at arg 1's exact node-path"
+test/yang/postgraphics/yin_to_uast_test.cljc:776:      (let [ast (yclj/compile '(clj.py/run-main (fn [%globals %globals-fn] heat) (print heat)))
+test/yang/postgraphics/yin_to_uast_test.cljc:824:                #(= 'py/floordiv (get-in % [:operator :name])))))))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:641:    "py/global-set" "clj.py/global-set"
+src/cljc/yang/postgraphics/yin_to_uast.cljc:648:    "py/run-main" "clj.py/run-main"
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1130:(defn- canonical-run-main-body-fn?
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1137:(defn- unwrap-run-main
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1138:  "Validate and unwrap ONLY exact canonical Python `run-main` wrappers (P1-3):
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1139:   - `(py/run-main (fn [%globals %globals-fn] body))` (arity 1)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1140:   - `(clj.py/run-main (fn [%globals %globals-fn] body) <canonical-ambient-resolver>)` (arity 2)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1141:   For any non-canonical `py/run-main` or `clj.py/run-main`, returns
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1142:   `{:invalid-run-main {:op op :operands ops :path path}}` so the caller validates
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1148:      (= 'py/run-main op)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1149:      (if (and (= 1 (count ops)) (canonical-run-main-body-fn? (first ops)))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1151:        {:invalid-run-main {:op op :operands ops :path path}})
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1153:      (= 'clj.py/run-main op)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1155:               (canonical-run-main-body-fn? (nth ops 0))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1158:        {:invalid-run-main {:op op :operands ops :path path}})
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1180:   - Python `def`: `(py/global-set %globals {:py/str \"name\"} (py/make-function ...))`
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1203:      ;; Python def -> (py/global-set %globals {:py/str "name"} (py/make-function ...))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1204:      (and (contains? #{'py/global-set 'clj.py/global-set} op) (= 3 (count ops)))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1207:                 (py-strict-str-literal key-node (= 'py/global-set op)))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1235:  "Recognize top-level Python pure binding `(py/global-set %globals {:py/str \"t\"} rhs)`
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1240:    (when (and (contains? #{'py/global-set 'clj.py/global-set} op) (= 3 (count ops)))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1243:                 (py-strict-str-literal key-node (= 'py/global-set op)))]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1538:      ;; 5b. Python floor division `//` (`py/floordiv`, `clj.py/floordiv`) (P1-4):
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1545:      (contains? #{"py/floordiv" "clj.py/floordiv"} op-name)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1547:        (refuse! :invalid-arity path "floordiv requires 2 arguments" {:op op-name :arity argc})
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2103:(defn- lower-py-one-stmt
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2105:   statements `more-stmts` for early-return `if` composition. When `dead?` is
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2110:  [ctx env ret-sym stmt path more-stmts expected-type dead?]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2133:         :return (when-not dead? rv)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2150:        ;; Always evolve lexical env even when `dead?` is true so dead local
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2164:          r-then (lower-py-stmts ctx env ret-sym then-stmts expected-type dead?)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2165:          r-else (lower-py-stmts ctx env ret-sym else-stmts expected-type dead?)]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2167:        dead?
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2235:    ;; Any other statement inside a Python function body (e.g. `print(...)`, `while`, `global-set`, etc.):
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2248:  ([ctx env ret-sym stmts expected-type init-dead?]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2252:          dead? init-dead?]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2257:             res (lower-py-one-stmt ctx cur-env ret-sym stmt spath more expected-type dead?)]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2261:                 dead' (or dead? (some? (:return res)))]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2378:(defn- lower-program
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2385:        unwrap (unwrap-run-main yin-ast [:root])]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2386:    ;; P1-3: Non-canonical `py/run-main` or `clj.py/run-main` — validate every
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2389:    (when-let [{:keys [op operands path]} (:invalid-run-main unwrap)]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2405:          (let [skip? (or (and (zero? i) (canonical-run-main-body-fn? arg))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2406:                          (and (= 1 i) (= 'clj.py/run-main op) (canonical-ambient-resolver? arg)))]
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2523:          seq-state
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2551:          mod-env (:env seq-state)
+src/cljc/yang/postgraphics/yin_to_uast.cljc:2647:              (lower-program yin-ast spec-res)
+
+exec
+/bin/zsh -lc 's=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; nl -ba $s | sed -n '"'1090,1137p;1545,1589p;2140,2205p;2389,2585p'; sed -n '696,840p' "'$t' in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+  1090	
+  1091	(defn- canonical-ambient-resolver-body?
+  1092	  "Validate the exact pure shape emitted by `yang.python.antlr.lower/ambient-resolver`:
+  1093	   `{}` or nested `(if (= %ambient-name \"alias\") (assoc {} :value <var-or-0-arg-var-app>) <alt>)`
+  1094	   (P1-3)."
+  1095	  [node param-sym]
+  1096	  (cond
+  1097	    (and (plain-map? node) (= :literal (:type node)) (= {} (:value node)))
+  1098	    true
+  1099	
+  1100	    (and (plain-map? node) (= :if (:type node)))
+  1101	    (let [t (:test node)
+  1102	          c (:consequent node)
+  1103	          a (:alternate node)
+  1104	          test-ok? (and (plain-map? t) (= :application (:type t))
+  1105	                        (= '= (app-op-sym t)) (= 2 (count (app-operands t)))
+  1106	                        (= param-sym (var-node-name (nth (app-operands t) 0)))
+  1107	                        (let [s (nth (app-operands t) 1)]
+  1108	                          (and (plain-map? s) (= :literal (:type s)) (string? (:value s)))))
+  1109	          cons-ok? (and (plain-map? c) (= :application (:type c))
+  1110	                        (= 'assoc (app-op-sym c)) (= 3 (count (app-operands c)))
+  1111	                        (let [[m k v] (app-operands c)]
+  1112	                          (and (plain-map? m) (= :literal (:type m)) (= {} (:value m))
+  1113	                               (plain-map? k) (= :literal (:type k)) (= :value (:value k))
+  1114	                               (or (some? (var-node-name v))
+  1115	                                   (and (plain-map? v) (= :application (:type v))
+  1116	                                        (some? (app-op-sym v)) (empty? (app-operands v)))))))]
+  1117	      (and test-ok? cons-ok? (canonical-ambient-resolver-body? a param-sym)))
+  1118	
+  1119	    :else false))
+  1120	
+  1121	
+  1122	(defn- canonical-ambient-resolver?
+  1123	  [node]
+  1124	  (and (plain-map? node)
+  1125	       (= :lambda (:type node))
+  1126	       (= ['%ambient-name] (:params node))
+  1127	       (canonical-ambient-resolver-body? (:body node) '%ambient-name)))
+  1128	
+  1129	
+  1130	(defn- canonical-run-main-body-fn?
+  1131	  [node]
+  1132	  (and (plain-map? node)
+  1133	       (= :lambda (:type node))
+  1134	       (= ['%globals '%globals-fn] (:params node))))
+  1135	
+  1136	
+  1137	(defn- unwrap-run-main
+  1545	      (contains? #{"py/floordiv" "clj.py/floordiv"} op-name)
+  1546	      (if (not= 2 argc)
+  1547	        (refuse! :invalid-arity path "floordiv requires 2 arguments" {:op op-name :arity argc})
+  1548	        (let [[[a ap] [b bp]] arg-entries
+  1549	              ;; Do NOT coerce integer operands to :f32 from outer expected-type:
+  1550	              ;; Python `int // int` produces an exact integer!
+  1551	              la (lower-expr ctx env a nil ap)
+  1552	              lb (lower-expr ctx env b nil bp)
+  1553	              ta (infer-uast-type la ctx env)
+  1554	              tb (infer-uast-type lb ctx env)
+  1555	              sa (when (and ta (not= ::uast/none (uast/component-type ta))) (uast/component-type ta))
+  1556	              sb (when (and tb (not= ::uast/none (uast/component-type tb))) (uast/component-type tb))
+  1557	              f32-mode? (or (= :f32 sa) (= :f32 sb))
+  1558	              u32-mode? (and (not f32-mode?) (or (= :u32 sa) (= :u32 sb)))]
+  1559	          (cond
+  1560	            f32-mode?
+  1561	            (refuse! :unsupported-primitive path
+  1562	                     "Floating-point floor division '//' is not supported in restricted shaders; use floor(a / b) explicitly"
+  1563	                     {:op op-name})
+  1564	
+  1565	            u32-mode?
+  1566	            (let [la' (maybe-retype-literal la :u32 ap)
+  1567	                  lb' (maybe-retype-literal lb :u32 bp)]
+  1568	              (charge-uast-node! ctx path)
+  1569	              {:type :call :op :div :args [la' lb']})
+  1570	
+  1571	            :else
+  1572	            ;; Overflow-free signed `:i32` floor division via quotient adjustment:
+  1573	            ;; avoids intermediate `a - (a mod b)` overflow on `[-2^31+1, 2^31-1]`.
+  1574	            (let [zero-i {:type :literal :value 0 :value-type :i32}
+  1575	                  one-i {:type :literal :value 1 :value-type :i32}
+  1576	                  q {:type :call :op :div :args [la lb]}
+  1577	                  r {:type :call :op :mod
+  1578	                     :args [(charge-substituted-node! ctx la ap)
+  1579	                            (charge-substituted-node! ctx lb bp)]}
+  1580	                  a-lt0 {:type :call :op :less
+  1581	                         :args [(charge-substituted-node! ctx la ap) zero-i]}
+  1582	                  b-gt0 {:type :call :op :greater
+  1583	                         :args [(charge-substituted-node! ctx lb bp) zero-i]}
+  1584	                  a-gt0 {:type :call :op :greater
+  1585	                         :args [(charge-substituted-node! ctx la ap) zero-i]}
+  1586	                  b-lt0 {:type :call :op :less
+  1587	                         :args [(charge-substituted-node! ctx lb bp) zero-i]}
+  1588	                  opp-signs {:type :call :op :or
+  1589	                             :args [{:type :call :op :and :args [a-lt0 b-gt0]}
+  2140	         (= 2 (count (app-operands stmt))))
+  2141	    (let [[lhs rhs] (app-operands stmt)
+  2142	          lsym (var-node-name lhs)]
+  2143	      (when-not lsym
+  2144	        (lower-expr ctx env lhs nil (conj path :operands 0)))
+  2145	      (when-not (and lsym (contains? (:local-cells env) lsym))
+  2146	        (refuse! :unsupported-effect path
+  2147	                 "Mutation of non-local or undeclared cell is forbidden in restricted shaders"
+  2148	                 {:target lsym}))
+  2149	      (let [val-uast (lower-expr ctx env rhs nil (conj path :operands 1))]
+  2150	        ;; Always evolve lexical env even when `dead?` is true so dead local
+  2151	        ;; assignments remain bound for subsequent dead statements (P2).
+  2152	        {:env (assoc-in env [:locals lsym] val-uast)
+  2153	         :return nil
+  2154	         :consumed-rest? false}))
+  2155	
+  2156	    ;; Statement `if` / `else`
+  2157	    (and (plain-map? stmt) (= :if (:type stmt)))
+  2158	    (let [test-raw (:test stmt)
+  2159	          [test-node test-path] (or (py-truthy-inner test-raw (conj path :test))
+  2160	                                    [test-raw (conj path :test)])
+  2161	          test-uast (lower-expr ctx env test-node :bool test-path)
+  2162	          then-stmts (flatten-discard-seq (:consequent stmt) (conj path :consequent))
+  2163	          else-stmts (flatten-discard-seq (:alternate stmt) (conj path :alternate))
+  2164	          r-then (lower-py-stmts ctx env ret-sym then-stmts expected-type dead?)
+  2165	          r-else (lower-py-stmts ctx env ret-sym else-stmts expected-type dead?)]
+  2166	      (cond
+  2167	        dead?
+  2168	        {:env (merge-branch-envs ctx test-uast env (:env r-then) (:env r-else) path)
+  2169	         :return nil
+  2170	         :consumed-rest? false}
+  2171	
+  2172	        (and (:return r-then) (:return r-else))
+  2173	        (let [rt (:return r-then)
+  2174	              re (:return r-else)
+  2175	              bt (or (infer-uast-type rt ctx env) (infer-uast-type re ctx env) expected-type)
+  2176	              bs (when (and bt (not= ::uast/none (uast/component-type bt)))
+  2177	                   (uast/component-type bt))]
+  2178	          (charge-uast-node! ctx path)
+  2179	          {:env env
+  2180	           :return {:type :if
+  2181	                    :test test-uast
+  2182	                    :then (maybe-retype-literal rt bs (conj path :consequent))
+  2183	                    :else (maybe-retype-literal re bs (conj path :alternate))}
+  2184	           :consumed-rest? false})
+  2185	
+  2186	        ;; Early return on `then` branch -> `more-stmts` forms the `else` continuation!
+  2187	        (and (:return r-then) (nil? (:return r-else)))
+  2188	        (let [r-cont (lower-py-stmts ctx (:env r-else) ret-sym more-stmts expected-type false)]
+  2189	          (if-let [re (:return r-cont)]
+  2190	            (let [rt (:return r-then)
+  2191	                  bt (or (infer-uast-type rt ctx env) (infer-uast-type re ctx env) expected-type)
+  2192	                  bs (when (and bt (not= ::uast/none (uast/component-type bt)))
+  2193	                       (uast/component-type bt))]
+  2194	              (charge-uast-node! ctx path)
+  2195	              {:env (:env r-cont)
+  2196	               :return {:type :if
+  2197	                        :test test-uast
+  2198	                        :then (maybe-retype-literal rt bs (conj path :consequent))
+  2199	                        :else (maybe-retype-literal re bs path)}
+  2200	               :consumed-rest? true})
+  2201	            (refuse! :missing-return-value path
+  2202	                     "All control-flow paths in a shader function must return a value")))
+  2203	
+  2204	        ;; Early return on `else` branch -> `more-stmts` forms the `then` continuation!
+  2205	        (and (nil? (:return r-then)) (:return r-else))
+  2389	    (when-let [{:keys [op operands path]} (:invalid-run-main unwrap)]
+  2390	      (let [probe-ctx (merge name-idx
+  2391	                             {:id (:id spec-info)
+  2392	                              :stage (:stage spec-info)
+  2393	                              :inputs (:inputs spec-info)
+  2394	                              :outputs (:outputs spec-info)
+  2395	                              :param-map (:param-map spec-info)
+  2396	                              :predeclared-functions (:functions spec-info)
+  2397	                              :helper-by-source-name {}
+  2398	                              :helper-defs {}
+  2399	                              :function-return-types {}
+  2400	                              :call-stack #{}
+  2401	                              :call-stack-vec []
+  2402	                              :uast-node-limit uast-node-limit
+  2403	                              :uast-budget (volatile! uast-node-limit)})]
+  2404	        (doseq [[i arg] (map-indexed vector operands)]
+  2405	          (let [skip? (or (and (zero? i) (canonical-run-main-body-fn? arg))
+  2406	                          (and (= 1 i) (= 'clj.py/run-main op) (canonical-ambient-resolver? arg)))]
+  2407	            (when-not skip?
+  2408	              (lower-expr probe-ctx init-mod-env arg nil (conj path :operands i)))))
+  2409	        (refuse! :unsupported-effect path
+  2410	                 (str "Non-canonical " (sym->str op) " wrapper is forbidden in restricted shaders")
+  2411	                 {:op (sym->str op)})))
+  2412	    (let [root (:node unwrap)
+  2413	          root-path (:path unwrap)
+  2414	          stmts (flatten-discard-seq root root-path)
+  2415	          ;; Partition top-level statements in declaration order while refusing ANY
+  2416	          ;; module-level global reassignment or duplicate definition (P1-2) and
+  2417	          ;; preserving final-expression position (never stripping Clojure `nil`; P2-7).
+  2418	          parsed (reduce (fn [acc [stmt spath]]
+  2419	                           (cond
+  2420	                             (py-none-literal? stmt) acc
+  2421	
+  2422	                             (some? (extract-top-level-fn stmt spath))
+  2423	                             (let [fdef (extract-top-level-fn stmt spath)
+  2424	                                   nm (:source-name fdef)]
+  2425	                               (when (contains? (:seen-names acc) nm)
+  2426	                                 (refuse! :unsupported-effect spath
+  2427	                                          (str "Reassignment or redefinition of module-level binding '" nm "' is forbidden in restricted shaders")
+  2428	                                          {:name nm}))
+  2429	                               (-> acc
+  2430	                                   (update :seen-names conj nm)
+  2431	                                   (update :ordered conj {:kind :fn :def fdef})
+  2432	                                   (update :fns conj fdef)))
+  2433	
+  2434	                             (some? (extract-py-top-assign stmt spath))
+  2435	                             (let [ta (extract-py-top-assign stmt spath)
+  2436	                                   nm (:name ta)]
+  2437	                               (when (contains? (:seen-names acc) nm)
+  2438	                                 (refuse! :unsupported-effect spath
+  2439	                                          (str "Reassignment of module-level binding '" nm "' is forbidden in restricted shaders")
+  2440	                                          {:name nm}))
+  2441	                               (-> acc
+  2442	                                   (update :seen-names conj nm)
+  2443	                                   (update :ordered conj {:kind :assign :assign ta})
+  2444	                                   (update :top-assigns conj ta)))
+  2445	
+  2446	                             :else
+  2447	                             (-> acc
+  2448	                                 (update :ordered conj {:kind :expr :stmt stmt :path spath})
+  2449	                                 (update :exprs conj [stmt spath]))))
+  2450	                         {:seen-names #{} :ordered [] :fns [] :top-assigns [] :exprs []}
+  2451	                         stmts)
+  2452	          fns (:fns parsed)
+  2453	          top-assigns (:top-assigns parsed)
+  2454	          ;; Strip trailing `nil` ONLY when it is the `clojure-core-v1` Python module
+  2455	          ;; terminator following Python `def`/assignments with zero other expressions.
+  2456	          py-module? (and (empty? (remove nil-literal? (map first (:exprs parsed))))
+  2457	                          (or (some #(= :py-fn (:kind %)) fns) (seq top-assigns)))
+  2458	          exprs (if (and py-module? (= 1 (count (:exprs parsed))) (nil-literal? (ffirst (:exprs parsed))))
+  2459	                  []
+  2460	                  (:exprs parsed))
+  2461	          ;; Determine entry expression vs entry function + helper functions
+  2462	          [entry-mode entry-target helper-fns]
+  2463	          (cond
+  2464	            ;; Case 1: One or more trailing expressions (Clojure expr / `(do (defn helper ...) expr)` / Python top-level script)
+  2465	            (seq exprs)
+  2466	            [:expr exprs fns]
+  2467	
+  2468	            ;; Case 2: Only top-level function definitions -> pick `:entry` if specified, else last defined function
+  2469	            (seq fns)
+  2470	            (if-let [ename (:entry spec-info)]
+  2471	              (let [norm-e (normalize-ident ename)
+  2472	                    match (first (filter #(= norm-e (normalize-ident (:source-name %))) fns))]
+  2473	                (if match
+  2474	                  [:fn match (vec (remove #(= (:source-name %) (:source-name match)) fns))]
+  2475	                  (refuse! :entry-not-found [:spec :entry]
+  2476	                           (str "Entry function '" ename "' not found in Yin AST")
+  2477	                           {:entry ename})))
+  2478	              [:fn (peek fns) (pop fns)])
+  2479	
+  2480	            :else
+  2481	            (refuse! :empty-program [:root]
+  2482	                     "Yin Universal AST contains no shader expression or function definition"))
+  2483	          ;; Register helper function names
+  2484	          helper-entries (mapv (fn [h]
+  2485	                                 (let [hkw (qualify-helper-name spec-info (:source-name h))]
+  2486	                                   {:kw hkw :def h}))
+  2487	                               helper-fns)
+  2488	          helper-by-source (into {}
+  2489	                                 (mapcat (fn [{:keys [kw def]}]
+  2490	                                           [[(:source-name def) kw]
+  2491	                                            [(normalize-ident (:source-name def)) kw]]))
+  2492	                                 helper-entries)
+  2493	          helper-defs (into {} (map (fn [{:keys [kw def]}] [kw def])) helper-entries)
+  2494	          ;; Include self-name of entry function in helper-by-source ONLY for recursion detection!
+  2495	          entry-kw (when (= :fn entry-mode)
+  2496	                     (qualify-helper-name spec-info (:source-name entry-target)))
+  2497	          helper-by-source-with-entry (if entry-kw
+  2498	                                        (assoc helper-by-source
+  2499	                                               (:source-name entry-target) entry-kw
+  2500	                                               (normalize-ident (:source-name entry-target)) entry-kw)
+  2501	                                        helper-by-source)
+  2502	          helper-defs-with-entry (if entry-kw
+  2503	                                   (assoc helper-defs entry-kw entry-target)
+  2504	                                   helper-defs)
+  2505	          base-ctx (merge name-idx
+  2506	                          {:id (:id spec-info)
+  2507	                           :stage (:stage spec-info)
+  2508	                           :inputs (:inputs spec-info)
+  2509	                           :outputs (:outputs spec-info)
+  2510	                           :param-map (:param-map spec-info)
+  2511	                           :predeclared-functions (:functions spec-info)
+  2512	                           :helper-by-source-name helper-by-source-with-entry
+  2513	                           :helper-defs helper-defs-with-entry
+  2514	                           :function-return-types {}
+  2515	                           :call-stack #{}
+  2516	                           :call-stack-vec []
+  2517	                           :uast-node-limit uast-node-limit
+  2518	                           :uast-budget (volatile! uast-node-limit)})
+  2519	          ;; P1-2: Evaluate module-level assignments sequentially in declaration order
+  2520	          ;; (with single-assignment enforced above so no binding can mutate later,
+  2521	          ;; and checking that any helper invoked during an initializer only depends
+  2522	          ;; on globals already bound at that point in the module!).
+  2523	          seq-state
+  2524	          (reduce (fn [{:keys [env seen-fns]} item]
+  2525	                    (case (:kind item)
+  2526	                      :fn
+  2527	                      {:env env :seen-fns (conj seen-fns (:source-name (:def item)))}
+  2528	
+  2529	                      :assign
+  2530	                      (let [{:keys [name rhs rhs-path]} (:assign item)
+  2531	                            invoked (volatile! [])
+  2532	                            assign-ctx (assoc base-ctx :invoked-helpers invoked)
+  2533	                            v (lower-expr assign-ctx env rhs nil rhs-path)]
+  2534	                        ;; Verify any helper called by this top-level initializer was
+  2535	                        ;; already defined and does not rely on future bindings!
+  2536	                        (doseq [[hkw cpath] @invoked]
+  2537	                          (when-let [hdef (get helper-defs-with-entry hkw)]
+  2538	                            (when-not (contains? seen-fns (:source-name hdef))
+  2539	                              (refuse! :unbound-variable cpath
+  2540	                                       (str "Function '" (:source-name hdef) "' invoked before definition")
+  2541	                                       {:name (:source-name hdef)}))
+  2542	                            ;; Lowering under current `env` catches forward references to not-yet-assigned globals
+  2543	                            (lower-helper-def base-ctx spec-info hkw hdef (:locals env))))
+  2544	                        {:env (assoc-in env [:locals (symbol name)] v)
+  2545	                         :seen-fns seen-fns})
+  2546	
+  2547	                      :expr
+  2548	                      {:env env :seen-fns seen-fns}))
+  2549	                  {:env init-mod-env :seen-fns #{}}
+  2550	                  (:ordered parsed))
+  2551	          mod-env (:env seq-state)
+  2552	          module-locals (:locals mod-env)
+  2553	          ;; Lower all helper functions and detect direct & mutual recursion
+  2554	          [lowered-helpers helper-calls helper-ret-types]
+  2555	          (reduce (fn [[hmap cmap rmap] {:keys [kw def]}]
+  2556	                    (let [res (lower-helper-def base-ctx spec-info kw def module-locals)
+  2557	                          rt (infer-uast-type (:body res) base-ctx {:param-types {}})]
+  2558	                      [(assoc hmap kw {:params (:params res) :body (:body res)})
+  2559	                       (assoc cmap kw (:invoked res))
+  2560	                       (cond-> rmap rt (assoc kw rt))]))
+  2561	                  [(:functions spec-info) {} {}]
+  2562	                  helper-entries)
+  2563	          _ (check-helper-cycles! helper-calls)
+  2564	          ;; Lower entry body for declared output(s)
+  2565	          out0 (first (:outputs spec-info))
+  2566	          _ (when (> (count (:outputs spec-info)) 1)
+  2567	              (refuse! :unsupported-multi-output [:spec :outputs]
+  2568	                       "Single-expression Yin AST lowering currently expects 1 declared output; pass one output in :outputs"))
+  2569	          entry-invoked (volatile! [])
+  2570	          entry-ctx (cond-> (assoc base-ctx
+  2571	                                   :function-return-types helper-ret-types
+  2572	                                   :invoked-helpers entry-invoked)
+  2573	                      entry-kw (-> (update :call-stack conj entry-kw)
+  2574	                                   (update :call-stack-vec conj entry-kw)))
+  2575	          entry-body
+  2576	          (case entry-mode
+  2577	            :fn
+  2578	            (let [eenv (bind-entry-params entry-ctx entry-target module-locals)]
+  2579	              (case (:kind entry-target)
+  2580	                :clj-fn (lower-expr entry-ctx eenv (:body entry-target) (:type out0) (:body-path entry-target))
+  2581	                :py-fn (lower-py-function-body entry-ctx eenv (:body entry-target) (:body-path entry-target) (:type out0))))
+  2582	
+  2583	            :expr
+  2584	            (let [;; Check all leading expressions (must be pure; effects/loops/allocs are caught)
+  2585	                  _ (doseq [[e ep] (butlast exprs)]
+          :unsupported-recursion
+          #(= 'py/call (get-in % [:operator :name])))))))
+
+
+(deftest r2-p1-2-python-module-level-assignments-test
+  (when (py-parser/available?)
+    (let [py-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "P1-2: effectful module initializer before def is statically refused at exact print node"
+        (let [ast (py->yin-ast "x = print(1)\ndef f(heat):\n    return heat\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-effect
+            #(= 'py/call (get-in % [:operator :name])))))
+
+      (testing "P1-2: pure module binding shadows external input inside 0-arg def"
+        (let [ast (py->yin-ast "heat = 0.25\ndef f():\n    return heat\n")
+              res (y2u/admit-yin-ast ast py-spec)]
+          (is (= :ok (:status res)))
+          (is (= {:outputs {:out/val 0.25}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.4}})))))
+
+      (testing "R2 P1-2: reassignment of an already-bound module global is refused as :unsupported-effect"
+        (let [ast (py->yin-ast (str "heat = 0.25\n"
+                                    "def g():\n"
+                                    "    return heat\n"
+                                    "x = g()\n"
+                                    "heat = 0.75\n"
+                                    "def f():\n"
+                                    "    return x\n"))]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-effect
+            #(= 'py/global-set (get-in % [:operator :name])))))
+
+      (testing "R2 P1-2: module initializers evaluate sequentially so initializer calls observe bindings at their declaration position"
+        (let [ast (py->yin-ast (str "heat = 0.25\n"
+                                    "def g():\n"
+                                    "    return heat\n"
+                                    "x = g()\n"
+                                    "def f():\n"
+                                    "    return x\n"))
+              res (y2u/admit-yin-ast ast py-spec)]
+          (is (= :ok (:status res)))
+          ;; x = g() runs at its declaration position, so g observes heat = 0.25
+          ;; (NOT the external input 0.4): Python returns 0.25 here.
+          (is (= {:outputs {:out/val 0.25}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.4}}))))))))
+
+
+(deftest r2-p1-3-canonical-python-wrapper-validation-test
+  (testing "P1-3: forged (py/global-get (print heat) \"heat\") refuses print at [:root :operands 0]"
+    (let [ast (yclj/compile '(py/global-get (print heat) "heat"))
+          np (assert-refused-at-node!
+               ast
+               (y2u/admit-yin-ast ast simple-f32-spec)
+               :unsupported-effect
+               #(= 'print (get-in % [:operator :name])))]
+      (is (= [:root :operands 0] np))))
+
+  (testing "P1-3: forged (py/local-get heat (print heat)) refuses print at [:root :operands 1]"
+    (let [ast (yclj/compile '(py/local-get heat (print heat)))
+          np (assert-refused-at-node!
+               ast
+               (y2u/admit-yin-ast ast simple-f32-spec)
+               :unsupported-effect
+               #(= 'print (get-in % [:operator :name])))]
+      (is (= [:root :operands 1] np)))
+
+    (testing "R2 P1-3: noncanonical (py/run-main body-fn (print heat)) validates ALL operands and refuses print at arg 1's exact node-path"
+      (let [ast (yclj/compile '(py/run-main (fn [%globals %globals-fn] heat) (print heat)))
+            np (assert-refused-at-node!
+                 ast
+                 (y2u/admit-yin-ast ast simple-f32-spec)
+                 :unsupported-effect
+                 #(= 'print (get-in % [:operator :name])))]
+        (is (= [:root :operands 1] np))))
+
+    (testing "R2 P1-3: noncanonical (clj.py/run-main body-fn (print heat)) validates ALL operands and refuses print at arg 1's exact node-path"
+      (let [ast (yclj/compile '(clj.py/run-main (fn [%globals %globals-fn] heat) (print heat)))
+            np (assert-refused-at-node!
+                 ast
+                 (y2u/admit-yin-ast ast simple-f32-spec)
+                 :unsupported-effect
+                 #(= 'print (get-in % [:operator :name])))]
+        (is (= [:root :operands 1] np))))))
+
+
+(deftest r2-p1-4-python-division-semantics-test
+  (when (py-parser/available?)
+    (let [py-f32-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "P1-4 row 1: Python true division promotes ints to :f32 (x = 1 / 2; return f32(x) => 0.5)"
+        (let [ast (py->yin-ast "def f(heat):\n    x = 1 / 2\n    return f32(x)\n")
+              res (y2u/admit-yin-ast ast py-f32-spec)]
+          (is (= :ok (:status res)))
+          (is (= {:outputs {:out/val 0.5}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.2}})))))
+
+      (testing "P1-4 row 2: Python integer floor division // rounds toward -infinity"
+        (doseq [[expr expected]
+                [["-3 // 2" -2]
+                 ["3 // 2" 1]
+                 ["-3 // -2" 1]
+                 ["3 // -2" -2]
+                 ["-4 // 2" -2]
+                 ;; R2 P1-4: extreme operands with ZERO intermediate overflow —
+                 ;; the quotient adjustment never computes a - (a mod b).
+                 ["-2147483647 // 3" -715827883]
+                 ["2147483647 // -2" -1073741824]]]
+          (let [ast (py->yin-ast (str "def f(n):\n    return " expr "\n"))
+                res (y2u/admit-yin-ast ast simple-i32-spec)]
+            (is (= :ok (:status res)) (str "Expected admission for " expr))
+            (is (= {:outputs {:out/val expected}}
+                   (uast/evaluate (:admitted res) {:params {:sim/n 0}}))
+                (str "Expected " expr " == " expected))))
+        (testing "R2 P1-4: floating-point floor division // is refused as :unsupported-primitive"
+          ;; Python `1.0 // 0.1` is 9.0 (true decimal semantics) while binary32
+          ;; `floor(a / b)` yields 10.0, so float // is not equivalent to any
+          ;; restricted-shader primitive and must be statically refused.
+          (doseq [src ["def f(heat):\n    return 1.0 // 0.1\n"
+                       "def f(heat):\n    return -3.0 // 2.0\n"]]
+            (let [ast (py->yin-ast src)
+                  res (y2u/admit-yin-ast ast py-f32-spec)]
+              (assert-refused-at-node!
+                ast
+                res
+                :unsupported-primitive
+                #(= 'py/floordiv (get-in % [:operator :name])))))))
+
+      (testing "P1-4 row 3: Python true division 3 / 2 with :i32 output refuses type mismatch instead of truncating to 1"
+        (let [ast (py->yin-ast "def f(n):\n    return 3 / 2\n")
+              res (y2u/admit-yin-ast ast simple-i32-spec)]
+          (assert-refused-with-path! res :type-mismatch [:bodies :out/val]))))))
+
+
+(deftest r2-p1-5-immediate-lambda-lexical-scope-test
+  (testing "P1-5: ((fn [x y] y) heat x) evaluates all args in original lexical env before binding"
+    (let [ast (yclj/compile '(let [x 0.25] ((fn [x y] y) heat x)))
+          res (y2u/admit-yin-ast ast simple-f32-spec)]
+      (is (= :ok (:status res)))
+      (is (= {:outputs {:out/val 0.25}}
+             (uast/evaluate (:admitted res) {:params {:sim/heat 0.4}}))))))
+
+
+
+exec
+/bin/zsh -lc 's=src/cljc/yang/postgraphics/yin_to_uast.cljc; t=test/yang/postgraphics/yin_to_uast_test.cljc; ls -lt .cpcache/*.cp | head; which java; head -90 $t; sed -n '"'1590,1604p;2300,2348p' "'$s; sed -n '"'841,886p' "'$t; rg -n '"'ambient-resolver' src | head" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+-rw-r--r--@ 1 sto  staff  14296 Dec 31 02:59 .cpcache/3936417337.cp
+-rw-r--r--@ 1 sto  staff  13511 Dec 31 02:58 .cpcache/3644903311.cp
+-rw-r--r--@ 1 sto  staff  12963 Dec 31 02:58 .cpcache/2410757473.cp
+-rw-r--r--@ 1 sto  staff  16387 Dec 31 02:55 .cpcache/3246607206.cp
+-rw-r--r--@ 1 sto  staff  11928 Dec 31 02:54 .cpcache/1736137140.cp
+-rw-r--r--@ 1 sto  staff  13511 Dec 31 02:53 .cpcache/4183786633.cp
+-rw-r--r--@ 1 sto  staff  12963 Dec 31 02:53 .cpcache/868029096.cp
+-rw-r--r--@ 1 sto  staff  12315 Dec 31 02:43 .cpcache/2770481537.cp
+-rw-r--r--@ 1 sto  staff  11920 Dec 31 02:42 .cpcache/2276128749.cp
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+(ns yang.postgraphics.yin-to-uast-test
+  "Portable 4-runtime test suite (CLJ, CLJS, CLJD, Jolt) for
+   `yang.postgraphics.yin-to-uast` (docs/design/yang.postgraphics.wgsl.md
+   §5.2, §7.4, §9, §10 wgsl-8):
+
+   - Gate 1: Polyglot equivalence across two pinned frontends (`yang.clojure`
+             and `yang.python.antlr.*`) lowering to IDENTICAL normalized
+             `dao.postgraphics.uast` graphs, IDENTICAL `specialization-key`
+             digests, and BYTE-IDENTICAL WGSL + SHA-256 `content-hash`.
+   - Gate 2: Static refusals (closures, recursion, unbounded loops, host
+             effects, heap allocation, oversized/deeply nested ASTs, invalid
+             specs) with exact non-empty `:node-path` diagnostics.
+   - Gate 3: Unitarity — content-addressed provenance persistence, retrieval
+             of original Yin Universal AST after cache eviction, and
+             independent replay reproducing identical UAST, specialization key,
+             and byte-identical WGSL.
+   - Gate 4: Negative-contract & layer-isolation verification."
+  (:require
+    #?@(:cljd []
+        :clj [[clojure.java.io :as io]
+              [clojure.string :as str]])
+    [clojure.test :refer [deftest is testing]]
+    [dao.jing.mem :as jing-mem]
+    [dao.postgraphics.uast :as uast]
+    [dao.postgraphics.world :as world]
+    [yang.clojure :as yclj]
+    [yang.postgraphics.wgpu.uast :as wgpu-uast]
+    [yang.postgraphics.yin-to-uast :as y2u]
+    [yang.python.antlr.lower :as py-lower]
+    [yang.python.antlr.parser :as py-parser]
+    [yang.wgsl :as wgsl]))
+
+
+;; =============================================================================
+;; Pinned Frontend Descriptors, Helpers & Shared Shader Specs
+;; =============================================================================
+
+(def ^:private clj-frontend
+  {:id :yang.clojure
+   :revision "yang.clojure-v1"})
+
+
+(def ^:private py-frontend
+  {:id :yang.python.antlr
+   :revision py-parser/grammar-id})
+
+
+(def ^:private manifest-v1
+  (keyword "hash" (str "sha256-" (world/digest {:manifest :wgpu-uast-gen-v1}))))
+
+
+(defn- basis-for
+  ([admit-res] (basis-for admit-res {}))
+  ([admit-res overrides]
+   (let [admitted (:admitted admit-res)
+         g (:graph admitted)
+         addr (get-in admitted [:key :graph])
+         manifest (get overrides :manifest manifest-v1)]
+     (merge {:manifest manifest
+             :approved [addr manifest]
+             :binding-realization :packed-uniform-v1
+             :entry :shader/main
+             :attribute-signature (mapv (juxt :name :type :uniform) (:inputs g))
+             :precision :f32
+             :features #{}
+             :output-transfer :linear
+             :alpha-mode :premultiplied
+             :source-derivation (:source-derivation admit-res)
+             :parent (:source-derivation-address admit-res)}
+            overrides))))
+
+
+(defn- py->yin-ast
+  "Parse Python source through the pinned `yang.python.antlr.parser` and lower
+   to canonical Yin Universal AST via `yang.python.antlr.lower/lower-module-body`."
+  ([src] (py->yin-ast src false))
+  ([src display?]
+   (let [pk (py-parser/parse-source src)]
+     (py-lower/lower-module-body pk nil display?))))
+
+
+(def ^:private heat-ramp-base-spec
+  {:id :hash/heat-ramp
+   :stage :fragment
+   :inputs [{:name :sim/heat
+             :type :f32
+             :range [0 1]
+             :uniform false
+             :units :kelvin
+             :domain :temperature}]
+                                    {:type :call :op :and :args [a-gt0 b-lt0]}]}
+                  test-expr {:type :call :op :and
+                             :args [{:type :call :op :not-equal :args [r zero-i]}
+                                    opp-signs]}
+                  q-dec {:type :call :op :sub
+                         :args [(charge-substituted-node! ctx q path) one-i]}]
+              (dotimes [_ 10] (charge-uast-node! ctx path))
+              {:type :if
+               :test test-expr
+               :then q-dec
+               :else q}))))
+
+      ;; 6. Vector constructors vec2 / vec3 / vec4 -> :combine
+      (contains? #{"vec2" "vec3" "vec4"} op-name)
+      (let [want (case op-name "vec2" 2 "vec3" 3 "vec4" 4)
+   inheriting pure module-level bindings `module-locals` (P1-2) with function
+   parameters and local cells shadowing module bindings."
+  [ctx fdef module-locals]
+  (let [param-syms (:param-syms fdef)
+        param-names (:params fdef)
+        param-locals (reduce (fn [m [i psym pname]]
+                               (let [ext (resolve-external-name ctx pname (:path fdef))]
+                                 (cond
+                                   (and ext (= :param (:kind ext)))
+                                   (assoc m psym {:type :param :name (:name ext)})
+
+                                   (and (nil? ext) (= (count param-syms) (count (:inputs ctx))))
+                                   (assoc m psym {:type :param :name (:name (nth (:inputs ctx) i))})
+
+                                   :else
+                                   (refuse! :unbound-variable (:path fdef)
+                                            (str "Entry function parameter '" pname "' does not match any declared input")
+                                            {:param pname}))))
+                             {}
+                             (map vector (range) param-syms param-names))
+        local-cells (into (set param-syms) (:local-syms fdef))
+        locals-full (reduce (fn [m lsym] (assoc m lsym :unbound))
+                            (merge module-locals param-locals)
+                            (:local-syms fdef))]
+    {:locals locals-full
+     :local-cells local-cells
+     :param-types (into {} (map (fn [inp] [(:name inp) (:type inp)])) (:inputs ctx))}))
+
+
+(defn- lower-helper-def
+  "Lower one named helper function into `{:params [kw ...] :body uast-expr}`,
+   inheriting pure module-level bindings `module-locals` (P1-2)."
+  [ctx spec hkw fdef module-locals]
+  (let [q-params (mapv #(qualify-helper-param spec hkw %) (:params fdef))
+        param-locals (zipmap (:param-syms fdef)
+                             (map (fn [qk] {:type :param :name qk}) q-params))
+        local-cells (into (set (:param-syms fdef)) (:local-syms fdef))
+        locals-full (reduce (fn [m lsym] (assoc m lsym :unbound))
+                            (merge module-locals param-locals)
+                            (:local-syms fdef))
+        henv {:locals locals-full
+              :local-cells local-cells
+              :param-types {}}
+        invoked (volatile! [])
+        hctx (-> ctx
+                 (assoc :invoked-helpers invoked)
+                 (update :call-stack conj hkw)
+                 (update :call-stack-vec conj hkw))
+        body-uast (case (:kind fdef)
+(deftest r2-p1-6-unreachable-python-statements-validated-test
+  (when (py-parser/available?)
+    (let [py-spec (assoc simple-f32-spec :frontend py-frontend)]
+      (testing "P1-6: statement after return is still statically validated and refused at print's node-path"
+        (let [ast (py->yin-ast "def f(heat):\n    return heat\n    print(heat)\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-effect
+            #(= 'py/call (get-in % [:operator :name])))))
+
+      (testing "P1-6: unreachable loop after if/else returns is still statically refused"
+        (let [ast (py->yin-ast "def f(heat):\n    if heat < 0.5:\n        return 0.0\n    else:\n        return 1.0\n    while True:\n        heat = heat + 0.1\n")]
+          (assert-refused-at-node!
+            ast
+            (y2u/admit-yin-ast ast py-spec)
+            :unsupported-unbounded-loop
+            #(and (= :application (:type %)) (= :lambda (get-in % [:operator :type]))))))
+
+      (testing "R2 P1-6 regression: dead local assignments still bind in an evolving dead-code env so pure unreachable statements pass"
+        (let [ast (py->yin-ast "def f(heat):\n    return heat\n    x = heat\n    return x\n")
+              res (y2u/admit-yin-ast ast py-spec)]
+          (is (= :ok (:status res)))
+          ;; The live return is `heat`; the dead `x = heat` / `return x` must NOT
+          ;; be refused as :unbound-variable but must still be fully validated.
+          (is (= {:outputs {:out/val 0.3}}
+                 (uast/evaluate (:admitted res) {:params {:sim/heat 0.3}}))))))))
+
+
+(deftest r2-p2-7-trailing-nil-preserved-and-refused-test
+  (testing "P2-7: (do heat nil) refuses trailing nil literal at [:root :operator :body] instead of returning heat"
+    (let [ast (yclj/compile '(do heat nil))
+          np (assert-refused-at-node!
+               ast
+               (y2u/admit-yin-ast ast simple-f32-spec)
+               :unsupported-literal
+               #(and (= :literal (:type %)) (nil? (:value %))))]
+      (is (= [:root :operator :body] np)))))
+
+
+(deftest r2-p2-8-provenance-bounded-validation-test
+  (testing "P2-8: 5,000-level nested literal in store-provenance returns structured :depth-exceeded refusal (no throw)"
+    (let [clj-ast (yclj/compile clj-heat-ramp-form)
+          clj-spec (assoc heat-ramp-base-spec :frontend clj-frontend)
+          admit1 (y2u/admit-yin-ast clj-ast clj-spec)
+          wgsl1 (wgpu-uast/compile-wgsl (:admitted admit1) (basis-for admit1))
+src/cljc/yang/php/antlr/contract.cljc:254:               :params '[body-fn ambient-resolver]
+src/cljc/yang/php/antlr/contract.cljc:256:               :operands {2 [:body-fn :ambient-resolver]}}})
+src/cljc/yang/python/antlr/profiles.cljc:274:  (let [resolver (:yang.frontend/ambient-resolver (meta ast))]
+src/cljc/yang/python/antlr/profiles.cljc:282:      resolver (assoc :yang.frontend/ambient-resolver resolver))))
+src/cljc/yang/typescript/antlr/profiles.cljc:209:  (let [resolver (:yang.frontend/ambient-resolver (meta ast))]
+src/cljc/yang/typescript/antlr/profiles.cljc:217:      resolver (assoc :yang.frontend/ambient-resolver resolver))))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1091:(defn- canonical-ambient-resolver-body?
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1092:  "Validate the exact pure shape emitted by `yang.python.antlr.lower/ambient-resolver`:
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1117:      (and test-ok? cons-ok? (canonical-ambient-resolver-body? a param-sym)))
+src/cljc/yang/postgraphics/yin_to_uast.cljc:1122:(defn- canonical-ambient-resolver?
+
+exec
+/bin/zsh -lc 'for f in .cpcache/*.cp; do echo $f; cut -c1-130 $f; done; rg -n '"'ambient-resolver' src/cljc/yang/python/antlr/lower*" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+.cpcache/1736137140.cp
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Use
+.cpcache/2276128749.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.
+.cpcache/2410757473.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.
+.cpcache/2770481537.cp
+src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Use
+.cpcache/3246607206.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/
+.cpcache/3644903311.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/
+.cpcache/3936417337.cp
+test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/
+.cpcache/4183786633.cp
+test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/
+.cpcache/868029096.cp
+src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:build/antlr/typescript/classes:/Users/sto/.
+2659:(defn- ambient-resolver
+2684:                    :ambient-resolver resolver))
+2728:         resolver (when-not legacy? (u/mark-tails (ambient-resolver descriptor)))
+2754:         (vary-meta program assoc :yang.frontend/ambient-resolver
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e "(require '"'yang.postgraphics.yin-to-uast-test) (in-ns 'yang.postgraphics.yin-to-uast-test)\" -e ' 
+(defn probe [src] (let [r (y2u/admit-yin-ast (if (string? src) (py->yin-ast src) (yclj/compile src)) (if (string? src) (assoc simple-f32-spec :frontend py-frontend) simple-f32-spec))] (prn src (if (:admitted r) (uast/evaluate (:admitted r) {:params {:sim/heat 0.4}}) (dissoc r :source-derivation)))))
+(probe \"def g():\\n    return heat\\nx = g()\\nheat = 0.75\\ndef f():\\n    return x\\n\")
+(probe \"def g():\\n    return h()\\nx = g()\\ndef h():\\n    return 0.75\\ndef f():\\n    return x\\n\")
+(probe (quote (clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name \"heat\") (assoc {} :value (print)) {})))))
+(probe \"def f(heat):\\n    return heat\\n    x = 0.25\\n    y = x\\n    return y\\n\")'" in /Users/sto/workspace/datomworld-wgsl-8
+exec
+/bin/zsh -lc "sed -n '2640,2682p' src/cljc/yang/python/antlr/lower.cljc; rg -n 'i32|:div' src/cljc/dao/postgraphics/uast.cljc | grep -E 'div|214748|quot' | head -30" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 0ms:
+     :class nil,
+     :gen nil,
+     :comp nil}))
+
+
+(defn lower-module-body
+  "The module's statements as one node, before the runtime wrapper: what
+   lowering goldens compare. `unit`, the unit's declared `{:name
+   :package?}`, resolves its relative imports; nil (the default, as for
+   `__main__`) is a packageless unit."
+  ([packet] (lower-module-body packet nil))
+  ([packet unit] (lower-module-body packet unit false))
+  ([packet unit display?]
+   (lower-module-body packet unit display? (contract/descriptor contract/legacy-id [])))
+  ([packet unit display? descriptor]
+   (let [ctx (context packet unit display? descriptor)]
+     (lower ctx (p/root (:pk ctx))))))
+
+
+(defn- ambient-resolver
+  [descriptor]
+  (let [name (u/v '%ambient-name)]
+    (u/lam ['%ambient-name]
+           (reduce (fn [fallback [alias projection]]
+                     (u/if-node (app* '= name (u/lit alias))
+                                (app* 'assoc (u/lit {}) (u/lit :value) (projection-value projection))
+                                fallback))
+                   (u/lit {})
+                   (reverse (sort-by key jing/canonical-compare
+                                     (:yang.semantics/ambient-projections descriptor)))))))
+
+
+(defn- entry-program
+  [descriptor body resolver entry-symbol]
+  (let [{:keys [operands call-shapes hook]} (get contract/entry-lowering (:yang.semantics/id descriptor))
+        argc (count operands)]
+    (when-not (contains? call-shapes argc)
+      (throw (ex-info "Python entry shape refused"
+                      {:status :refused :reason :yang.semantics/invalid-descriptor
+                       :call-shape argc})))
+    (apply app* (or entry-symbol (get-in descriptor [:yang.semantics/hooks hook]))
+           (map (fn [operand]
+                  (case operand
+176:    :i32 (integral-bounded? value -2147483648 2147483647)
+341:   :div (same 2)
+671:(def ^:private i32-bounds [-2147483648 2147483647])
+836:  "Component-aware soundness check for scalar and vector integer `:div` and
+838:   and every signed `:i32` lane whose divisor interval includes `-1` must
+856:            (refuse! :semantic path :op :division-by-zero
+857:                     (cond-> {:op op :divisor-range dr}
+864:                     (cond-> {:op op :dividend-range dv :divisor-range dr}
+1042:                          (when (and (contains? #{:div :mod} op)
+2270:    (refuse! :division-by-zero path {:divisor y})
+2273:    (refuse! :integer-overflow path {:dividend x :divisor y})
+2348:      (refuse! :division-by-zero path {:divisor yd})
+2376:      :div (if int?
+2384:                           (refuse! :division-by-zero path {:divisor y})
+
+ succeeded in 6394ms:
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+#object[clojure.lang.Namespace 0x7ff61b0f "yang.postgraphics.yin-to-uast-test"]
+#'yang.postgraphics.yin-to-uast-test/probe
+"def g():\n    return heat\nx = g()\nheat = 0.75\ndef f():\n    return x\n" {:outputs #:out{:val 0.75}}
+"def g():\n    return h()\nx = g()\ndef h():\n    return 0.75\ndef f():\n    return x\n" {:outputs #:out{:val 0.75}}
+(clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name "heat") (assoc {} :value (print)) {}))) {:outputs #:out{:val 0.4}}
+"def f(heat):\n    return heat\n    x = 0.25\n    y = x\n    return y\n" {:outputs #:out{:val 0.4}}
+
+codex
+The JVM probes exposed two gaps in module ordering. An initializer saw a later global, and a helper called a function defined later. I also found a resolver shape that passes wrapper validation with a nested call. I’ll verify that case with an effectful call and rerun the focused JVM suite.
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e "(require '"'yang.postgraphics.yin-to-uast-test) (in-ns 'yang.postgraphics.yin-to-uast-test)\" -e ' 
+(defn probe [src] (let [r (y2u/admit-yin-ast (if (string? src) (py->yin-ast src) (yclj/compile src)) (if (string? src) (assoc simple-f32-spec :frontend py-frontend) simple-f32-spec))] (prn src (if (:admitted r) (uast/evaluate (:admitted r) {:params {:sim/heat 0.4}}) (dissoc r :source-derivation)))))
+(probe (quote (clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name \"heat\") (assoc {} :value (println)) {})))))
+(probe (quote (clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name \"heat\") (assoc {} :value (rand)) {})))))
+(probe \"def f(heat):\\n    return heat\\n    if heat < 0.5:\\n        x = 0.1\\n    else:\\n        x = 0.2\\n    return x\\n\")
+(clojure.test/run-tests (quote yang.postgraphics.yin-to-uast-test))'" in /Users/sto/workspace/datomworld-wgsl-8
+ succeeded in 7916ms:
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+#object[clojure.lang.Namespace 0x1595246b "yang.postgraphics.yin-to-uast-test"]
+#'yang.postgraphics.yin-to-uast-test/probe
+(clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name "heat") (assoc {} :value (println)) {}))) {:outputs #:out{:val 0.4}}
+(clj.py/run-main (fn [%globals %globals-fn] heat) (fn [%ambient-name] (if (= %ambient-name "heat") (assoc {} :value (rand)) {}))) {:outputs #:out{:val 0.4}}
+"def f(heat):\n    return heat\n    if heat < 0.5:\n        x = 0.1\n    else:\n        x = 0.2\n    return x\n" {:outputs #:out{:val 0.4}}
+
+Testing yang.postgraphics.yin-to-uast-test
+
+Ran 20 tests containing 715 assertions.
+0 failures, 0 errors.
+{:test 20, :pass 715, :fail 0, :error 0, :type :summary}
+
+codex
+## R3 final sign-off review
+
+**Two P1 blockers remain.** All four original R2 reproductions are covered, but independent JVM probes exposed additional failures.
+
+| R2 item | Assessment |
+|---|---|
+| P1-2 Sequential module lowering and reassignment refusal | **Incomplete** |
+| P1-3 Canonical `run-main` validation | **Incomplete** |
+| P1-4 Overflow-free i32 floor division and float refusal | Resolved |
+| P2 Evolving dead-code environment | Resolved |
+
+### Blocking findings
+
+**P1-2 — Initializers still observe future bindings.** [Source lines 2536–2556](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2536)
+
+```python
+def g():
+    return heat
+x = g()
+heat = 0.75
+def f():
+    return x
+```
+
+With external `heat = 0.4`, admission succeeds and the CPU oracle returns **0.75**. The initializer validation uses the current environment, but the emitted helper uses the final module environment.
+
+A second confirmed failure allows transitive forward calls.
+
+```python
+def g():
+    return h()
+x = g()
+def h():
+    return 0.75
+def f():
+    return x
+```
+
+Admission succeeds and returns **0.75**, although `h` is undefined when `g()` executes.
+
+Preserve declaration-time binding semantics or refuse these cases, including transitive helper dependencies.
+
+**P1-3 — Forged ambient resolvers still bypass effect validation.** [Source lines 1114–1116](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1114)
+
+```clojure
+(clj.py/run-main
+  (fn [%globals %globals-fn] heat)
+  (fn [%ambient-name]
+    (if (= %ambient-name "heat")
+      (assoc {} :value (println))
+      {})))
+```
+
+Admission succeeds and returns **0.4**. Replacing `(println)` with `(rand)` also succeeds. The resolver recognizer accepts arbitrary zero-argument applications as canonical projections.
+
+Restrict projections to verified canonical forms and reject effectful calls at their exact node paths.
+
+### Verification
+
+- Independent focused JVM rerun — **20 tests, 715 assertions, zero failures or errors**.
+- Additional dead-code assignment and branch-merge probes passed.
+- Supplied four-runtime and clj-kondo results accepted as green.
+- No tracked files modified.
+
+The green suite does not establish zero regressions. Both remaining semantic gaps block final sign-off.
+
+VERDICT: CHANGES REQUESTED
+tokens used
+26,578
+## R3 final sign-off review
+
+**Two P1 blockers remain.** All four original R2 reproductions are covered, but independent JVM probes exposed additional failures.
+
+| R2 item | Assessment |
+|---|---|
+| P1-2 Sequential module lowering and reassignment refusal | **Incomplete** |
+| P1-3 Canonical `run-main` validation | **Incomplete** |
+| P1-4 Overflow-free i32 floor division and float refusal | Resolved |
+| P2 Evolving dead-code environment | Resolved |
+
+### Blocking findings
+
+**P1-2 — Initializers still observe future bindings.** [Source lines 2536–2556](src/cljc/yang/postgraphics/yin_to_uast.cljc#L2536)
+
+```python
+def g():
+    return heat
+x = g()
+heat = 0.75
+def f():
+    return x
+```
+
+With external `heat = 0.4`, admission succeeds and the CPU oracle returns **0.75**. The initializer validation uses the current environment, but the emitted helper uses the final module environment.
+
+A second confirmed failure allows transitive forward calls.
+
+```python
+def g():
+    return h()
+x = g()
+def h():
+    return 0.75
+def f():
+    return x
+```
+
+Admission succeeds and returns **0.75**, although `h` is undefined when `g()` executes.
+
+Preserve declaration-time binding semantics or refuse these cases, including transitive helper dependencies.
+
+**P1-3 — Forged ambient resolvers still bypass effect validation.** [Source lines 1114–1116](src/cljc/yang/postgraphics/yin_to_uast.cljc#L1114)
+
+```clojure
+(clj.py/run-main
+  (fn [%globals %globals-fn] heat)
+  (fn [%ambient-name]
+    (if (= %ambient-name "heat")
+      (assoc {} :value (println))
+      {})))
+```
+
+Admission succeeds and returns **0.4**. Replacing `(println)` with `(rand)` also succeeds. The resolver recognizer accepts arbitrary zero-argument applications as canonical projections.
+
+Restrict projections to verified canonical forms and reject effectful calls at their exact node paths.
+
+### Verification
+
+- Independent focused JVM rerun — **20 tests, 715 assertions, zero failures or errors**.
+- Additional dead-code assignment and branch-merge probes passed.
+- Supplied four-runtime and clj-kondo results accepted as green.
+- No tracked files modified.
+
+The green suite does not establish zero regressions. Both remaining semantic gaps block final sign-off.
+
+VERDICT: CHANGES REQUESTED
