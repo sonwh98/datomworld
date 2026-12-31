@@ -1,0 +1,24 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+Slice 3 complete. Final report:
+
+## Malleability Slice 3 — `yang.html` (30 → 4 public `defn`s) — DONE
+
+**New files (created):**
+- `src/cljc/yang/html/numeric.cljc` — `finite-number?`, `layout-number?`, `safe-int?`, `format-number` + the three shared bounds (`safe-int-min`, `safe-int-max`, `max-layout-number`); **zero requires**.
+- `src/cljc/yang/html/wire.cljc` — the 15 wire functions + their private codec helpers; requires `numeric` + `dao.host.text` + `edn` (4-branch conditional); **no `yang.html` require**.
+- `src/cljc/yang/html/viewport.cljc` — the 7 extent functions + `admit-extent-index-warm` + `compute-virtual-window*` (with `floor-long`/`ceil-long`); requires `numeric` only. `:yang.html/extent-index` preserved; `:yang.html/malformed` spelled explicitly on both sides of the moved boundary (including the renderer's anchor-fallback compare).
+
+**Modified:** `html.cljc` (4447 → 3291 lines), `router.cljc` (wire calls retargeted; keeps only `render`/`scoped-focus-order`/`tab-step`/`restore-focus-target` on `yang.html` — 15 sites), `router/request.cljc` + `router/ingress.cljc` (dropped the `yang.html` require entirely — they only used wire functions), all 4 test files. **No other files touched.**
+
+**Demotions/removals:** `validate-css-declaration` → `defn-` collapsed to its single 4-arity (2-arity was test-only); `focus-order-key`/`sort-focus-entries` → `defn-`; `active-trap-root` and the dead `compute-virtual-window` wrapper **removed**. Public `defn` count in `yang.html.cljc`: **exactly 4** (enforced by the expanded source audit, both at source level and via `ns-publics`).
+
+**Test changes per brief:** hostile CSS values now go through `render` with `[:gui/text {:style {:background-color bad} …}]` asserting the same `:invalid-style-value` diagnostic (note: its `:property` is the raw keyword `:background-color`) + absence of the value in HTML; trap IDs asserted via `[:focus-model :active-trap :id]` on the same render results (5 sites incl. empty modal); wire/extent tests and **all** JVM instrumentation (`@#'vp/valid-extent-node-shallow?`, `tree-get-extent`, `valid-extent-number?`, warm admission, admit-once counter) retargeted; audit expanded to all 4 namespaces with per-branch `:require` allowlists across all four reader branches (`:cljd :jolt :cljs :clj`), exact export sets, zero array-map, zero inline regex flags, zero GPU/HTTP aliases.
+
+**Verification (all foreground):**
+| Lane | Result |
+|---|---|
+| JVM (7 ns, exact brief command) | **67 tests / 2070 assertions, 0 failures** (baseline 67/2035; +35 = expanded audit, 40 vs 5 assertions) |
+| Node/CLJS (same 7 ns, `NODE_PATH=…/node_modules`, no symlink) | **65 tests / 1965 assertions, 0 failures, 0 warnings** |
+| CLJD/Dart (`cljd_agg --only` 7 ns) | all 7 compiled & ran, **All tests passed** (+65) |
+
+`git diff --check` clean; `.flutter-plugins-dependencies` (tracked) was dirtied by the flutter run and restored. One transcription slip (a dropped paren in `decode-action-url`) was caught by a delimiter scanner plus a block-level diff of every moved function against git HEAD — all moved code bodies verified byte-identical modulo the intended renames. Round status and traps saved to memory. Ready for reviewer dispatch.

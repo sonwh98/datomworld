@@ -3,6 +3,7 @@
             [clojure.test :refer [deftest is testing]]
             [dao.lease :as lease]
             [yang.html :as html]
+            [yang.html.wire :as wire]
             [yang.html.router :as router]
             [yang.html.router.ingress :as ingress]
             [yang.html.router.request :as request]
@@ -37,13 +38,13 @@
   ([occ target-id obs body]
    (make-action-post occ target-id obs body {}))
   ([occ target-id obs body headers]
-   (let [url (html/action-url occ target-id obs)]
+   (let [url (wire/action-url occ target-id obs)]
      {:http/exchange [:test-ex 1]
       :http/event :http/request
       :http/method :post
       :http/path url
       :http/headers (merge {"content-type" "application/json"} headers)
-      :http/body (if (string? body) body (html/encode-json body))})))
+      :http/body (if (string? body) body (wire/encode-json body))})))
 
 
 (defn- basic-app-snapshot
@@ -156,67 +157,208 @@
        (let [srcs {"router" (slurp "src/cljc/yang/html/router.cljc")
                    "request" (slurp "src/cljc/yang/html/router/request.cljc")
                    "ingress" (slurp "src/cljc/yang/html/router/ingress.cljc")}
-             read-forms (fn [src feature]
-                          (binding [*read-eval* false]
-                            (read-string {:read-cond :allow :features #{feature}}
-                                         (str "[" src "]"))))
-             forms-by-feature (into {}
-                                    (map (fn [[k src]]
-                                           [k (into {}
-                                                    (map (fn [f] [f (read-forms src f)]))
-                                                    [:cljd :jolt :cljs :clj])]))
-                                    srcs)
+             pick-branch (fn [cond-form feature]
+                           ;; FIRST matching branch in SOURCE order (Clojure
+                           ;; reader semantics) — an earlier :default is never
+                           ;; shadowed by a later target feature. Returns the
+                           ;; selected 2-element pair; callers use (second e),
+                           ;; NOT (val e), because the pair is a vector.
+                           (some (fn [[k v]]
+                                   (when (or (= k feature) (= k :default))
+                                     [k v]))
+                                 (partition 2 cond-form)))
+             ;; Read each source ONCE with :read-cond :preserve (nothing is
+             ;; resolved at read time), then resolve every reader conditional
+             ;; EXPLICITLY with ONLY the target feature (+ the standard
+             ;; :default branch) active. The JVM reader keeps :clj implicitly
+             ;; active even when another :features set is supplied, so
+             ;; `:allow` + `:features #{:cljs}` would still select a `:clj`
+             ;; branch and hide later :cljs/:cljd/:jolt branches.
+             resolve-form
+             (letfn [(els
+                       [feature form]
+                       ;; rebuild FORWARD — (into (empty form) ...) conj-prepends
+                       ;; onto lists and would reverse every (ns ...) form
+                       (let [elems (mapcat #(resolve-el feature %) form)]
+                         (if (vector? form)
+                           (vec elems)
+                           (apply list elems))))
+                     (resolve-el
+                       [feature el]
+                       (if (reader-conditional? el)
+                         (let [bf (. el form)
+                               e (pick-branch bf feature)]
+                           (cond
+                             (nil? e)
+                             []
+
+                             (. el splicing)
+                             (let [branch (second e)]
+                               (if (sequential? branch)
+                                 (els feature branch)
+                                 (throw (ex-info (str "splicing reader conditional branch is not sequential: "
+                                                      (pr-str bf)) {}))))
+
+                             :else
+                             (let [r (rf feature (second e))]
+                               (if (= ::none r) [] [r]))))
+                         (let [r (rf feature el)]
+                           (if (= ::none r) [] [r]))))
+                     (rf
+                       [feature form]
+                       (cond
+                         (reader-conditional? form)
+                         (if-let [e (pick-branch (. form form) feature)]
+                           (if (. form splicing)
+                             (throw (ex-info (str "splicing reader conditional in value position: "
+                                                  (pr-str (. form form))) {}))
+                             (rf feature (second e)))
+                           ::none)
+                         (map? form)
+                         (reduce-kv (fn [acc k v]
+                                      (let [k (rf feature k)
+                                            v (rf feature v)]
+                                        (if (or (= ::none k) (= ::none v))
+                                          acc
+                                          (assoc acc k v))))
+                                    {} form)
+                         (set? form)
+                         (into #{} (keep (fn [el]
+                                           (let [r (rf feature el)]
+                                             (when-not (= ::none r) r)))
+                                         form))
+                         (sequential? form) (els feature form)
+                         :else form))]
+               (fn [feature form] (rf feature form)))
+             forms-by-feature
+             (into {}
+                   (for [[k src] srcs]
+                     [k (into {}
+                              (for [feature [:cljd :jolt :cljs :clj]]
+                                [feature (resolve-form feature
+                                                       (binding [*read-eval* false]
+                                                         (read-string {:read-cond :preserve}
+                                                                      (str "[" src "]"))))]))]))
              ns-syms {"router" 'yang.html.router
                       "request" 'yang.html.router.request
                       "ingress" 'yang.html.router.ingress}
-             ;; Every :require spec name from EVERY :require clause across ALL
-             ;; reader branches (:cljd/:jolt/:cljs/:clj), handling bare-symbol
-             ;; specs and `[lib :as alias ...]` vectors alike.
-             require-syms (fn [k]
-                            (set (for [feature [:cljd :jolt :cljs :clj]
-                                       :let [ns-form (first (get-in forms-by-feature [k feature]))
-                                             require-clauses (filter #(and (seq? %)
-                                                                           (= :require (first %)))
-                                                                     ns-form)]
-                                       clause require-clauses
-                                       spec (rest clause)
-                                       :when (or (symbol? spec) (vector? spec))]
-                                   (str (if (symbol? spec) spec (first spec))))))
-             all-syms (fn [forms]
+             ;; Expand EVERY :require spec shape to its lib names: bare symbols,
+             ;; `[lib :as alias ...]` vectors, and prefix lists in both list and
+             ;; vector form (`(prefix s1 s2)` / `[prefix [s2 :as x]]`, keyed by
+             ;; whether the element after the lib is a keyword, exactly like
+             ;; `require`). Anything unrecognizable is REJECTED — no spec can
+             ;; silently evade the allowlist.
+             expand-require-libs
+             (fn expand
+               [specs]
+               (loop [s specs acc []]
+                 (if-let [spec (first s)]
+                   (cond
+                     (symbol? spec) (recur (next s) (conj acc spec))
+                     (sequential? spec)
+                     (let [[lib & more] spec]
+                       (if-not (symbol? lib)
+                         (throw (ex-info (str "unrecognized :require spec: " (pr-str spec)) {}))
+                         (cond
+                           (empty? more)
+                           ;; [lib] — a one-element vector/list libspec is a
+                           ;; plain lib spec, NOT an empty prefix list
+                           (recur (next s) (conj acc lib))
+
+                           (keyword? (first more))
+                           ;; [lib opts...] — opts (including :refer [f g]
+                           ;; values) introduce no additional libs
+                           (recur (next s) (conj acc lib))
+
+                           :else
+                           ;; prefix list: every suffix is a lib (bare symbol
+                           ;; or [suffix opts...]) nested under the prefix
+                           (recur (next s)
+                                  (into acc
+                                        (map (fn [suffix]
+                                               (cond
+                                                 (symbol? suffix) (symbol (str lib "." suffix))
+                                                 (and (sequential? suffix) (symbol? (first suffix)))
+                                                 (symbol (str lib "." (first suffix)))
+                                                 :else (throw (ex-info (str "unrecognized :require prefix-list suffix: "
+                                                                            (pr-str suffix)) {})))))
+                                        more)))))
+                     :else (throw (ex-info (str "unrecognized :require spec: " (pr-str spec)) {})))
+                   acc)))
+             ;; Every :require lib name of `k`'s ns form in ONE reader branch,
+             ;; with every spec shape expanded and unknown shapes rejected.
+             require-syms (fn [k feature]
+                            (let [ns-form (first (get-in forms-by-feature [k feature]))]
+                              (set (mapcat (fn [clause]
+                                             (map str (expand-require-libs (rest clause))))
+                                           (filter #(and (seq? %) (= :require (first %))) ns-form)))))
+             all-syms (fn [k]
                         (into #{}
                               (comp (filter symbol?) (map str))
-                              (tree-seq coll? seq forms)))
-             ;; Exact public export set at source level: top-level public
-             ;; `defn`s and `def`s (docstring & ^:private aware).
-             public-var-names (fn [k]
-                                (letfn [(decl-name
-                                          [decl-form]
-                                          (let [args (rest decl-form)
-                                                args (if (string? (first args)) (rest args) args)
-                                                nm (first args)]
-                                            (when (symbol? nm) (str nm))))
-                                        (private-def?
-                                          [decl-form]
-                                          (let [args (rest decl-form)
-                                                args (if (string? (first args)) (rest args) args)
-                                                nm (first args)]
-                                            (and (symbol? nm)
-                                                 (:private (meta nm)))))]
-                                  (set (keep (fn [f]
-                                               (when (and (seq? f) (symbol? (first f)))
-                                                 (cond
-                                                   (= 'defn (first f)) (decl-name f)
-                                                   (and (= 'def (first f)) (not (private-def? f)))
-                                                   (decl-name f))))
-                                             (get-in forms-by-feature [k :clj])))))
+                              (mapcat #(tree-seq coll? seq (get-in forms-by-feature [k %]))
+                                      [:cljd :jolt :cljs :clj])))
+             ;; Exact public export set per READER BRANCH at source level:
+             ;; top-level public `defn`s and `def`s (docstring & ^:private
+             ;; aware) — a CLJS-only or CLJD-only public defn cannot hide.
+             public-var-names
+             (letfn [(decl-name
+                       [decl-form]
+                       (let [args (rest decl-form)
+                             args (if (string? (first args)) (rest args) args)
+                             nm (first args)]
+                         (when (symbol? nm) (str nm))))
+                     (private-def?
+                       [decl-form]
+                       (let [args (rest decl-form)
+                             args (if (string? (first args)) (rest args) args)
+                             nm (first args)]
+                         (and (symbol? nm)
+                              (:private (meta nm)))))
+                     (top-level-decls
+                       [forms]
+                       ;; Recursively flatten top-level (do ...) wrappers so a
+                       ;; declaration wrapped in `do` inside a reader branch
+                       ;; cannot evade the export audit.
+                       (mapcat (fn [f]
+                                 (if (and (seq? f) (= 'do (first f)))
+                                   (top-level-decls (rest f))
+                                   [f]))
+                               forms))]
+               (fn [k feature]
+                 (set (keep (fn [f]
+                              (when (and (seq? f) (symbol? (first f)))
+                                (cond
+                                  (= 'defn (first f)) (decl-name f)
+                                  (and (= 'def (first f)) (not (private-def? f)))
+                                  (decl-name f))))
+                            (top-level-decls (get-in forms-by-feature [k feature]))))))
              ;; Exact public export set of each LOADED namespace (JVM truth).
              loaded-publics (fn [k]
                               (set (map str (keys (ns-publics (get ns-syms k))))))
-             expected-req {"router" #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
-                                      "yang.html.router.request" "yang.html.router.ingress"}
-                           "request" #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html"
-                                       "clojure.edn" "cljs.reader"}
-                           "ingress" #{"clojure.string" "yang.html" "yang.html.router.request"}}
+             expected-req {"router" {:cljd #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
+                                             "yang.html.wire"
+                                             "yang.html.router.request" "yang.html.router.ingress"}
+                                     :jolt #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
+                                             "yang.html.wire"
+                                             "yang.html.router.request" "yang.html.router.ingress"}
+                                     :cljs #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
+                                             "yang.html.wire"
+                                             "yang.html.router.request" "yang.html.router.ingress"}
+                                     :clj #{"clojure.string" "dao.host.text" "dao.lease" "yang.html"
+                                            "yang.html.wire"
+                                            "yang.html.router.request" "yang.html.router.ingress"}}
+                           "request" {:cljd #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
+                                              "clojure.edn"}
+                                      :jolt #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
+                                              "clojure.edn"}
+                                      :cljs #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
+                                              "cljs.reader"}
+                                      :clj #{"clojure.string" "dao.host.bytes" "dao.host.text" "yang.html.wire"
+                                             "clojure.edn"}}
+                           "ingress" {:cljd #{"clojure.string" "yang.html.wire" "yang.html.router.request"}
+                                      :jolt #{"clojure.string" "yang.html.wire" "yang.html.router.request"}
+                                      :cljs #{"clojure.string" "yang.html.wire" "yang.html.router.request"}
+                                      :clj #{"clojure.string" "yang.html.wire" "yang.html.router.request"}}}
              expected-exports
              {"router" #{"decode-signals" "init-session" "render-sse-events" "render-html-document"
                          "observe-tick" "apply-lease-event" "apply-renewal-outcome"
@@ -233,7 +375,7 @@
                           "apply-router-forward-outcome" "empty-facts-index"}}]
          ;; every namespace: zero mutable state, zero inline regex flags, :cljd-first conditionals
          (doseq [[k src] srcs]
-           (let [syms (all-syms (get-in forms-by-feature [k :clj]))]
+           (let [syms (all-syms k)]
              (is (not (contains? syms "atom")) (str k ": zero atom"))
              (is (not (contains? syms "volatile!")) (str k ": zero volatile!"))
              (is (not (contains? syms "array-map")) (str k ": zero array-map"))
@@ -245,17 +387,21 @@
                (let [body (second m)]
                  (is (str/starts-with? (str/trim body) ":cljd")
                      (str k ": reader conditional must start with :cljd: " body))))))
-         ;; exact allowed requires per namespace, collected across ALL reader
-         ;; branches (:cljd/:jolt/:cljs/:clj) with bare-symbol specs included
-         (doseq [k ["router" "request" "ingress"]]
-           (is (= (get expected-req k) (require-syms k))
-               (str k ": exact allowed requires across reader branches")))
+         ;; exact allowed requires per namespace PER reader branch
+         ;; (:cljd/:jolt/:cljs/:clj), with every spec shape expanded
+         (doseq [k ["router" "request" "ingress"]
+                 feature [:cljd :jolt :cljs :clj]]
+           (is (= (get-in expected-req [k feature]) (require-syms k feature))
+               (str k " " feature ": exact allowed requires")))
          ;; exact public export sets (defns AND public def constants such as
          ;; request's `default-max-body-bytes` and ingress's `empty-facts-index`),
-         ;; asserted at source level AND against each loaded namespace
+         ;; asserted per reader branch at source level AND against each loaded
+         ;; namespace
+         (doseq [k ["router" "request" "ingress"]
+                 feature [:cljd :jolt :cljs :clj]]
+           (is (= (get expected-exports k) (public-var-names k feature))
+               (str k " " feature ": exact public export set (source forms)")))
          (doseq [k ["router" "request" "ingress"]]
-           (is (= (get expected-exports k) (public-var-names k))
-               (str k ": exact public export set (source forms)"))
            (is (= (get expected-exports k) (loaded-publics k))
                (str k ": exact public export set (ns-publics)")))
          ;; zero postgraphics/wgpu/stream-http aliases from any of the three namespaces
@@ -860,7 +1006,7 @@
           s1-big (:session (router/preview-ui-snapshot
                              (router/init-session {:lineage "lin-main"})
                              (basic-app-snapshot "occ-1" 0)))
-          act-q (str "action=" (html/percent-encode (html/encode-target-id :btn/inc)))
+          act-q (str "action=" (wire/percent-encode (wire/encode-target-id :btn/inc)))
           ;; Deeply nested already-decoded map (depth 70 > 64) under normal byte limit hits depth cap
           deep-map (reduce (fn [acc _] {:a acc}) {:leaf 1} (range 70))
           ;; Oversized already-decoded map (> 128 bytes) hits byte cap
@@ -937,7 +1083,7 @@
           spoof (router/handle-request
                   s-ed-f
                   (make-action-post "occ-1" :other-input :text-input
-                                    {:focusId (html/encode-target-id :search-input) :text "spoofed"}))
+                                    {:focusId (wire/encode-target-id :search-input) :text "spoofed"}))
           snap-trapped
           {:dao.star/lineage "lin-wheel-trap"
            :dao.star/occurrence "occ-wt1"
@@ -1257,7 +1403,7 @@
   (testing "R4 #5 [MAJOR]: lazy seq (repeat 1) & huge concrete vector fail immediately; non-string explicit :query not masked by inline URI query"
     (let [s0 (router/init-session {:lineage "lin-main" :max-body-bytes 128})
           s1 (:session (router/preview-ui-snapshot s0 (basic-app-snapshot "occ-1" 0)))
-          act-q (str "action=" (html/percent-encode (html/encode-target-id :btn/inc)))
+          act-q (str "action=" (wire/percent-encode (wire/encode-target-id :btn/inc)))
           ;; Infinite lazy seq MUST be rejected immediately without realizing!
           r-lazy (router/handle-request s1 (make-post "/k/occ-1" act-q {:items (repeat 1)}))
           ;; Huge concrete vector MUST fail immediately against node budget!

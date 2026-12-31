@@ -20,7 +20,7 @@
    `classify-path`, `route-ingress`, `apply-router-forward-outcome`) plus the
    shared `empty-facts-index` value; `non-empty-str?` stays private."
   (:require [clojure.string :as str]
-            [yang.html :as html]
+            [yang.html.wire :as wire]
             [yang.html.router.request :as request]))
 
 
@@ -171,7 +171,7 @@
      (= mount-path path) {:kind :begin}
      :else
      (if-let [[_ head raw-tok] (re-matches #"/(s|k)/([^/]+)" path)]
-       (let [token (html/percent-decode raw-tok)]
+       (let [token (wire/percent-decode raw-tok)]
          (if (or (nil? token) (str/blank? token) (request/contains-ascii-control? token))
            {:kind :malformed}
            (let [tok (resolve-token index token)]

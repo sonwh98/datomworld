@@ -8,15 +8,20 @@
             [dao.star.ui :as ui]
             [dao.stream :as stream]
             [yang.clojure :as clj]
-            [yang.html :as html]))
+            [yang.html.wire :as wire]))
 
 
 (def ^:private inspector-tab (str "stage1/" (pr-str [:workspace :tab :inspector])))
-(def ^:private actions [[:increment :activate nil]
-                        [inspector-tab :activate nil]
-                        [:item-name :text-commit "New notes"]])
 
-(defn- gpu-input [session [node kind text]]
+
+(def ^:private actions
+  [[:increment :activate nil]
+   [inspector-tab :activate nil]
+   [:item-name :text-commit "New notes"]])
+
+
+(defn- gpu-input
+  [session [node kind text]]
   (let [gpu (get-in session [:peers :gpu])
         {:keys [x y width height]} (get-in gpu [:geometry :regions node :regions 0 :bounds])]
     (when x
@@ -24,14 +29,18 @@
                       {:position [(+ x (/ width 2)) (+ y (/ height 2))]
                        :kind kind :text text}))))
 
-(defn- html-request [session [node kind text]]
+
+(defn- html-request
+  [session [node kind text]]
   {:http/method :post
-   :http/path (html/action-url (get-in session [:snapshot :dao.star/occurrence]) node
+   :http/path (wire/action-url (get-in session [:snapshot :dao.star/occurrence]) node
                                (when (= kind :text-commit) :text-commit))
    :http/headers {"content-type" "application/json"}
-   :http/body (html/encode-json (if text {"value" text} {}))})
+   :http/body (wire/encode-json (if text {"value" text} {}))})
 
-(defn- run-actions [session peers]
+
+(defn- run-actions
+  [session peers]
   (reduce (fn [history [peer action]]
             (let [session (last history)
                   input (case peer
@@ -42,15 +51,20 @@
               (conj history (:session result))))
           [session] (map vector peers actions)))
 
-(defn- visible [session]
+
+(defn- visible
+  [session]
   [(:snapshot session) (:datoms session)
    (get-in session [:peers :gpu])
    (select-keys (get-in session [:peers :html]) [:document :sse :signals :effects])])
 
-(defn- vertex-data [session]
+
+(defn- vertex-data
+  [session]
   (->> (get-in session [:peers :gpu :fragment :setup])
        (filter #(contains? (:dao.nao.wgpu/usage %) :vertex))
        (mapv :dao.nao.wgpu/data)))
+
 
 (deftest polyglot-transition-compiles-to-the-same-uast
   (let [clojure-transition
@@ -61,6 +75,7 @@
                          (if select next_tab tab))
                    (if rename next_name name))))]
     (is (= (dissoc clojure-transition :tail?) (dual/python-transition-uast)))))
+
 
 (deftest dual-peer-lifecycle
   (let [booted (dual/boot)
@@ -88,6 +103,7 @@
     (is (str/includes? (:sse html) "New notes"))
     (is (some #{"New notes"} (vals (:signals html))))))
 
+
 (deftest identical-peer-input-and-history
   (let [initial (dual/boot)
         gpu (run-actions initial (repeat :gpu))
@@ -100,6 +116,7 @@
         (is (= :ok (:status (ui/invocation a))))
         (is (= a (:input b)))))
     (is (= (mapv visible gpu) (mapv visible html) (mapv visible mixed)))))
+
 
 (deftest parked-mode-two-checkpoint-and-replay
   (let [[_ _ checkpointed] (run-actions (dual/boot) [:gpu :html])
@@ -117,6 +134,7 @@
       (let [result (dual/step-dual-peer fresh input)]
         (is (= :ok (:status result)))
         (is (= (visible uninterrupted) (visible (:session result))))))))
+
 
 (deftest rejects-malformed-and-racing-stale-input
   (let [session (dual/boot)
@@ -139,13 +157,16 @@
                (dual/step-dual-peer successor delayed)))
         (is (= 1 (get-in successor [:snapshot :dao.gui/tx])))))))
 
+
 (def ^:private handoff-header
   {:yin.k/occurrence "1227ec57-33a3-4d4b-880f-325ab0a53a4e"
    :yin.k/arbitration {:dao.stream/identity "dual-peer-authority"
                        :dao.stream/descriptor {:dao.stream/type :remote :peer "authority"}}
    :yin.k/next-op-seq 0 :yin.k/enrolled #{}})
 
-(defn- grant-options [checkpoint]
+
+(defn- grant-options
+  [checkpoint]
   ;; A synthetic authority reading drives the actual exclusive UCF lowerer.
   (let [occurrence (:yin.k/occurrence handoff-header)
         lease "lease-1"
@@ -161,6 +182,7 @@
                         :yin.k/prefix {:yin.k/occurrence occurrence :dao.lease/lease lease
                                        :yin.k/frontier 0 :yin.k/inputs []}
                         :yin.k/enrolled #{}}}}))
+
 
 (deftest exclusive-handoff-keeps-observers-and-fences-the-old-holder
   (let [{:keys [session effects]}
@@ -192,6 +214,7 @@
     (is (= [:browser] (mapv :http/exchange chunks)))
     (is (str/includes? (:http/body (first chunks)) "data-dao-slot=\"k:inspector-preview\""))
     (is (str/includes? (:http/body (first chunks)) "data-ignore-morph"))))
+
 
 (deftest handoff-refusal-and-recovery
   (let [session (dual/boot)

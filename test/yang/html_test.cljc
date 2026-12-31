@@ -1,7 +1,9 @@
 (ns yang.html-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [yang.html :as html]))
+            [yang.html :as html]
+            [yang.html.wire :as wire]
+            [yang.html.viewport :as vp]))
 
 
 ;; =============================================================================
@@ -9,40 +11,260 @@
 ;; =============================================================================
 
 (deftest negative-contract-and-portable-regex-test
-  (testing "yang.html has zero GPU/HTTP wire requires, zero array-map, and zero Java inline regex flags"
+  (testing "yang.html + numeric/wire/viewport leaves: zero GPU/HTTP requires, exact allowed requires per reader branch, exact public exports, zero array-map, zero Java inline regex flags"
     #?(:clj
-       (let [src (slurp "src/cljc/yang/html.cljc")
-             forms (binding [*read-eval* false]
-                     (read-string {:read-cond :allow :features #{:clj}}
-                                  (str "[" src "]")))
-             ns-form (first forms)
-             require-clause (first (filter #(and (seq? %) (= :require (first %))) ns-form))
-             req-syms (set (keep #(when (vector? %) (str (first %))) (rest require-clause)))
-             all-syms (into #{}
-                            (comp (filter symbol?) (map str))
-                            (tree-seq coll? seq forms))]
-         (is (= #{"clojure.string" "dao.host.text" "clojure.edn"} req-syms))
-         (is (not (contains? all-syms "array-map")))
-         (is (not (contains? all-syms "clojure.core/array-map")))
-         ;; Finding #1: Zero Java inline flags (?i)/(?s)/(?m) in regex literals (Dart RegExp compat)
-         (is (not (re-find #"#\"[^\"]*\(\?[ismuxd-]+" src)))
-         (let [aliases (set (map (comp str ns-name val) (ns-aliases (the-ns 'yang.html))))]
-           (is (not-any? #(or (str/starts-with? % "dao.postgraphics")
-                              (str/starts-with? % "yang.postgraphics")
-                              (str/starts-with? % "dao.nao")
-                              (str/starts-with? % "dao.stream.http"))
-                         aliases))))))
+       (let [srcs {"yang.html" "src/cljc/yang/html.cljc"
+                   "yang.html.numeric" "src/cljc/yang/html/numeric.cljc"
+                   "yang.html.wire" "src/cljc/yang/html/wire.cljc"
+                   "yang.html.viewport" "src/cljc/yang/html/viewport.cljc"}
+             preserved-forms
+             (into {}
+                   (map (fn [[nspath path]]
+                          [nspath (binding [*read-eval* false]
+                                    (read-string {:read-cond :preserve}
+                                                 (str "[" (slurp path) "]")))]))
+                   srcs)
+             ;; Resolve preserved reader conditionals EXPLICITLY with ONLY the
+             ;; target feature (+ the standard :default branch) active. The JVM
+             ;; reader keeps :clj implicitly active even when another :features
+             ;; set is supplied, so `:allow` + `:features #{:cljs}` would still
+             ;; select a `:clj` branch and hide later :cljs/:cljd/:jolt
+             ;; branches — resolve the :preserve forms ourselves instead.
+             pick-branch (fn [cond-form feature]
+                           ;; FIRST matching branch in SOURCE order (Clojure
+                           ;; reader semantics) — an earlier :default is never
+                           ;; shadowed by a later target feature. Returns the
+                           ;; selected 2-element pair; callers use (second e),
+                           ;; NOT (val e), because the pair is a vector.
+                           (some (fn [[k v]]
+                                   (when (or (= k feature) (= k :default))
+                                     [k v]))
+                                 (partition 2 cond-form)))
+             resolve-form
+             (letfn [(els
+                       [feature form]
+                       ;; rebuild FORWARD — (into (empty form) ...) conj-prepends
+                       ;; onto lists and would reverse every (ns ...) form
+                       (let [elems (mapcat #(resolve-el feature %) form)]
+                         (if (vector? form)
+                           (vec elems)
+                           (apply list elems))))
+                     (resolve-el
+                       [feature el]
+                       (if (reader-conditional? el)
+                         (let [bf (. el form)
+                               e (pick-branch bf feature)]
+                           (cond
+                             (nil? e)
+                             []
 
-  (testing "Finding #1: CSS validation rejects mixed-case injections using flag-free regex"
+                             (. el splicing)
+                             (let [branch (second e)]
+                               (if (sequential? branch)
+                                 (els feature branch)
+                                 (throw (ex-info (str "splicing reader conditional branch is not sequential: "
+                                                      (pr-str bf)) {}))))
+
+                             :else
+                             (let [r (rf feature (second e))]
+                               (if (= ::none r) [] [r]))))
+                         (let [r (rf feature el)]
+                           (if (= ::none r) [] [r]))))
+                     (rf
+                       [feature form]
+                       (cond
+                         (reader-conditional? form)
+                         (if-let [e (pick-branch (. form form) feature)]
+                           (if (. form splicing)
+                             (throw (ex-info (str "splicing reader conditional in value position: "
+                                                  (pr-str (. form form))) {}))
+                             (rf feature (second e)))
+                           ::none)
+                         (map? form)
+                         (reduce-kv (fn [acc k v]
+                                      (let [k (rf feature k)
+                                            v (rf feature v)]
+                                        (if (or (= ::none k) (= ::none v))
+                                          acc
+                                          (assoc acc k v))))
+                                    {} form)
+                         (set? form)
+                         (into #{} (keep (fn [el]
+                                           (let [r (rf feature el)]
+                                             (when-not (= ::none r) r)))
+                                         form))
+                         (sequential? form) (els feature form)
+                         :else form))]
+               (fn [feature form] (rf feature form)))
+             forms-by-ns
+             (into {}
+                   (map (fn [[nspath _]]
+                          [nspath (into {}
+                                        (map (fn [feature]
+                                               [feature (resolve-form feature
+                                                                      (get preserved-forms nspath))]))
+                                        [:cljd :jolt :cljs :clj])]))
+                   srcs)
+             ;; Expand EVERY :require spec shape to its lib names: bare symbols,
+             ;; `[lib :as alias ...]` vectors, and prefix lists in both list and
+             ;; vector form (`(prefix s1 s2)` / `[prefix [s2 :as x]]`, keyed by
+             ;; whether the element after the lib is a keyword, exactly like
+             ;; `require`). Anything unrecognizable is REJECTED — no spec can
+             ;; silently evade the allowlist.
+             expand-require-libs
+             (fn expand
+               [specs]
+               (loop [s specs acc []]
+                 (if-let [spec (first s)]
+                   (cond
+                     (symbol? spec) (recur (next s) (conj acc spec))
+                     (sequential? spec)
+                     (let [[lib & more] spec]
+                       (if-not (symbol? lib)
+                         (throw (ex-info (str "unrecognized :require spec: " (pr-str spec)) {}))
+                         (cond
+                           (empty? more)
+                           ;; [lib] — a one-element vector/list libspec is a
+                           ;; plain lib spec, NOT an empty prefix list
+                           (recur (next s) (conj acc lib))
+
+                           (keyword? (first more))
+                           ;; [lib opts...] — opts (including :refer [f g]
+                           ;; values) introduce no additional libs
+                           (recur (next s) (conj acc lib))
+
+                           :else
+                           ;; prefix list: every suffix is a lib (bare symbol
+                           ;; or [suffix opts...]) nested under the prefix
+                           (recur (next s)
+                                  (into acc
+                                        (map (fn [suffix]
+                                               (cond
+                                                 (symbol? suffix) (symbol (str lib "." suffix))
+                                                 (and (sequential? suffix) (symbol? (first suffix)))
+                                                 (symbol (str lib "." (first suffix)))
+                                                 :else (throw (ex-info (str "unrecognized :require prefix-list suffix: "
+                                                                            (pr-str suffix)) {})))))
+                                        more)))))
+                     :else (throw (ex-info (str "unrecognized :require spec: " (pr-str spec)) {})))
+                   acc)))
+             ;; Every :require lib name from EVERY :require clause in EVERY
+             ;; reader branch (:cljd/:jolt/:cljs/:clj), with every spec shape
+             ;; expanded and unknown shapes rejected.
+             require-syms (fn [nspath feature]
+                            (let [ns-form (first (get-in forms-by-ns [nspath feature]))]
+                              (set (mapcat (fn [clause]
+                                             (map str (expand-require-libs (rest clause))))
+                                           (filter #(and (seq? %) (= :require (first %))) ns-form)))))
+             per-branch-req
+             {"yang.html"        {:cljd #{"clojure.string" "yang.html.numeric" "yang.html.wire" "yang.html.viewport"}
+                                  :jolt #{"clojure.string" "yang.html.numeric" "yang.html.wire" "yang.html.viewport"}
+                                  :cljs #{"clojure.string" "yang.html.numeric" "yang.html.wire" "yang.html.viewport"}
+                                  :clj #{"clojure.string" "yang.html.numeric" "yang.html.wire" "yang.html.viewport"}}
+              "yang.html.numeric" {:cljd #{} :jolt #{} :cljs #{} :clj #{}}
+              "yang.html.wire"   {:cljd #{"clojure.string" "dao.host.text" "yang.html.numeric" "clojure.edn"}
+                                  :jolt #{"clojure.string" "dao.host.text" "yang.html.numeric" "clojure.edn"}
+                                  :cljs #{"clojure.string" "dao.host.text" "yang.html.numeric" "cljs.reader"}
+                                  :clj #{"clojure.string" "dao.host.text" "yang.html.numeric" "clojure.edn"}}
+              "yang.html.viewport" {:cljd #{"yang.html.numeric"} :jolt #{"yang.html.numeric"}
+                                    :cljs #{"yang.html.numeric"} :clj #{"yang.html.numeric"}}}
+             ;; Exact public export set per READER BRANCH at source level:
+             ;; top-level public `defn`s and `def`s (docstring & ^:private
+             ;; aware) — a CLJS-only or CLJD-only public defn cannot hide.
+             public-var-names
+             (letfn [(decl-name
+                       [decl-form]
+                       (let [args (rest decl-form)
+                             args (if (string? (first args)) (rest args) args)
+                             nm (first args)]
+                         (when (symbol? nm) (str nm))))
+                     (private-def?
+                       [decl-form]
+                       (let [args (rest decl-form)
+                             args (if (string? (first args)) (rest args) args)
+                             nm (first args)]
+                         (and (symbol? nm)
+                              (:private (meta nm)))))
+                     (top-level-decls
+                       [forms]
+                       ;; Recursively flatten top-level (do ...) wrappers so a
+                       ;; declaration wrapped in `do` inside a reader branch
+                       ;; cannot evade the export audit.
+                       (mapcat (fn [f]
+                                 (if (and (seq? f) (= 'do (first f)))
+                                   (top-level-decls (rest f))
+                                   [f]))
+                               forms))]
+               (fn [nspath feature]
+                 (set (keep (fn [f]
+                              (when (and (seq? f) (symbol? (first f)))
+                                (cond
+                                  (= 'defn (first f)) (decl-name f)
+                                  (and (= 'def (first f)) (not (private-def? f)))
+                                  (decl-name f))))
+                            (top-level-decls (get-in forms-by-ns [nspath feature]))))))
+             ;; Exact public export set of each LOADED namespace (JVM truth).
+             loaded-publics (fn [nspath]
+                              (set (map str (keys (ns-publics (symbol nspath))))))
+             expected-exports
+             {"yang.html" #{"render" "scoped-focus-order" "tab-step" "restore-focus-target"}
+              "yang.html.numeric" #{"finite-number?" "layout-number?" "safe-int?" "format-number"
+                                    "safe-int-min" "safe-int-max" "max-layout-number"}
+              "yang.html.wire" #{"valid-target-id?" "encode-target-id" "decode-target-id"
+                                 "encode-dom-key" "decode-dom-key" "escape-html"
+                                 "percent-encode" "percent-decode" "action-url"
+                                 "decode-action-url" "sanitize-url" "encode-json"
+                                 "format-sse-signals" "format-sse-patch" "sse-head-effect"}
+              "yang.html.viewport" #{"build-extent-index" "admit-extent-index" "update-extent-index"
+                                     "extent-index-get" "extent-index-offset" "extent-index-find"
+                                     "extent-index-window" "admit-extent-index-warm"
+                                     "compute-virtual-window*"}}]
+         ;; every namespace: exact per-branch requires AND per-branch exports,
+         ;; exact JVM exports, zero array-map, zero inline regex flags, zero
+         ;; GPU/HTTP aliases
+         (doseq [[nspath path] srcs]
+           (let [src (slurp path)
+                 all-syms (into #{}
+                                (comp (filter symbol?) (map str))
+                                (mapcat #(tree-seq coll? seq (get-in forms-by-ns [nspath %]))
+                                        [:cljd :jolt :cljs :clj]))]
+             (doseq [feature [:cljd :jolt :cljs :clj]]
+               (is (= (get-in per-branch-req [nspath feature]) (require-syms nspath feature))
+                   (str nspath " " feature ": exact allowed requires"))
+               (is (= (get expected-exports nspath) (public-var-names nspath feature))
+                   (str nspath " " feature ": exact public export set (source forms)")))
+             (is (= (get expected-exports nspath) (loaded-publics nspath))
+                 (str nspath ": exact public export set (ns-publics)"))
+             (is (not (contains? all-syms "array-map")) (str nspath ": zero array-map"))
+             (is (not (contains? all-syms "clojure.core/array-map")) (str nspath ": zero clojure.core/array-map"))
+             ;; Finding #1: Zero Java inline flags (?i)/(?s)/(?m) in regex literals (Dart RegExp compat)
+             (is (not (re-find #"#\"[^\"]*\(\?[ismuxd-]+" src)) (str nspath ": zero inline regex flags"))
+             (let [aliases (set (map (comp str ns-name val) (ns-aliases (the-ns (symbol nspath)))))]
+               (is (not-any? #(or (str/starts-with? % "dao.postgraphics")
+                                  (str/starts-with? % "yang.postgraphics")
+                                  (str/starts-with? % "dao.nao")
+                                  (str/starts-with? % "dao.stream.http"))
+                             aliases)
+                   (str nspath ": zero postgraphics/wgpu/stream-http aliases"))))))))
+
+  (testing "Finding #1: CSS validation rejects mixed-case injections using flag-free regex (through render)"
     (doseq [bad ["URL(https://evil.com/a.png)"
                  "Expression(alert(1))"
                  "JavaScript:alert(1)"
                  "red; @IMPORT url(evil.css)"
                  "BEHAVIOR: url(x.htc)"
                  "-MOZ-BINDING: url(x.xml)"]]
-      (let [res (html/validate-css-declaration :background-color bad)]
-        (is (false? (:ok? res)) (str "should reject " bad))
-        (is (= :yang.html/invalid-style-value (get-in res [:diagnostic :code]))))))
+      (let [res (html/render [:gui/text {:node-id :css-probe
+                                         :value "probe"
+                                         :style {:background-color bad}}]
+                             {:occurrence "occ-0"})
+            diag (some #(and (= :yang.html/invalid-style-value (:code %))
+                             (= :background-color (:property %))
+                             (= bad (:value %)))
+                       (:diagnostics res))]
+        (is (some? diag) (str "should reject " bad))
+        (is (not (str/includes? (:html res) bad))
+            (str "rejected declaration must be absent from emitted HTML: " bad)))))
 
   (testing "Finding #11: Total-render contract never throws on malformed axis, surface, or extreme numbers"
     (doseq [input [nil
@@ -90,41 +312,41 @@
       (is (not (str/includes? (:html extreme-res) "1.0E30")))
       (is (not (str/includes? (:html extreme-res) "NaN")))
       (is (not (str/includes? (:html extreme-res) "Infinity"))))
-      ;; R3 Item #8 + R4 Item #6: Scalar elevation :offset, malformed extent indices
-      ;; (nonnumeric :count, :tree {} with :count 5, :positions with nonnumeric :total),
-      ;; and scalar :interaction-states never throw and emit diagnostics
-      (let [malformed-tree [:gui/column {:node-id :malformed-root
-                                         :gui/style {:elevation {:offset 12 :color "#000" :blur-radius 4}}}
-                            [:gui/list {:node-id :bad-idx-list
-                                        :item-count 3
-                                        :item-extent 20
-                                        :extent-index {:count "not-a-number" :total 60}
-                                        :viewport-height 60
-                                        :row/identity :index
-                                        :render-item (fn [i] [:gui/text {:value (str "R" i)}])}]
-                            [:gui/list {:node-id :empty-tree-idx
-                                        :item-count 5
-                                        :item-extent 20
-                                        :extent-index {:kind :yang.html/extent-index :count 5 :total 100 :tree {}}
-                                        :viewport-height 60
-                                        :row/identity :index
-                                        :render-item (fn [i] [:gui/text {:value (str "E" i)}])}]
-                            [:gui/list {:node-id :bad-total-pos-idx
-                                        :item-count 2
-                                        :item-extent 20
-                                        :extent-index {:positions [0 20 40] :count 2 :total "bad"}
-                                        :viewport-height 40
-                                        :row/identity :index
-                                        :render-item (fn [i] [:gui/text {:value (str "P" i)}])}]]
-            res (html/render malformed-tree {:interaction-states {:malformed-root :hover}})
-            diag-codes (set (map :code (:diagnostics res)))
-            idx-diags (filter #(= :yang.html/invalid-extent-index (:code %)) (:diagnostics res))]
-        (is (contains? diag-codes :yang.html/invalid-style-value))
-        (is (= 3 (count idx-diags)))
-        (is (contains? diag-codes :yang.html/invalid-interaction-states))
-        (is (str/includes? (:html res) "R0"))
-        (is (str/includes? (:html res) "E0"))
-        (is (str/includes? (:html res) "P0")))))
+    ;; R3 Item #8 + R4 Item #6: Scalar elevation :offset, malformed extent indices
+    ;; (nonnumeric :count, :tree {} with :count 5, :positions with nonnumeric :total),
+    ;; and scalar :interaction-states never throw and emit diagnostics
+    (let [malformed-tree [:gui/column {:node-id :malformed-root
+                                       :gui/style {:elevation {:offset 12 :color "#000" :blur-radius 4}}}
+                          [:gui/list {:node-id :bad-idx-list
+                                      :item-count 3
+                                      :item-extent 20
+                                      :extent-index {:count "not-a-number" :total 60}
+                                      :viewport-height 60
+                                      :row/identity :index
+                                      :render-item (fn [i] [:gui/text {:value (str "R" i)}])}]
+                          [:gui/list {:node-id :empty-tree-idx
+                                      :item-count 5
+                                      :item-extent 20
+                                      :extent-index {:kind :yang.html/extent-index :count 5 :total 100 :tree {}}
+                                      :viewport-height 60
+                                      :row/identity :index
+                                      :render-item (fn [i] [:gui/text {:value (str "E" i)}])}]
+                          [:gui/list {:node-id :bad-total-pos-idx
+                                      :item-count 2
+                                      :item-extent 20
+                                      :extent-index {:positions [0 20 40] :count 2 :total "bad"}
+                                      :viewport-height 40
+                                      :row/identity :index
+                                      :render-item (fn [i] [:gui/text {:value (str "P" i)}])}]]
+          res (html/render malformed-tree {:interaction-states {:malformed-root :hover}})
+          diag-codes (set (map :code (:diagnostics res)))
+          idx-diags (filter #(= :yang.html/invalid-extent-index (:code %)) (:diagnostics res))]
+      (is (contains? diag-codes :yang.html/invalid-style-value))
+      (is (= 3 (count idx-diags)))
+      (is (contains? diag-codes :yang.html/invalid-interaction-states))
+      (is (str/includes? (:html res) "R0"))
+      (is (str/includes? (:html res) "E0"))
+      (is (str/includes? (:html res) "P0")))))
 
 
 (deftest stage2-snapshot-input-test
@@ -145,7 +367,7 @@
       (is (= "k:t1" (get (:signals res) "daoFocusId")))
       (let [url (second (re-find #"data-dao-action=\"([^\"]+)\"" (:html res)))]
         (is (= {:occurrence "occ-42" :node-id :t1 :obs nil}
-               (html/decode-action-url url)))))))
+               (wire/decode-action-url url)))))))
 
 
 ;; =============================================================================
@@ -156,14 +378,14 @@
   (testing "Finding #3: Reversible, type-preserving DOM keys and action URLs never collide"
     (let [ids ["row/1" "row_2F1" :a "a" ":a" :ns/a "ns/a" 'a 42 [:row 1]]]
       ;; All DOM keys are distinct and round-trip to exact typed identity
-      (let [dom-keys (mapv html/encode-dom-key ids)]
+      (let [dom-keys (mapv wire/encode-dom-key ids)]
         (is (= (count ids) (count (set dom-keys))))
-        (is (= ids (mapv html/decode-dom-key dom-keys))))
+        (is (= ids (mapv wire/decode-dom-key dom-keys))))
       ;; All action URLs are distinct and decode back to exact typed identity
-      (let [urls (mapv #(html/action-url "occ/1?a=2" %) ids)]
+      (let [urls (mapv #(wire/action-url "occ/1?a=2" %) ids)]
         (is (= (count ids) (count (set urls))))
-        (is (= ids (mapv #(:node-id (html/decode-action-url %)) urls)))
-        (is (every? #(= "occ/1?a=2" (:occurrence (html/decode-action-url %))) urls)))))
+        (is (= ids (mapv #(:node-id (wire/decode-action-url %)) urls)))
+        (is (every? #(= "occ/1?a=2" (:occurrence (wire/decode-action-url %))) urls)))))
 
   (testing "Finding #3: Interactive controls require explicit :node-id and never substitute :gui/id or reuse tag IDs"
     (let [tree [:gui/column {:node-id :root}
@@ -287,7 +509,7 @@
       (is (some #(= :yang.html/reserved-style-override (:code %)) (:diagnostics res)))
       ;; Finding #9 + R3 Item #6: Base fill for pseudo-controlled property moves to
       ;; scoped stylesheet base rule (NOT inline style="") so native :hover wins!
-      (let [btn-dom-id (str "dao-node-" (html/encode-dom-key :styled-btn))
+      (let [btn-dom-id (str "dao-node-" (wire/encode-dom-key :styled-btn))
             btn-el (re-find #"<button [^>]*data-dao-node=\"k:styled-btn\"[^>]*>" h)]
         (is (str/includes? css (str "#" btn-dom-id " { background-color: #2563eb; }")))
         (is (str/includes? css (str "#" btn-dom-id ":hover { background-color: #1d4ed8; }")))
@@ -382,8 +604,8 @@
                             "data-dao-obs-comp-start" "data-dao-obs-comp-update"
                             "data-dao-obs-comp-end"])]
         (is (= ["focus" "blur" "text-input" "text-commit" "ime-start" "ime-preedit" "ime-end"]
-               (mapv #(:obs (html/decode-action-url %)) obs-urls)))
-        (is (every? #(= :email-node (:node-id (html/decode-action-url %))) obs-urls))
+               (mapv #(:obs (wire/decode-action-url %)) obs-urls)))
+        (is (every? #(= :email-node (:node-id (wire/decode-action-url %))) obs-urls))
         (is (str/includes? inp "data-on:focus=\"@post(el.dataset.daoObsFocus)\""))
         (is (str/includes? inp "data-on:compositionstart=\"@post(el.dataset.daoObsCompStart)\""))
         (is (str/includes? inp "data-on:compositionupdate=\"@post(el.dataset.daoObsCompUpdate)\""))
@@ -403,9 +625,9 @@
             scroll-url (read-attr sc "data-dao-obs-scroll")
             wheel-url  (read-attr sc "data-dao-obs-wheel")]
         (is (= {:occurrence "occ-8" :node-id :main-scroll :obs "scroll"}
-               (html/decode-action-url scroll-url)))
+               (wire/decode-action-url scroll-url)))
         (is (= {:occurrence "occ-8" :node-id :main-scroll :obs "wheel"}
-               (html/decode-action-url wheel-url)))
+               (wire/decode-action-url wheel-url)))
         (is (str/includes? sc "data-on:scroll=\"@post(el.dataset.daoObsScroll)\""))
         (is (str/includes? sc "data-on:wheel=\"@post(el.dataset.daoObsWheel)\""))))))
 
@@ -422,7 +644,7 @@
       (is (empty? (:diagnostics res)))
       (is (= 3 (count (re-seq #"data-dao-gui-id=\"k:pref/dark-mode\"" h))))
       (is (= 2 (count (re-seq #"aria-checked=\"true\"" h))))
-      (let [actions (mapv #(html/decode-action-url (second %))
+      (let [actions (mapv #(wire/decode-action-url (second %))
                           (re-seq #"data-dao-action=\"([^\"]+)\"" h))]
         (is (= [:toggle-header :toggle-footer :toggle-cb]
                (mapv :node-id actions))))
@@ -441,11 +663,11 @@
                    (swap! est-calls inc)
                    (if (even? i) 30 50))
           ;; Cold build once: 1000 rows (40000 total)
-          idx0 (html/build-extent-index 1000 est-fn)
+          idx0 (vp/build-extent-index 1000 est-fn)
           _ (is (= 1000 @est-calls))
           _ (reset! est-calls 0)
           ;; Single immutable update on row 9 (50 -> 70, +20 delta) without rebuilding
-          idx1 (html/update-extent-index idx0 9 70)
+          idx1 (vp/update-extent-index idx0 9 70)
           _ (is (= 40020.0 (:total idx1)))
           evaluated (atom [])
           ;; Render using precomputed extent-index (est-fn is NEVER called!)
@@ -515,16 +737,16 @@
         (is (str/includes? (:html short-res) "Short-3"))
         (is (str/includes? (:html short-res) "Short-4")))
       ;; R3 Item #4 + R4 Item #3: Balanced persistent extent tree seek-once window enumeration & :extents-only index normalization
-      (let [big-idx (html/build-extent-index 5000 (fn [i] (+ 20 (mod i 17))))
-            win (html/extent-index-window big-idx 3450 3460)]
+      (let [big-idx (vp/build-extent-index 5000 (fn [i] (+ 20 (mod i 17))))
+            win (vp/extent-index-window big-idx 3450 3460)]
         (is (map? (:tree big-idx)))
         (is (= (reduce + 0.0 (map #(+ 20 (mod % 17)) (range 3456)))
-               (html/extent-index-offset big-idx 3456)))
-        (is (= 3456 (html/extent-index-find big-idx (html/extent-index-offset big-idx 3456))))
+               (vp/extent-index-offset big-idx 3456)))
+        (is (= 3456 (vp/extent-index-find big-idx (vp/extent-index-offset big-idx 3456))))
         (is (= (mapv #(double (+ 20 (mod % 17))) (range 3450 3460))
                (:extents win)))
-        (is (= (html/extent-index-offset big-idx 3450) (:start-offset win)))
-        (is (= (html/extent-index-offset big-idx 3460) (:end-offset win))))
+        (is (= (vp/extent-index-offset big-idx 3450) (:start-offset win)))
+        (is (= (vp/extent-index-offset big-idx 3460) (:end-offset win))))
       ;; R4 Item #3: :extents-only index (5x20px, 40px viewport, offset 100) clamps to 60 and renders rows [3, 4] (NOT row 0!)
       (let [ext-rendered (atom [])
             ext-list [:gui/list {:node-id :extents-only-list
@@ -548,14 +770,15 @@
         (is (str/includes? (:html ext-res) "ExtRow-4")))
       ;; R5 Item #1 + R10: Pure EDN extent index + warm render on 5,000-row index visits strictly
       ;; O(log N + V + overscan) nodes (zero O(N) tree scans, zero per-row root descents, zero tokens).
-      (let [pure-edn? (fn pure-edn? [x]
+      (let [pure-edn? (fn pure-edn?
+                        [x]
                         (cond
                           (or (nil? x) (boolean? x) (number? x) (string? x) (keyword? x) (symbol? x)) true
                           (map? x) (every? (fn [[k v]] (and (pure-edn? k) (pure-edn? v))) x)
                           (vector? x) (every? pure-edn? x)
                           :else false))
-            big-idx (-> (html/build-extent-index 5000 (fn [i] (+ 20 (mod i 17))))
-                        (html/update-extent-index 2500 88))
+            big-idx (-> (vp/build-extent-index 5000 (fn [i] (+ 20 (mod i 17))))
+                        (vp/update-extent-index 2500 88))
             tree [:gui/list {:node-id :warm-5k
                              :gui/id :state/warm-5k
                              :item-count 5000
@@ -570,14 +793,14 @@
         #?(:clj
            (let [node-checks (atom 0)
                  root-gets (atom 0)
-                 orig-shallow @#'html/valid-extent-node-shallow?
-                 orig-get @#'html/tree-get-extent]
-             (with-redefs [html/valid-extent-node-shallow? (fn [n]
-                                                             (swap! node-checks inc)
-                                                             (orig-shallow n))
-                           html/tree-get-extent (fn [n i]
-                                                  (swap! root-gets inc)
-                                                  (orig-get n i))]
+                 orig-shallow @#'vp/valid-extent-node-shallow?
+                 orig-get @#'vp/tree-get-extent]
+             (with-redefs [vp/valid-extent-node-shallow? (fn [n]
+                                                           (swap! node-checks inc)
+                                                           (orig-shallow n))
+                           vp/tree-get-extent (fn [n i]
+                                                (swap! root-gets inc)
+                                                (orig-get n i))]
                (let [warm-res (html/render tree {:occurrence "occ-warm"})]
                  (is (empty? (:diagnostics warm-res)))
                  ;; 5,000 rows => 79 leaves / 157 tree nodes; O(log N + V + overscan) visits far fewer than 80
@@ -585,7 +808,7 @@
                  (is (< @node-checks 80))
                  (is (= 0 @root-gets)))))))
       ;; R5 Item #2: Tampered/inconsistent extent totals rejected at admission with diagnostic + clamped fallback!
-      (let [tampered-idx (assoc (html/build-extent-index [20 20 20 20 20]) :total 200)
+      (let [tampered-idx (assoc (vp/build-extent-index [20 20 20 20 20]) :total 200)
             rendered-idx (atom [])
             t-list [:gui/list {:node-id :tampered-list
                                :gui/id :state/tampered-list
@@ -607,10 +830,10 @@
         (is (str/includes? (:html t-res) "T-3"))
         (is (str/includes? (:html t-res) "T-4"))
         ;; Also reject root with mismatched sum and :extents with mismatched :total
-        (is (nil? (html/admit-extent-index tampered-idx)))
-        (is (nil? (html/admit-extent-index {:extents [20 20 20] :total 999})))
-        (is (nil? (html/admit-extent-index
-                    (-> (html/build-extent-index [20 20 20])
+        (is (nil? (vp/admit-extent-index tampered-idx)))
+        (is (nil? (vp/admit-extent-index {:extents [20 20 20] :total 999})))
+        (is (nil? (vp/admit-extent-index
+                    (-> (vp/build-extent-index [20 20 20])
                         (assoc-in [:tree :sum] 999)
                         (assoc :total 999))))))
       ;; R10: Pure EDN O(1)-per-visited-node guarded traversal rejects:
@@ -623,7 +846,7 @@
                              :count 5
                              :total 100.0
                              :tree {:leaf? false :count 5 :sum 100.0}}
-            big-500 (html/build-extent-index (vec (repeat 500 20)))
+            big-500 (vp/build-extent-index (vec (repeat 500 20)))
             leftmost-leaf-path (loop [p [:tree]]
                                  (if (:leaf? (get-in big-500 p))
                                    p
@@ -664,16 +887,16 @@
         (is (>= (count deep-branch-path) 3))
         (is (false? (:leaf? (get-in big-500 deep-branch-path))))
         (is (true? (:leaf? (get-in big-500 leftmost-leaf-path))))
-        (is (nil? (html/admit-extent-index bad-root-branch)))
-        (is (nil? (html/admit-extent-index hostile-root-map)))
+        (is (nil? (vp/admit-extent-index bad-root-branch)))
+        (is (nil? (vp/admit-extent-index hostile-root-map)))
         ;; Full-tree public admission rejects deep corruption immediately;
         ;; warm render path catches corruption cleanly during O(log N + V) traversal without NPE!
-        (is (nil? (html/admit-extent-index deep-bad-branch)))
-        (is (nil? (html/admit-extent-index deep-bad-leaf-sum)))
+        (is (nil? (vp/admit-extent-index deep-bad-branch)))
+        (is (nil? (vp/admit-extent-index deep-bad-leaf-sum)))
         #?(:clj
            (do
-             (is (some? (@#'html/admit-extent-index-warm deep-bad-branch)))
-             (is (some? (@#'html/admit-extent-index-warm deep-bad-leaf-sum)))))
+             (is (some? (vp/admit-extent-index-warm deep-bad-branch)))
+             (is (some? (vp/admit-extent-index-warm deep-bad-leaf-sum)))))
         (doseq [bad-idx [bad-root-branch
                          deep-bad-branch
                          deep-bad-leaf-sum
@@ -703,8 +926,9 @@
                                        :extent-index deep-bad-right
                                        :viewport-offset 0
                                        :viewport-height 60
-                                       :render-item (fn [i] [:gui/text {:row/id (nth row-ids i)
-                                                                        :value (nth row-ids i)}])}]
+                                       :render-item (fn [i]
+                                                      [:gui/text {:row/id (nth row-ids i)
+                                                                  :value (nth row-ids i)}])}]
                            {:occurrence "occ-anchor-corrupt"
                             :gui/state {:state/anchor-corrupt {:scroll-anchor ["row-450" 5]}}})]
           (is (some #(= :yang.html/invalid-extent-index (:code %)) (:diagnostics anchor-res)))
@@ -726,7 +950,7 @@
                                       :sum 100.0
                                       :left {:leaf? true :count overflow-count :sum 80.0 :extents [80.0]}
                                       :right {:leaf? true :count 1 :sum 20.0 :extents [20.0]}}}
-            big-500 (html/build-extent-index (vec (repeat 500 20)))
+            big-500 (vp/build-extent-index (vec (repeat 500 20)))
             deep-overflow-idx (assoc-in big-500
                                         [:tree :left :left]
                                         {:leaf? false
@@ -752,7 +976,7 @@
                                             :sum 100000.0
                                             :extents oversized-exts}}]
         ;; (1) Overflow counts rejected cleanly (no ArithmeticException)
-        (is (nil? (html/admit-extent-index overflow-root-idx)))
+        (is (nil? (vp/admit-extent-index overflow-root-idx)))
         (doseq [bad-idx [overflow-root-idx deep-overflow-idx]]
           (let [res (html/render
                       [:gui/list {:node-id :overflow-list
@@ -767,14 +991,14 @@
             (is (some #(= :yang.html/invalid-extent-index (:code %)) (:diagnostics res)))
             (is (str/includes? (:html res) "OV-0"))))
         ;; (2) Oversized 5,000-element single root leaf rejected in O(1) (zero 5,000-element scan)
-        (is (nil? (html/admit-extent-index oversized-leaf-bad-cs)))
+        (is (nil? (vp/admit-extent-index oversized-leaf-bad-cs)))
         #?(:clj
            (let [num-checks (atom 0)
-                 orig-num @#'html/valid-extent-number?]
-             (with-redefs [html/valid-extent-number? (fn [x]
-                                                       (swap! num-checks inc)
-                                                       (orig-num x))]
-               (is (nil? (html/admit-extent-index oversized-leaf-valid-cs)))
+                 orig-num @#'vp/valid-extent-number?]
+             (with-redefs [vp/valid-extent-number? (fn [x]
+                                                     (swap! num-checks inc)
+                                                     (orig-num x))]
+               (is (nil? (vp/admit-extent-index oversized-leaf-valid-cs)))
                ;; Only checked :total and root :sum — NEVER scanned the 5,000 leaf extents!
                (is (<= @num-checks 2)))))
         (let [res (html/render
@@ -791,35 +1015,35 @@
           (is (str/includes? (:html res) "OS-0")))
         ;; (3) admit-extent-index and update-extent-index strip extra non-canonical caller keys
         (let [extra-calls (atom 0)
-              extra-idx (assoc (html/build-extent-index [20 20 20 20 20])
+              extra-idx (assoc (vp/build-extent-index [20 20 20 20 20])
                                :extra-fn (fn [] (swap! extra-calls inc) :bad)
                                :extra-tag :unwanted)
-              admitted (html/admit-extent-index extra-idx)
-              updated (html/update-extent-index extra-idx 2 45)]
+              admitted (vp/admit-extent-index extra-idx)
+              updated (vp/update-extent-index extra-idx 2 45)]
           (is (= #{:kind :chunk-size :count :total :tree} (set (keys admitted))))
           (is (= #{:kind :chunk-size :count :total :tree} (set (keys updated))))
           (is (= 125.0 (:total updated)))
-          (is (= 45.0 (html/extent-index-get updated 2)))
+          (is (= 45.0 (vp/extent-index-get updated 2)))
           (is (= 0 @extra-calls)))
         ;; R12: Extra non-canonical key (e.g. caller function) in an UNTOUCHED sibling leaf/branch
         ;; is rejected (nil) by both `admit-extent-index` and `update-extent-index`, with 0 invocations!
         (let [sibling-calls (atom 0)
               sibling-fn (fn [] (swap! sibling-calls inc) :bad)
-              idx-64 (html/build-extent-index (vec (repeat 64 20)))
+              idx-64 (vp/build-extent-index (vec (repeat 64 20)))
               tampered-right-leaf (assoc-in idx-64 [:tree :right :extra-fn] sibling-fn)
-              idx-128 (html/build-extent-index (vec (repeat 128 20)))
+              idx-128 (vp/build-extent-index (vec (repeat 128 20)))
               tampered-right-branch (assoc-in idx-128 [:tree :right :extra-fn] sibling-fn)]
           (is (true? (:leaf? (get-in idx-64 [:tree :right]))))
           (is (false? (:leaf? (get-in idx-128 [:tree :right]))))
-          (is (nil? (html/admit-extent-index tampered-right-leaf)))
-          (is (nil? (html/update-extent-index tampered-right-leaf 0 25.0)))
-          (is (nil? (html/admit-extent-index tampered-right-branch)))
-          (is (nil? (html/update-extent-index tampered-right-branch 0 25.0)))
+          (is (nil? (vp/admit-extent-index tampered-right-leaf)))
+          (is (nil? (vp/update-extent-index tampered-right-leaf 0 25.0)))
+          (is (nil? (vp/admit-extent-index tampered-right-branch)))
+          (is (nil? (vp/update-extent-index tampered-right-branch 0 25.0)))
           (is (= 0 @sibling-calls))))
       ;; R6 Item #1: Raw :extents index with an anchor that adjusts offset is admitted EXACTLY ONCE!
       #?(:clj
          (let [admit-calls (atom 0)
-               orig-admit html/admit-extent-index
+               orig-admit vp/admit-extent-index
                row-ids (mapv #(str "row-" %) (range 20))
                raw-extents {:extents (vec (repeat 20 25))}
                anchor-list [:gui/list {:node-id :once-list
@@ -833,9 +1057,9 @@
                                        :render-item (fn [i]
                                                       [:gui/text {:row/id (nth row-ids i)
                                                                   :value (nth row-ids i)}])}]]
-           (with-redefs [html/admit-extent-index (fn [x]
-                                                   (swap! admit-calls inc)
-                                                   (orig-admit x))]
+           (with-redefs [vp/admit-extent-index (fn [x]
+                                                 (swap! admit-calls inc)
+                                                 (orig-admit x))]
              (let [res (html/render anchor-list
                                     {:occurrence "occ-once"
                                      :gui/state {:state/once-list {:scroll-anchor ["row-10" 5]}}})
@@ -910,9 +1134,9 @@
             li-0 (re-find #"<li [^>]*data-dao-row-id=\"s:row-0\"[^>]*>" h)
             inner-0 (re-find #"<button [^>]*data-dao-node=\"s:row-0\"[^>]*>" h)]
         (is (some? li-0))
-        (is (str/includes? li-0 (str "id=\"dao-row-" (html/encode-dom-key "row-0") "\"")))
+        (is (str/includes? li-0 (str "id=\"dao-row-" (wire/encode-dom-key "row-0") "\"")))
         (is (some? inner-0))
-        (is (str/includes? inner-0 (str "id=\"dao-node-" (html/encode-dom-key "row-0") "\"")))
+        (is (str/includes? inner-0 (str "id=\"dao-node-" (wire/encode-dom-key "row-0") "\"")))
         ;; Container :focus/scope propagated to virtual row
         (is (str/includes? inner-0 "data-dao-focus-scope=\"k:sidebar\""))
         ;; Container :event/intercept #{:pointer} suppressed action binding on virtual row
@@ -940,7 +1164,7 @@
           res (html/render tree {:occurrence "occ-id"})
           h (:html res)
           li-ids (mapv second (re-seq #"<li [^>]*id=\"(dao-row-[^\"]+)\"" h))
-          li-actions (mapv #(:node-id (html/decode-action-url (second %)))
+          li-actions (mapv #(:node-id (wire/decode-action-url (second %)))
                            (re-seq #"<li [^>]*data-dao-action=\"([^\"]+)\"" h))
           tr-el (re-find #"<tr [^>]*data-dao-row-id=\"s:logical-row-9\"[^>]*>" h)]
       ;; All 4 index-keyed rows across :list-a and :list-b have distinct DOM IDs and decoded targets!
@@ -951,33 +1175,33 @@
              li-actions))
       ;; <tr> wrapper ID comes strictly from :row/id ("logical-row-9"), while dispatch target is :dispatch-target-9!
       (is (some? tr-el))
-      (is (str/includes? tr-el (str "id=\"dao-row-" (html/encode-dom-key "logical-row-9") "\"")))
+      (is (str/includes? tr-el (str "id=\"dao-row-" (wire/encode-dom-key "logical-row-9") "\"")))
       (is (str/includes? tr-el "data-dao-node=\"k:dispatch-target-9\""))
       (is (= :dispatch-target-9
-             (:node-id (html/decode-action-url (second (re-find #"data-dao-action=\"([^\"]+)\"" tr-el)))))))
+             (:node-id (wire/decode-action-url (second (re-find #"data-dao-action=\"([^\"]+)\"" tr-el)))))))
 
-  (testing "R4 Item #1: Two sibling :row/identity :index lists WITHOUT :node-id sharing one :gui/id emit diagnostics, omit dispatch bindings, and use distinct path-qualified DOM wrapper IDs"
-    (let [tree [:gui/column {:node-id :root}
-                [:gui/list {:gui/id :shared/list-state
-                            :item-count 2 :item-extent 25 :viewport-height 100
-                            :row/identity :index
-                            :render-item (fn [i] [:gui/row {:on-tap true} [:gui/text {:value (str "L1-" i)}]])}]
-                [:gui/list {:gui/id :shared/list-state
-                            :item-count 2 :item-extent 25 :viewport-height 100
-                            :row/identity :index
-                            :render-item (fn [i] [:gui/row {:on-tap true} [:gui/text {:value (str "L2-" i)}]])}]]
-          res (html/render tree {:occurrence "occ-shared"})
-          h (:html res)
-          li-ids (mapv second (re-seq #"<li [^>]*id=\"(dao-row-[^\"]+)\"" h))
-          missing-diags (filter #(= :yang.html/missing-node-id (:code %)) (:diagnostics res))]
-      ;; Diagnostics emitted for all 4 rows lacking container :node-id
-      (is (= 4 (count missing-diags)))
-      ;; Zero dispatch bindings emitted without container :node-id
-      (is (not (str/includes? h "data-dao-action=")))
-      (is (not (str/includes? h "data-on:click=")))
-      ;; All 4 <li> wrapper DOM IDs are distinct across the two sibling lists!
-      (is (= 4 (count li-ids)))
-      (is (= 4 (count (set li-ids))))))))
+    (testing "R4 Item #1: Two sibling :row/identity :index lists WITHOUT :node-id sharing one :gui/id emit diagnostics, omit dispatch bindings, and use distinct path-qualified DOM wrapper IDs"
+      (let [tree [:gui/column {:node-id :root}
+                  [:gui/list {:gui/id :shared/list-state
+                              :item-count 2 :item-extent 25 :viewport-height 100
+                              :row/identity :index
+                              :render-item (fn [i] [:gui/row {:on-tap true} [:gui/text {:value (str "L1-" i)}]])}]
+                  [:gui/list {:gui/id :shared/list-state
+                              :item-count 2 :item-extent 25 :viewport-height 100
+                              :row/identity :index
+                              :render-item (fn [i] [:gui/row {:on-tap true} [:gui/text {:value (str "L2-" i)}]])}]]
+            res (html/render tree {:occurrence "occ-shared"})
+            h (:html res)
+            li-ids (mapv second (re-seq #"<li [^>]*id=\"(dao-row-[^\"]+)\"" h))
+            missing-diags (filter #(= :yang.html/missing-node-id (:code %)) (:diagnostics res))]
+        ;; Diagnostics emitted for all 4 rows lacking container :node-id
+        (is (= 4 (count missing-diags)))
+        ;; Zero dispatch bindings emitted without container :node-id
+        (is (not (str/includes? h "data-dao-action=")))
+        (is (not (str/includes? h "data-on:click=")))
+        ;; All 4 <li> wrapper DOM IDs are distinct across the two sibling lists!
+        (is (= 4 (count li-ids)))
+        (is (= 4 (count (set li-ids))))))))
 
 
 (deftest virtualized-reorder-sort-stable-logical-row-identity-test
@@ -1032,8 +1256,8 @@
       (is (str/includes? delta-after "value=\"Delta note\""))
       (let [beta-act (second (re-find #"data-dao-action=\"([^\"]+)\"" beta-after))
             delta-act (second (re-find #"data-dao-action=\"([^\"]+)\"" delta-after))]
-        (is (= "row-beta" (:node-id (html/decode-action-url beta-act))))
-        (is (= "row-delta" (:node-id (html/decode-action-url delta-act))))))))
+        (is (= "row-beta" (:node-id (wire/decode-action-url beta-act))))
+        (is (= "row-delta" (:node-id (wire/decode-action-url delta-act))))))))
 
 
 ;; =============================================================================
@@ -1090,7 +1314,7 @@
           res (html/render nested-tree {:occurrence "occ-nest"})
           h (:html res)]
       ;; Inner modal wins structurally despite outer-high having :focus/order 999!
-      (is (= :inner-modal (html/active-trap-root res)))
+      (is (= :inner-modal (get-in res [:focus-model :active-trap :id])))
       (is (= [:inner-a :inner-b] (mapv :node-id (html/scoped-focus-order res))))
       ;; Explicit scope (:main or :outer) CANNOT bypass active inner modal trap!
       (is (= [] (html/scoped-focus-order res :main)))
@@ -1117,13 +1341,13 @@
       ;; After dismissing inner modal (outer modal still active), restoration lands on :outer-high (never background!)
       (let [outer-only-tree (update-in nested-tree [3] pop)
             after-inner-dismiss (html/render outer-only-tree {:occurrence "occ-nest-2"})]
-        (is (= :outer-modal (html/active-trap-root after-inner-dismiss)))
+        (is (= :outer-modal (get-in after-inner-dismiss [:focus-model :active-trap :id])))
         (is (= :outer-high (html/restore-focus-target after-inner-dismiss :outer-high)))
         (is (= :outer-high (html/restore-focus-target after-inner-dismiss :bg-btn))))
       ;; After dismissing outer modal too, restoration lands on :bg-btn!
       (let [page-only (pop nested-tree)
             after-all-dismiss (html/render page-only {:occurrence "occ-nest-3"})]
-        (is (nil? (html/active-trap-root after-all-dismiss)))
+        (is (nil? (get-in after-all-dismiss [:focus-model :active-trap :id])))
         (is (= :bg-btn (html/restore-focus-target after-all-dismiss :bg-btn :main))))))
 
   (testing "Finding #4: Empty modal trap still traps focus and makes background inert"
@@ -1135,7 +1359,7 @@
                                :focus/trap? true}
                  [:gui/text {:value "Loading..."}]]]
           res (html/render tree {:occurrence "occ-empty"})]
-      (is (= :empty-modal (html/active-trap-root res)))
+      (is (= :empty-modal (get-in res [:focus-model :active-trap :id])))
       (is (= [] (html/scoped-focus-order res)))
       (is (= [] (html/scoped-focus-order res :main)))
       (is (nil? (html/tab-step res nil :forward)))
@@ -1219,7 +1443,7 @@
                                          :focus/trap? true}
                            [:gui/button {:node-id :seq-ok :on-tap true :label "OK"}]])]
           res (html/render seq-tree {:focus-id :bg-btn})]
-      (is (= :seq-modal (html/active-trap-root res)))
+      (is (= :seq-modal (get-in res [:focus-model :active-trap :id])))
       (is (= [:seq-ok] (mapv :node-id (html/scoped-focus-order res))))
       ;; Out-of-trap requested :bg-btn is NOT published in daoFocusId or data-dao-focus-target!
       (is (nil? (get (:signals res) "daoFocusId")))
@@ -1300,7 +1524,7 @@
 
   (testing "Boundary 4: Multiline SSE framing prevents \\r\\n / \\r / \\n injection"
     (let [payload "<div>line1\r\nevent: datastar-execute-script\r\ndata: script alert(1)\rline4\nline5</div>"
-          framed (html/format-sse-patch payload)
+          framed (wire/format-sse-patch payload)
           lines (str/split framed #"\n" -1)]
       (is (not (str/includes? framed "\r")))
       (is (str/ends-with? framed "\n\n"))
@@ -1309,7 +1533,7 @@
         (is (= 5 (count body-lines)))
         (is (every? #(str/starts-with? % "data: elements ") body-lines))
         (is (not (some #(str/starts-with? % "event:") body-lines)))))
-    (let [sig-frame (html/format-sse-signals {:msg "a\r\nevent: injected\nb" :count 3})
+    (let [sig-frame (wire/format-sse-signals {:msg "a\r\nevent: injected\nb" :count 3})
           sig-lines (str/split sig-frame #"\n" -1)]
       (is (not (str/includes? sig-frame "\r")))
       (is (= "event: datastar-patch-signals" (nth sig-lines 0)))
@@ -1338,7 +1562,7 @@
           gpu-diags (filter #(= :yang.html/unsupported-gpu-node (:code %)) (:diagnostics res))]
       (is (= 4 (count gpu-diags)))
       (is (= 4 (count (re-seq #"data-ignore-morph" h))))
-      (is (str/includes? h (str "id=\"dao-slot-" (html/encode-dom-key :vp-main) "\"")))
+      (is (str/includes? h (str "id=\"dao-slot-" (wire/encode-dom-key :vp-main) "\"")))
       (is (str/includes? h "data-dao-slot=\"k:vp-main\""))
       (is (str/includes? h "src=\"/posters/scene.png\""))
       (is (str/includes? h "HP 100"))))

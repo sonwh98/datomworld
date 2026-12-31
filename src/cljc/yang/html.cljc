@@ -21,438 +21,33 @@
    - Zero application state, business logic, callbacks, or mutable state.
    - Total function: render never throws on unsupported or malformed inputs."
   (:require [clojure.string :as str]
-            [dao.host.text :as host-text]
-            #?(:cljd [clojure.edn :as edn]
-               :jolt [clojure.edn :as edn]
-               :cljs [cljs.reader :as edn]
-               :clj  [clojure.edn :as edn])))
+            [yang.html.numeric :as numeric]
+            [yang.html.wire :as wire]
+            [yang.html.viewport :as viewport]))
 
 
 ;; =============================================================================
-;; Constants & Portable Numeric / Encoding Helpers
+;; HTML Serialization Constants
 ;; =============================================================================
-
-(def ^:private safe-int-min -9007199254740991)
-(def ^:private safe-int-max 9007199254740991)
-(def ^:private max-layout-number 1.0e9)
-
-(def ^:private hex-digits "0123456789ABCDEF")
-
-(def ^:private hex-values
-  (into {}
-        (concat
-          (map vector (host-text/code-points "0123456789") (range 10))
-          (map vector (host-text/code-points "ABCDEF") (range 10 16))
-          (map vector (host-text/code-points "abcdef") (range 10 16)))))
-
-(def ^:private rfc3986-unreserved
-  (let [chars "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"]
-    (into {}
-          (map vector
-               (host-text/code-points chars)
-               (map #(subs chars % (inc %)) (range (count chars)))))))
-
-;; NOTE: `_` is deliberately EXCLUDED from literal DOM-key characters because
-;; `_XX` is the escape sequence. Excluding `_` makes `encode-dom-key` /
-;; `decode-dom-key` strictly bijective and collision-free across all inputs.
-(def ^:private dom-key-literal-chars
-  (let [chars "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-"]
-    (into {}
-          (map vector
-               (host-text/code-points chars)
-               (map #(subs chars % (inc %)) (range (count chars)))))))
 
 (def ^:private void-elements
   #{"area" "base" "br" "col" "embed" "hr" "img" "input"
     "link" "meta" "param" "source" "track" "wbr"})
 
+
 (def ^:private allowed-input-types
   #{:text :email :password :search :tel :url :number})
+
 
 (def ^:private allowed-scroll-axes
   #{:x :y :free :both})
 
+
 (def ^:private gpu-only-tags
   #{:gui/viewport-3d :gui/diegetic-3d :gui/world-anchor :gui/foreign-surface})
 
+
 (def ^:private overlay-base-z-index 1000)
-
-
-(defn- finite-number?
-  [x]
-  (and (number? x)
-       (let [d (double x)
-             diff (- d d)]
-         (and (== diff diff) (zero? diff)))))
-
-
-(defn- layout-number?
-  "Finite number within the portable safe layout range [-1e9 .. 1e9]."
-  [x]
-  (and (finite-number? x)
-       (let [d (double x)]
-         (<= (- max-layout-number) d max-layout-number))))
-
-
-(defn- safe-int?
-  [x]
-  (and (integer? x) (<= safe-int-min x safe-int-max)))
-
-
-(defn- floor-long
-  "Portable floor to integer for values already guarded within safe-int range."
-  [x]
-  (let [d (double x)
-        clamped (max (double safe-int-min) (min (double safe-int-max) d))
-        l (long clamped)]
-    (if (< clamped l) (dec l) l)))
-
-
-(defn- ceil-long
-  "Portable ceil to integer for values already guarded within safe-int range."
-  [x]
-  (let [d (double x)
-        clamped (max (double safe-int-min) (min (double safe-int-max) d))
-        l (long clamped)]
-    (if (> clamped l) (inc l) l)))
-
-
-(defn- code-point->str
-  "Portable Unicode scalar -> string via dao.host.text/units->string."
-  [cp]
-  (if (<= cp 0xFFFF)
-    (host-text/units->string [cp])
-    (let [u (- cp 0x10000)]
-      (host-text/units->string [(+ 0xD800 (quot u 0x400))
-                                (+ 0xDC00 (mod u 0x400))]))))
-
-
-(defn- format-number
-  "Deterministic cross-host numeric formatting guarded against long overflow."
-  [n]
-  (cond
-    (integer? n) (str n)
-    (finite-number? n)
-    (let [d (double n)]
-      (if (<= (double safe-int-min) d (double safe-int-max))
-        (let [l (long d)]
-          (if (== d l) (str l) (str d)))
-        (str d)))
-    :else "0"))
-
-
-(defn- byte->hex
-  [b]
-  (let [u (mod b 256)]
-    (str (subs hex-digits (quot u 16) (inc (quot u 16)))
-         (subs hex-digits (mod u 16) (inc (mod u 16))))))
-
-
-(defn- code-point->utf8-bytes
-  [cp]
-  (cond
-    (<= cp 0x7F) [cp]
-    (<= cp 0x7FF) [(+ 0xC0 (quot cp 64))
-                   (+ 0x80 (mod cp 64))]
-    (<= cp 0xFFFF) [(+ 0xE0 (quot cp 4096))
-                    (+ 0x80 (mod (quot cp 64) 64))
-                    (+ 0x80 (mod cp 64))]
-    :else [(+ 0xF0 (quot cp 262144))
-           (+ 0x80 (mod (quot cp 4096) 64))
-           (+ 0x80 (mod (quot cp 64) 64))
-           (+ 0x80 (mod cp 64))]))
-
-
-(defn- utf8-bytes->string
-  "Pure portable UTF-8 byte-vector -> string decoder."
-  [bs]
-  (let [n (count bs)]
-    (loop [i 0
-           out []]
-      (if (>= i n)
-        (apply str out)
-        (let [b0 (nth bs i)]
-          (cond
-            (< b0 0x80)
-            (recur (inc i) (conj out (code-point->str b0)))
-
-            (and (<= 0xC2 b0 0xDF) (< (inc i) n))
-            (let [b1 (nth bs (inc i))
-                  cp (+ (* (- b0 0xC0) 64) (- b1 0x80))]
-              (recur (+ i 2) (conj out (code-point->str cp))))
-
-            (and (<= 0xE0 b0 0xEF) (< (+ i 2) n))
-            (let [b1 (nth bs (inc i))
-                  b2 (nth bs (+ i 2))
-                  cp (+ (* (- b0 0xE0) 4096) (* (- b1 0x80) 64) (- b2 0x80))]
-              (recur (+ i 3) (conj out (code-point->str cp))))
-
-            (and (<= 0xF0 b0 0xF4) (< (+ i 3) n))
-            (let [b1 (nth bs (inc i))
-                  b2 (nth bs (+ i 2))
-                  b3 (nth bs (+ i 3))
-                  cp (+ (* (- b0 0xF0) 262144) (* (- b1 0x80) 4096)
-                        (* (- b2 0x80) 64) (- b3 0x80))]
-              (recur (+ i 4) (conj out (code-point->str cp))))
-
-            :else nil))))))
-
-
-;; =============================================================================
-;; Collision-Free, Type-Preserving Reversible Identity Encoding
-;; =============================================================================
-
-(defn valid-target-id?
-  "True if `id` is an admissible non-nil semantic identity (keyword, non-empty
-   string, symbol, finite integer, or non-empty vector)."
-  [id]
-  (or (keyword? id)
-      (and (string? id) (not (str/blank? id)))
-      (symbol? id)
-      (safe-int? id)
-      (and (vector? id) (seq id))))
-
-
-(defn encode-target-id
-  "Bijective, type-preserving canonical encoding of a semantic target identity.
-   Distinguishes keywords (`k:`), strings (`s:`), symbols (`y:`), integers (`n:`),
-   and compound EDN values (`e:`)."
-  [id]
-  (cond
-    (nil? id) nil
-    (keyword? id) (if-let [ns-part (namespace id)]
-                    (str "k:" ns-part "/" (name id))
-                    (str "k:" (name id)))
-    (string? id) (str "s:" id)
-    (symbol? id) (if-let [ns-part (namespace id)]
-                   (str "y:" ns-part "/" (name id))
-                   (str "y:" (name id)))
-    (safe-int? id) (str "n:" id)
-    :else (str "e:" (pr-str id))))
-
-
-(defn decode-target-id
-  "Exact inverse of `encode-target-id`. Returns nil on malformed input."
-  [encoded]
-  (when (and (string? encoded) (>= (count encoded) 2) (= \: (nth encoded 1)))
-    (let [tag (nth encoded 0)
-          body (subs encoded 2)]
-      (case tag
-        \s body
-        \k (if (str/includes? body "/")
-             (let [[ns-part n-part] (str/split body #"/" 2)]
-               (keyword ns-part n-part))
-             (keyword body))
-        \y (if (str/includes? body "/")
-             (let [[ns-part n-part] (str/split body #"/" 2)]
-               (symbol ns-part n-part))
-             (symbol body))
-        \n (try
-             (let [v (edn/read-string body)]
-               (when (integer? v) v))
-             (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) _
-               nil))
-        \e (try
-             (edn/read-string body)
-             (catch #?(:cljd Object :jolt Exception :cljs :default :clj Throwable) _
-               nil))
-        nil))))
-
-
-(defn encode-dom-key
-  "Reversible, collision-free DOM id fragment derived from typed `id`.
-   Literal characters are strictly `[A-Za-z0-9-]`; all other UTF-8 bytes
-   (including `_`, `:`, `/`) are hex-escaped as `_XX`."
-  [id]
-  (let [typed (or (encode-target-id id) "e:nil")]
-    (apply str
-           (map (fn [cp]
-                  (or (get dom-key-literal-chars cp)
-                      (apply str (map #(str "_" (byte->hex %))
-                                      (code-point->utf8-bytes cp)))))
-                (host-text/code-points typed)))))
-
-
-(defn decode-dom-key
-  "Exact inverse of `encode-dom-key`, returning the original typed identity."
-  [dom-key]
-  (when (string? dom-key)
-    (let [cps (host-text/code-points dom-key)
-          n (count cps)
-          bs (loop [i 0
-                    acc []]
-               (if (>= i n)
-                 acc
-                 (let [cp (nth cps i)]
-                   (if (= cp 0x5F) ;; '_'
-                     (if (< (+ i 2) n)
-                       (let [hi (get hex-values (nth cps (inc i)))
-                             lo (get hex-values (nth cps (+ i 2)))]
-                         (when (and hi lo)
-                           (recur (+ i 3) (conj acc (+ (* hi 16) lo)))))
-                       nil)
-                     (recur (inc i) (into acc (code-point->utf8-bytes cp)))))))]
-      (when bs
-        (when-let [typed (utf8-bytes->string bs)]
-          (decode-target-id typed))))))
-
-
-(defn- occurrence-str
-  [occ]
-  (cond
-    (nil? occ) ""
-    (string? occ) occ
-    (keyword? occ) (if-let [ns-part (namespace occ)]
-                     (str ns-part "/" (name occ))
-                     (name occ))
-    :else (str occ)))
-
-
-;; =============================================================================
-;; 4-Boundary Context Escaping, Validation & Multiline SSE Framing
-;; =============================================================================
-
-;; Boundary 1: HTML Text & Attribute Escaping
-
-(defn escape-html
-  "Escape HTML special characters for text nodes and quoted attribute values."
-  [s]
-  (let [text (str s)]
-    (-> text
-        (str/replace "&" "&amp;")
-        (str/replace "<" "&lt;")
-        (str/replace ">" "&gt;")
-        (str/replace "\"" "&quot;")
-        (str/replace "'" "&#39;"))))
-
-
-;; Boundary 2: URL Percent-Encoding/Decoding & Scheme Allowlist
-
-(defn percent-encode
-  "RFC 3986 UTF-8 percent-encoding for dynamic URL segments and query params."
-  [s]
-  (let [text (str s)]
-    (apply str
-           (map (fn [cp]
-                  (or (get rfc3986-unreserved cp)
-                      (apply str (map #(str "%" (byte->hex %))
-                                      (code-point->utf8-bytes cp)))))
-                (host-text/code-points text)))))
-
-
-(defn percent-decode
-  "Exact inverse of `percent-encode` for UTF-8 percent-encoded URL components."
-  [s]
-  (when (string? s)
-    (let [cps (host-text/code-points s)
-          n (count cps)
-          bs (loop [i 0
-                    acc []]
-               (if (>= i n)
-                 acc
-                 (let [cp (nth cps i)]
-                   (if (= cp 0x25) ;; '%'
-                     (if (< (+ i 2) n)
-                       (let [hi (get hex-values (nth cps (inc i)))
-                             lo (get hex-values (nth cps (+ i 2)))]
-                         (when (and hi lo)
-                           (recur (+ i 3) (conj acc (+ (* hi 16) lo)))))
-                       nil)
-                     (recur (inc i) (into acc (code-point->utf8-bytes cp)))))))]
-      (when bs
-        (utf8-bytes->string bs)))))
-
-
-(defn action-url
-  "Build canonical Datastar action URL:
-   /k/<pct-occurrence>?action=<pct-encoded-target-id> (with optional &obs=<kind>)."
-  ([occurrence node-id]
-   (action-url occurrence node-id nil))
-  ([occurrence node-id obs-kind]
-   (let [base (str "/k/" (percent-encode (occurrence-str occurrence))
-                   "?action=" (percent-encode (or (encode-target-id node-id) "")))]
-     (if (some? obs-kind)
-       (str base "&obs=" (percent-encode (if (keyword? obs-kind) (name obs-kind) (str obs-kind))))
-       base))))
-
-
-(defn decode-action-url
-  "Decode an action/observation URL produced by `action-url` back into
-   {:occurrence str :node-id typed-id :obs str-or-nil}."
-  [url]
-  (when (and (string? url) (str/starts-with? url "/k/"))
-    (let [rest-str (subs url 3)
-          [occ-part query-part] (str/split rest-str #"\?" 2)]
-      (when (some? query-part)
-        (let [params (into {}
-                           (keep (fn [pair]
-                                   (let [[k v] (str/split pair #"=" 2)]
-                                     (when (and k v) [k (percent-decode v)]))))
-                           (str/split query-part #"&"))]
-          {:occurrence (percent-decode occ-part)
-           :node-id (decode-target-id (get params "action"))
-           :obs (get params "obs")})))))
-
-
-(defn- contains-ascii-control?
-  [s]
-  (boolean (some (fn [cp] (or (< cp 0x20) (= cp 0x7F)))
-                 (host-text/code-points s))))
-
-
-(defn- valid-http-authority?
-  "Check that an http(s):// URL has a non-empty authority without backslashes."
-  [url scheme-len]
-  (let [after-scheme (subs url scheme-len)
-        authority (first (str/split after-scheme #"[/?#]" 2))]
-    (and (not (str/blank? authority))
-         (not (str/includes? authority "\\"))
-         (not (str/includes? authority " ")))))
-
-
-(defn sanitize-url
-  "Validate navigation/media URL against the explicit allowlist
-   (http:, https:, and single-leading-slash relative / paths).
-   Rejects ASCII controls on the raw input BEFORE trimming and rejects
-   authority-changing backslashes (e.g. `/\\evil.com`).
-   Returns {:ok? true :url s} or {:ok? false :diagnostic {...}}."
-  ([url] (sanitize-url url nil nil))
-  ([url node-id path]
-   (let [fail (fn []
-                {:ok? false
-                 :diagnostic {:severity :warning
-                              :code :yang.html/disallowed-url-scheme
-                              :url url
-                              :node-id node-id
-                              :path path}})]
-     (cond
-       (not (string? url)) (fail)
-       ;; Reject ANY ASCII control char (0x00-0x1F, 0x7F) BEFORE trimming
-       (contains-ascii-control? url) (fail)
-       :else
-       (let [trimmed (str/trim url)]
-         (cond
-           (str/blank? trimmed) (fail)
-
-           ;; Relative path: must start with single '/', never '//', never contain '\'
-           (str/starts-with? trimmed "/")
-           (if (or (str/starts-with? trimmed "//")
-                   (str/includes? trimmed "\\"))
-             (fail)
-             {:ok? true :url trimmed})
-
-           :else
-           (let [lower (str/lower-case trimmed)]
-             (cond
-               (and (str/starts-with? lower "http://")
-                    (valid-http-authority? trimmed 7))
-               {:ok? true :url trimmed}
-
-               (and (str/starts-with? lower "https://")
-                    (valid-http-authority? trimmed 8))
-               {:ok? true :url trimmed}
-
-               :else (fail)))))))))
 
 
 ;; Boundary 3: Validated CSS Property/Value Tokens (Dart/JS/JVM/Jolt Safe Regexes)
@@ -472,6 +67,7 @@
     "mix-blend-mode" "text-decoration" "text-align" "opacity" "cursor"
     "visibility" "pointer-events" "transform"})
 
+
 (def ^:private named-css-colors
   #{"transparent" "currentcolor" "inherit"
     "black" "white" "gray" "grey" "silver" "red" "green" "blue"
@@ -479,6 +75,7 @@
     "maroon" "olive" "lime" "aqua" "fuchsia" "indigo" "violet" "gold"
     "coral" "salmon" "crimson" "ivory" "beige" "brown" "tan" "khaki"
     "slateblue" "slategray" "steelblue" "tomato" "turquoise"})
+
 
 (def ^:private css-enum-values
   {"display" #{"flex" "inline-flex" "grid" "inline-grid" "block" "inline-block" "inline" "none" "table" "contents"}
@@ -508,25 +105,32 @@
               "ew-resize" "ns-resize" "nesw-resize" "nwse-resize"
               "col-resize" "row-resize" "zoom-in" "zoom-out"}})
 
+
 (def ^:private intrinsic-size-keywords
   #{:fit-content :min-content :max-content :auto})
+
 
 ;; Flag-free regex (portable across Dart RegExp, JS RegExp, JVM Pattern, Jolt).
 ;; Always applied to lowercased string in `css-unsafe-string?`.
 (def ^:private css-forbidden-pattern
   #"[;{}<>\\]|/\*|\*/|url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding|javascript\s*:|[\u0000-\u001F\u007F]")
 
+
 (def ^:private hex-color-pattern
   #"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+
 
 (def ^:private rgb-color-pattern
   #"^rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$")
 
+
 (def ^:private hsl-color-pattern
   #"^hsla?\(\s*\d{1,3}(?:\.\d+)?(?:deg)?\s*,\s*\d{1,3}(?:\.\d+)?%\s*,\s*\d{1,3}(?:\.\d+)?%(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$")
 
+
 (def ^:private safe-font-family-pattern
   #"^[A-Za-z0-9_ ,'-]+$")
+
 
 (def ^:private safe-length-pattern
   #"^-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%|em|rem|vh|vw|fr|ch)?$")
@@ -543,7 +147,7 @@
   [v]
   (when (and (vector? v)
              (or (= 3 (count v)) (= 4 (count v)))
-             (every? finite-number? v))
+             (every? numeric/finite-number? v))
     (let [chan (fn [c]
                  (let [cv (double c)]
                    (when (and (<= 0.0 cv) (<= cv 255.0))
@@ -556,7 +160,7 @@
           a (if (= 4 (count v)) (double (nth v 3)) 1.0)]
       (when (and r g b (<= 0.0 a 1.0))
         (if (= 4 (count v))
-          (str "rgba(" r ", " g ", " b ", " (format-number a) ")")
+          (str "rgba(" r ", " g ", " b ", " (numeric/format-number  a) ")")
           (str "rgb(" r ", " g ", " b ")"))))))
 
 
@@ -580,9 +184,9 @@
   ([v] (validate-dimension v false))
   ([v allow-negative?]
    (cond
-     (layout-number? v)
+     (numeric/layout-number?  v)
      (when (or allow-negative? (>= (double v) 0.0))
-       (str (format-number v) "px"))
+       (str (numeric/format-number  v) "px"))
 
      (keyword? v)
      (when (contains? intrinsic-size-keywords v)
@@ -627,12 +231,12 @@
 (defn- validate-aspect-ratio
   [v]
   (cond
-    (and (layout-number? v) (pos? (double v)))
-    (format-number v)
+    (and (numeric/layout-number?  v) (pos? (double v)))
+    (numeric/format-number  v)
 
     (and (vector? v) (= 2 (count v))
-         (every? #(and (layout-number? %) (pos? (double %))) v))
-    (str (format-number (first v)) " / " (format-number (second v)))
+         (every? #(and (numeric/layout-number?  %) (pos? (double %))) v))
+    (str (numeric/format-number  (first v)) " / " (numeric/format-number  (second v)))
 
     (string? v)
     (let [trimmed (str/trim v)]
@@ -644,738 +248,137 @@
     :else nil))
 
 
-(defn validate-css-declaration
+(defn- validate-css-declaration
   "Validate one CSS property/value pair. Returns {:ok? true :property p :value v :css \"p: v\"}
    or {:ok? false :diagnostic {...}}."
-  ([prop value] (validate-css-declaration prop value nil nil))
-  ([prop value node-id path]
-   (let [prop-name (cond (keyword? prop) (name prop)
-                         (string? prop) (str/lower-case (str/trim prop))
-                         :else nil)
-         fail (fn []
-                {:ok? false
-                 :diagnostic {:severity :warning
-                              :code :yang.html/invalid-style-value
-                              :property prop
-                              :value value
-                              :node-id node-id
-                              :path path}})]
-     (if-not (and prop-name (contains? allowed-css-properties prop-name))
-       (fail)
-       (let [validated
-             (cond
-               (contains? css-enum-values prop-name)
-               (let [s (cond (keyword? value) (name value)
-                             (string? value) (str/lower-case (str/trim value))
-                             :else nil)]
-                 (when (and s (contains? (get css-enum-values prop-name) s)) s))
-
-               (contains? #{"color" "background-color" "border-color"} prop-name)
-               (validate-color value)
-
-               (contains? #{"width" "height" "min-width" "max-width" "min-height" "max-height"
-                            "gap" "row-gap" "column-gap" "font-size" "border-width" "flex-basis"} prop-name)
-               (validate-dimension value false)
-
-               (contains? #{"top" "right" "bottom" "left"} prop-name)
-               (validate-dimension value true)
-
-               (= "z-index" prop-name)
-               (cond
-                 (safe-int? value) (str value)
-                 (= :auto value) "auto"
-                 (= "auto" value) "auto"
-                 :else nil)
-
-               (= "opacity" prop-name)
-               (when (and (finite-number? value) (<= 0.0 (double value) 1.0))
-                 (format-number value))
-
-               (= "flex-grow" prop-name)
-               (when (and (layout-number? value) (>= (double value) 0.0))
-                 (format-number value))
-
-               (= "flex-shrink" prop-name)
-               (when (and (layout-number? value) (>= (double value) 0.0))
-                 (format-number value))
-
-               (= "font-weight" prop-name)
-               (validate-font-weight value)
-
-               (= "font-family" prop-name)
-               (when (and (string? value)
-                          (not (str/blank? value))
-                          (not (css-unsafe-string? value))
-                          (re-matches safe-font-family-pattern (str/trim value)))
-                 (str/trim value))
-
-               (= "line-height" prop-name)
-               (cond
-                 (and (layout-number? value) (pos? (double value))) (format-number value)
-                 (string? value) (validate-dimension value false)
-                 :else nil)
-
-               (= "aspect-ratio" prop-name)
-               (validate-aspect-ratio value)
-
-               (= "padding" prop-name)
-               (cond
-                 (layout-number? value) (validate-dimension value false)
-                 (and (vector? value) (contains? #{1 2 3 4} (count value))
-                      (every? #(and (layout-number? %) (>= (double %) 0.0)) value))
-                 (str/join " " (map #(str (format-number %) "px") value))
-                 (string? value)
-                 (let [parts (str/split (str/trim value) #"\s+")]
-                   (when (and (<= 1 (count parts) 4)
-                              (every? #(validate-dimension % false) parts))
-                     (str/join " " parts)))
-                 :else nil)
-
-               (= "margin" prop-name)
-               (cond
-                 (layout-number? value) (validate-dimension value true)
-                 (and (vector? value) (contains? #{1 2 3 4} (count value))
-                      (every? layout-number? value))
-                 (str/join " " (map #(str (format-number %) "px") value))
-                 (string? value)
-                 (let [parts (str/split (str/trim value) #"\s+")]
-                   (when (and (<= 1 (count parts) 4)
-                              (every? #(validate-dimension % true) parts))
-                     (str/join " " parts)))
-                 :else nil)
-
-               (= "border-radius" prop-name)
-               (cond
-                 (layout-number? value) (validate-dimension value false)
-                 (and (vector? value) (contains? #{1 2 4} (count value))
-                      (every? #(and (layout-number? %) (>= (double %) 0.0)) value))
-                 (str/join " " (map #(str (format-number %) "px") value))
-                 (string? value)
-                 (let [parts (str/split (str/trim value) #"\s+")]
-                   (when (and (<= 1 (count parts) 4)
-                              (every? #(validate-dimension % false) parts))
-                     (str/join " " parts)))
-                 :else nil)
-
-               (contains? #{"flex" "grid-template-columns" "grid-template-rows"
-                            "grid-column" "grid-row" "grid-area" "inset" "border"
-                            "box-shadow" "backdrop-filter" "transform"} prop-name)
-               (when (and (string? value)
-                          (not (str/blank? value))
-                          (not (css-unsafe-string? value)))
-                 (str/trim value))
-
-               :else nil)]
-         (if validated
-           {:ok? true :property prop-name :value validated :css (str prop-name ": " validated)}
-           (fail)))))))
-
-
-;; Boundary 4: Pure JSON Encoding & Multiline SSE Framing
-
-(defn- escape-json-string
-  [s]
-  (apply str
-         (map (fn [cp]
-                (case cp
-                  0x22 "\\\""
-                  0x5C "\\\\"
-                  0x08 "\\b"
-                  0x0C "\\f"
-                  0x0A "\\n"
-                  0x0D "\\r"
-                  0x09 "\\t"
-                  (if (< cp 0x20)
-                    (str "\\u00" (byte->hex cp))
-                    (code-point->str cp))))
-              (host-text/code-points (str s)))))
-
-
-(defn encode-json
-  "Deterministic, portable single-line JSON encoder for Datastar signals."
-  [v]
-  (cond
-    (nil? v) "null"
-    (boolean? v) (if v "true" "false")
-    (finite-number? v) (format-number v)
-    (number? v) "null"
-    (string? v) (str "\"" (escape-json-string v) "\"")
-    (keyword? v) (let [k-str (if-let [ns-part (namespace v)]
-                               (str ns-part "/" (name v))
-                               (name v))]
-                   (str "\"" (escape-json-string k-str) "\""))
-    (map? v)
-    (let [entries (sort-by (fn [[k _]]
-                             (if (keyword? k)
-                               (if-let [ns-part (namespace k)]
-                                 (str ns-part "/" (name k))
-                                 (name k))
-                               (str k)))
-                           v)]
-      (str "{"
-           (str/join ","
-                     (map (fn [[k val]]
-                            (let [k-str (if (keyword? k)
-                                          (if-let [ns-part (namespace k)]
-                                            (str ns-part "/" (name k))
-                                            (name k))
-                                          (str k))]
-                              (str "\"" (escape-json-string k-str) "\":" (encode-json val))))
-                          entries))
-           "}"))
-    (or (vector? v) (seq? v) (set? v))
-    (str "[" (str/join "," (map encode-json v)) "]")
-    :else (str "\"" (escape-json-string (str v)) "\"")))
-
-
-(defn- split-sse-lines
-  "Split text on \\r\\n, \\r, and \\n preserving empty lines so no raw CR/LF
-   can ever break out of an SSE data: field."
-  [s]
-  (let [normalized (-> (str s)
-                       (str/replace "\r\n" "\n")
-                       (str/replace "\r" "\n"))]
-    (str/split normalized #"\n" -1)))
-
-
-(defn format-sse-signals
-  "Format a Datastar SSE signals patch frame (strictly single-line JSON)."
-  [signals]
-  (str "event: datastar-patch-signals\n"
-       "data: signals " (encode-json (or signals {})) "\n\n"))
-
-
-(defn format-sse-patch
-  "Format a Datastar multiline SSE patch-elements frame per yang.html.md §3.1:
-   splits on \\r\\n, \\r, and \\n so every line is prefixed with `data: elements `.
-   Accepts either an HTML string or a render result map `{:html ... :signals ...}`."
-  ([html-or-result]
-   (format-sse-patch html-or-result nil))
-  ([html-or-result opts]
-   (let [render-map? (map? html-or-result)
-         html (if render-map? (or (:html html-or-result) "") (str html-or-result))
-         signals (if render-map? (:signals html-or-result) (:signals opts))
-         selector (:selector opts)
-         mode (:mode opts)
-         lines (split-sse-lines html)
-         header (cond-> ["event: datastar-patch-elements"]
-                  (and (string? selector) (not (str/blank? selector))
-                       (not (re-find #"[\r\n]" selector)))
-                  (conj (str "data: selector " selector))
-                  (and mode (contains? #{:outer :inner :replace :prepend :append :before :after :remove} mode))
-                  (conj (str "data: mode " (name mode))))
-         elem-lines (map #(str "data: elements " %) lines)
-         elements-frame (str (str/join "\n" (concat header elem-lines)) "\n\n")]
-     (if (and (map? signals) (seq signals))
-       (str elements-frame (format-sse-signals signals))
-       elements-frame))))
-
-
-(defn sse-head-effect
-  "Pure `:http/head` effect for opening an SSE exchange (emitted once per exchange)."
-  [exchange]
-  {:http/exchange exchange
-   :http/effect :http/head
-   :http/status 200
-   :http/headers {"content-type" "text/event-stream"
-                  "cache-control" "no-cache"}})
-
-
-;; =============================================================================
-;; Immutable Variable-Height Extent Index (O(log N) Balanced Persistent Tree)
-;; =============================================================================
-
-(def ^:private default-chunk-size 32)
-(def ^:private max-leaf-size default-chunk-size)
-(def ^:private max-extent-count 1000000000)
-(def ^:private max-extent-tree-depth 64)
-
-
-(defn- build-extent-tree
-  [nodes]
-  (let [n (count nodes)]
-    (cond
-      (zero? n) nil
-      (= 1 n) (first nodes)
-      :else
-      (let [mid (quot n 2)
-            l (build-extent-tree (subvec nodes 0 mid))
-            r (build-extent-tree (subvec nodes mid n))]
-        {:leaf? false
-         :count (+ (:count l) (:count r))
-         :sum (+ (:sum l) (:sum r))
-         :left l
-         :right r}))))
-
-
-(defn- sums-match?
-  "True if two finite numbers agree within canonical 1e-6 tolerance."
-  [a b]
-  (and (layout-number? a)
-       (layout-number? b)
-       (let [da (double a)
-             db (double b)
-             diff (if (>= da db) (- da db) (- db da))
-             scale (max 1.0 (if (>= da 0.0) da (- da)) (if (>= db 0.0) db (- db)))
-             tol (max 1.0e-6 (* 1.0e-9 scale))]
-         (<= diff tol))))
-
-
-(defn- valid-extent-number?
-  [x]
-  (and (layout-number? x) (pos? (double x))))
-
-
-(defn- valid-extent-count?
-  [c]
-  (and (integer? c) (pos? c) (<= c max-extent-count)))
-
-
-(defn- valid-chunk-size?
-  [cs]
-  (and (integer? cs) (<= 1 cs max-leaf-size)))
-
-
-(defn- canonical-extent-index
-  [chunk-size cnt total tree]
-  {:kind :yang.html/extent-index
-   :chunk-size chunk-size
-   :count cnt
-   :total (double total)
-   :tree tree})
-
-
-(defn- valid-extent-node-shallow?
-  "O(1)-per-branch (and O(1)-bounded leaf-local, <= max-leaf-size) structural
-   and sum validation of a single extent tree node WITHOUT recursing into descendants.
-   Bounds all counts before addition to prevent integer overflow."
-  [node]
-  (and (map? node)
-       (valid-extent-count? (:count node))
-       (valid-extent-number? (:sum node))
-       (cond
-         (true? (:leaf? node))
-         (let [exts (:extents node)]
-           (and (= 4 (count node))
-                (vector? exts)
-                (<= 1 (count exts) max-leaf-size)
-                (= (:count node) (count exts))
-                (every? valid-extent-number? exts)
-                (sums-match? (:sum node)
-                             (reduce (fn [acc x] (+ acc (double x))) 0.0 exts))))
-
-         (false? (:leaf? node))
-         (let [l (:left node)
-               r (:right node)]
-           (and (= 5 (count node))
-                (map? l)
-                (map? r)
-                (valid-extent-count? (:count l))
-                (valid-extent-count? (:count r))
-                (valid-extent-number? (:sum l))
-                (valid-extent-number? (:sum r))
-                (= (:count node) (+ (:count l) (:count r)))
-                (sums-match? (:sum node) (+ (double (:sum l)) (double (:sum r))))))
-
-         :else false)))
-
-
-(defn build-extent-index
-  "Build an immutable 100% pure EDN O(log N) balanced persistent chunk-tree
-   extent index from a vector/seq of positive row extents (or from `(count, fn)`)."
-  ([extents]
-   (let [clean (mapv (fn [e]
-                       (if (valid-extent-number? e)
-                         (double e)
-                         32.0))
-                     extents)
-         n (count clean)
-         leaves (vec (map (fn [chunk]
-                            (let [v (vec chunk)]
-                              {:leaf? true
-                               :count (count v)
-                               :sum (reduce + 0.0 v)
-                               :extents v}))
-                          (partition-all default-chunk-size clean)))
-         tree (build-extent-tree leaves)
-         total (if tree (:sum tree) 0.0)]
-     (canonical-extent-index default-chunk-size n total tree)))
-  ([item-count extent-fn]
-   (let [n (if (and (integer? item-count) (pos? item-count))
-             (min item-count 1000000)
-             0)]
-     (build-extent-index (mapv #(extent-fn %) (range n))))))
-
-
-(defn- validate-and-canonicalize-tree
-  "Recursively validate every node in `node` (bounded by `max-extent-tree-depth`)
-   via `valid-extent-node-shallow?` and return a canonical pure-EDN tree map
-   (or nil if any node anywhere in the tree is malformed or has non-canonical keys)."
-  [node depth]
-  (when (and (<= depth max-extent-tree-depth)
-             (valid-extent-node-shallow? node))
-    (if (true? (:leaf? node))
-      {:leaf? true
-       :count (:count node)
-       :sum (double (:sum node))
-       :extents (mapv double (:extents node))}
-      (when-let [l (validate-and-canonicalize-tree (:left node) (inc depth))]
-        (when-let [r (validate-and-canonicalize-tree (:right node) (inc depth))]
-          {:leaf? false
-           :count (:count node)
-           :sum (double (:sum node))
-           :left l
-           :right r})))))
-
-
-(defn- admit-extent-index-root
-  "O(1) root validation of a pre-built `:yang.html/extent-index` map (bounded
-   counts, bounded leaf size <= max-leaf-size, canonical 5-key envelope)."
-  [idx]
-  (when (and (map? idx) (= :yang.html/extent-index (:kind idx)))
-    (let [tree (:tree idx)
-          cs (if (contains? idx :chunk-size) (:chunk-size idx) default-chunk-size)]
-      (when (and (valid-chunk-size? cs)
-                 (valid-extent-count? (:count idx))
-                 (valid-extent-number? (:total idx))
-                 (valid-extent-node-shallow? tree)
-                 (= (:count idx) (:count tree))
-                 (sums-match? (:total idx) (:sum tree)))
-        (canonical-extent-index cs (:count idx) (:total idx) tree)))))
-
-
-(defn admit-extent-index
-  "Admit and canonicalize a supplied extent index at the raw-input boundary into
-   a 100% pure EDN canonical 5-key O(log N) balanced tree `:yang.html/extent-index`,
-   or return nil if any node anywhere in the tree is malformed or non-canonical.
-   - Pre-built `:yang.html/extent-index` maps undergo O(1) root checks followed
-     by full-tree validation and canonicalization (`validate-and-canonicalize-tree`),
-     guaranteeing zero extra/non-EDN keys in untouched subtrees.
-   - Raw `:extents` or `:positions` maps are validated and built into a canonical
-     balanced tree ONCE."
-  [idx]
-  (when (map? idx)
-    (cond
-      (= :yang.html/extent-index (:kind idx))
-      (when-let [root-ok (admit-extent-index-root idx)]
-        (when-let [clean-tree (validate-and-canonicalize-tree (:tree root-ok) 0)]
-          (canonical-extent-index (:chunk-size root-ok)
-                                  (:count root-ok)
-                                  (:total root-ok)
-                                  clean-tree)))
-
-      (vector? (:extents idx))
-      (let [exts (:extents idx)
-            n (count exts)]
-        (when (and (valid-extent-count? n)
-                   (every? valid-extent-number? exts)
-                   (or (not (contains? idx :count))
-                       (and (integer? (:count idx)) (= n (:count idx)))))
-          (let [built (build-extent-index exts)]
-            (when (or (not (contains? idx :total))
-                      (sums-match? (:total idx) (:total built)))
-              built))))
-
-      (vector? (:positions idx))
-      (let [pos-vec (:positions idx)
-            m (count pos-vec)]
-        (when (and (>= m 2)
-                   (valid-extent-count? (dec m))
-                   (every? #(and (layout-number? %) (>= (double %) 0.0)) pos-vec)
-                   (or (not (contains? idx :count))
-                       (and (integer? (:count idx)) (= (dec m) (:count idx)))))
-          (let [deltas (mapv (fn [i]
-                               (- (double (nth pos-vec (inc i)))
-                                  (double (nth pos-vec i))))
-                             (range (dec m)))]
-            (when (every? pos? deltas)
-              (let [built (build-extent-index deltas)]
-                (when (or (not (contains? idx :total))
-                          (sums-match? (:total idx) (:total built)))
-                  built))))))
-
-      :else nil)))
-
-
-(defn- admit-extent-index-warm
-  "Internal warm-path admission for O(log N + V + overscan) rendering and point
-   queries. Pre-built `:yang.html/extent-index` maps undergo O(1) root validation
-   only (relying on O(1)-per-visited-node traversal guards); raw `:extents` or
-   `:positions` maps delegate once to `admit-extent-index`."
-  [idx]
-  (when (map? idx)
-    (if (= :yang.html/extent-index (:kind idx))
-      (admit-extent-index-root idx)
-      (admit-extent-index idx))))
-
-
-(defn- tree-update-extent
-  [node i new-e depth]
-  (if (or (> depth max-extent-tree-depth)
-          (not (valid-extent-node-shallow? node)))
-    ::malformed
-    (if (:leaf? node)
-      (if (and (<= 0 i) (< i (:count node)))
-        (let [old-e (double (nth (:extents node) i))
-              delta (- new-e old-e)
-              new-sum (+ (double (:sum node)) delta)]
-          (if (valid-extent-number? new-sum)
-            {:leaf? true
-             :count (:count node)
-             :sum new-sum
-             :extents (assoc (:extents node) i new-e)}
-            ::malformed))
-        ::malformed)
-      (let [l (:left node)
-            r (:right node)
-            lc (:count l)]
-        (if (< i lc)
-          (let [nl (tree-update-extent l i new-e (inc depth))]
-            (if (= ::malformed nl)
-              ::malformed
-              (let [new-sum (+ (double (:sum nl)) (double (:sum r)))]
-                (if (valid-extent-number? new-sum)
-                  {:leaf? false
-                   :count (:count node)
-                   :sum new-sum
-                   :left nl
-                   :right r}
-                  ::malformed))))
-          (let [nr (tree-update-extent r (- i lc) new-e (inc depth))]
-            (if (= ::malformed nr)
-              ::malformed
-              (let [new-sum (+ (double (:sum l)) (double (:sum nr)))]
-                (if (valid-extent-number? new-sum)
-                  {:leaf? false
-                   :count (:count node)
-                   :sum new-sum
-                   :left l
-                   :right nr}
-                  ::malformed)))))))))
-
-
-(defn update-extent-index
-  "Immutably update the extent of row `row-index` after full-tree canonical
-   admission, returning a canonical 5-key pure EDN `:yang.html/extent-index`
-   map or `nil` if `idx` is invalid/non-canonical."
-  [idx row-index new-extent]
-  (when-let [admitted (admit-extent-index idx)]
-    (if (and (integer? row-index)
-             (<= 0 row-index)
-             (< row-index (:count admitted))
-             (valid-extent-number? new-extent))
-      (let [new-tree (tree-update-extent (:tree admitted) row-index (double new-extent) 0)]
-        (when-not (= ::malformed new-tree)
-          (canonical-extent-index (:chunk-size admitted)
-                                  (:count admitted)
-                                  (:sum new-tree)
-                                  new-tree)))
-      admitted)))
-
-
-(defn- tree-get-extent
-  [node i]
-  (loop [cur node
-         rem-i i
-         depth 0]
-    (cond
-      (or (> depth max-extent-tree-depth)
-          (not (valid-extent-node-shallow? cur)))
-      ::malformed
-
-      (:leaf? cur)
-      (if (and (<= 0 rem-i) (< rem-i (:count cur)))
-        (double (nth (:extents cur) rem-i))
-        ::malformed)
-
-      :else
-      (let [l (:left cur)
-            lc (:count l)]
-        (if (< rem-i lc)
-          (recur l rem-i (inc depth))
-          (recur (:right cur) (- rem-i lc) (inc depth)))))))
-
-
-(defn- extent-index-get*
-  "Internal O(log N) extent lookup on an already-admitted index (returns ::malformed on corrupted path)."
-  [admitted i]
-  (when (and (integer? i) (<= 0 i) (< i (:count admitted)))
-    (tree-get-extent (:tree admitted) i)))
-
-
-(defn extent-index-get
-  "Return the extent of row `i` in `idx` in O(log N), or nil if out of range or malformed."
-  [idx i]
-  (when-let [admitted (admit-extent-index-warm idx)]
-    (let [v (extent-index-get* admitted i)]
-      (when-not (= ::malformed v)
-        v))))
-
-
-(defn- tree-prefix-offset
-  [node i]
-  (loop [cur node
-         rem-i i
-         acc 0.0
-         depth 0]
-    (cond
-      (or (> depth max-extent-tree-depth)
-          (not (valid-extent-node-shallow? cur)))
-      ::malformed
-
-      (zero? rem-i) acc
-      (>= rem-i (:count cur)) (+ acc (double (:sum cur)))
-
-      (:leaf? cur)
-      (+ acc (reduce (fn [s x] (+ s (double x))) 0.0 (subvec (:extents cur) 0 rem-i)))
-
-      :else
-      (let [l (:left cur)
-            lc (:count l)]
-        (if (< rem-i lc)
-          (recur l rem-i acc (inc depth))
-          (recur (:right cur) (- rem-i lc) (+ acc (double (:sum l))) (inc depth)))))))
-
-
-(defn- extent-index-offset*
-  "Internal O(log N) prefix offset on an already-admitted index (returns ::malformed on corrupted path)."
-  [admitted i]
-  (let [n (:count admitted)
-        clamped (max 0 (min n (if (integer? i) i 0)))]
-    (if (= clamped n)
-      (double (:total admitted))
-      (tree-prefix-offset (:tree admitted) clamped))))
-
-
-(defn extent-index-offset
-  "Return the prefix scroll offset of row `i` in `idx` in O(log N)."
-  [idx i]
-  (if-let [admitted (admit-extent-index-warm idx)]
-    (let [v (extent-index-offset* admitted i)]
-      (if (= ::malformed v) 0.0 v))
-    0.0))
-
-
-(defn- tree-find-offset
-  [node off]
-  (loop [cur node
-         rem-off (double off)
-         row-base 0
-         depth 0]
-    (cond
-      (or (> depth max-extent-tree-depth)
-          (not (valid-extent-node-shallow? cur)))
-      ::malformed
-
-      (:leaf? cur)
-      (let [exts (:extents cur)
-            m (count exts)]
-        (loop [li 0
-               acc 0.0]
-          (if (>= li m)
-            (+ row-base m)
-            (let [nxt (+ acc (double (nth exts li)))]
-              (if (> nxt rem-off)
-                (+ row-base li)
-                (recur (inc li) nxt))))))
-
-      :else
-      (let [l (:left cur)
-            ls (double (:sum l))]
-        (if (> ls rem-off)
-          (recur l rem-off row-base (inc depth))
-          (recur (:right cur) (- rem-off ls) (+ row-base (:count l)) (inc depth)))))))
-
-
-(defn- extent-index-find*
-  "Internal O(log N) offset search on an already-admitted index (returns ::malformed on corrupted path)."
-  [admitted target-offset]
-  (let [n (:count admitted)
-        off (max 0.0 (double (if (finite-number? target-offset) target-offset 0.0)))]
-    (if (>= off (double (:total admitted)))
-      n
-      (tree-find-offset (:tree admitted) off))))
-
-
-(defn extent-index-find
-  "Find the first row index `i` whose end offset `offset(i+1) > target-offset` in O(log N)."
-  [idx target-offset]
-  (if-let [admitted (admit-extent-index-warm idx)]
-    (let [v (extent-index-find* admitted target-offset)]
-      (if (= ::malformed v) 0 v))
-    0))
-
-
-(defn- tree-collect-range
-  "Single seek-and-enumerate traversal collecting extents in `[lo, hi)` across
-   adjacent leaves in O(log N + (hi - lo)) with O(1)-per-node validation."
-  [node lo hi acc depth]
-  (cond
-    (>= lo hi) acc
-
-    (or (> depth max-extent-tree-depth)
-        (not (valid-extent-node-shallow? node)))
-    ::malformed
-
-    (:leaf? node)
-    (let [c (:count node)
-          s (max 0 lo)
-          e (min c hi)]
-      (if (< s e)
-        (reduce (fn [v x] (conj v (double x))) acc (subvec (:extents node) s e))
-        acc))
-
-    :else
-    (let [l (:left node)
-          lc (:count l)
-          acc1 (if (< lo lc)
-                 (tree-collect-range l lo (min hi lc) acc (inc depth))
-                 acc)]
-      (if (= ::malformed acc1)
-        ::malformed
-        (if (> hi lc)
-          (tree-collect-range (:right node) (max 0 (- lo lc)) (- hi lc) acc1 (inc depth))
-          acc1)))))
-
-
-(defn- extent-index-window*
-  "Internal O(log N + (end-idx - start-idx)) seek-once window enumeration on
-   an already-admitted index (returns ::malformed if any visited node is invalid)."
-  [admitted start-idx end-idx]
-  (let [n (:count admitted)
-        s (max 0 (min n (if (integer? start-idx) start-idx 0)))
-        e (max s (min n (if (integer? end-idx) end-idx s)))
-        start-off (if (= s n)
-                    (double (:total admitted))
-                    (tree-prefix-offset (:tree admitted) s))]
-    (if (= ::malformed start-off)
-      ::malformed
-      (let [exts (tree-collect-range (:tree admitted) s e [] 0)]
-        (if (= ::malformed exts)
-          ::malformed
-          (let [win-sum (reduce + 0.0 exts)]
-            {:start-offset start-off
-             :extents exts
-             :end-offset (+ start-off win-sum)}))))))
-
-
-(defn extent-index-window
-  "Seek once and sequentially enumerate row extents in `[start-idx, end-idx)` in
-   O(log N + (end-idx - start-idx)). Returns {:start-offset double :extents [...] :end-offset double}."
-  [idx start-idx end-idx]
-  (if-let [admitted (admit-extent-index-warm idx)]
-    (let [w (extent-index-window* admitted start-idx end-idx)]
-      (if (= ::malformed w)
-        {:start-offset 0.0 :extents [] :end-offset 0.0}
-        w))
-    {:start-offset 0.0 :extents [] :end-offset 0.0}))
+  [prop value node-id path]
+  (let [prop-name (cond (keyword? prop) (name prop)
+                        (string? prop) (str/lower-case (str/trim prop))
+                        :else nil)
+        fail (fn []
+               {:ok? false
+                :diagnostic {:severity :warning
+                             :code :yang.html/invalid-style-value
+                             :property prop
+                             :value value
+                             :node-id node-id
+                             :path path}})]
+    (if-not (and prop-name (contains? allowed-css-properties prop-name))
+      (fail)
+      (let [validated
+            (cond
+              (contains? css-enum-values prop-name)
+              (let [s (cond (keyword? value) (name value)
+                            (string? value) (str/lower-case (str/trim value))
+                            :else nil)]
+                (when (and s (contains? (get css-enum-values prop-name) s)) s))
+
+              (contains? #{"color" "background-color" "border-color"} prop-name)
+              (validate-color value)
+
+              (contains? #{"width" "height" "min-width" "max-width" "min-height" "max-height"
+                           "gap" "row-gap" "column-gap" "font-size" "border-width" "flex-basis"} prop-name)
+              (validate-dimension value false)
+
+              (contains? #{"top" "right" "bottom" "left"} prop-name)
+              (validate-dimension value true)
+
+              (= "z-index" prop-name)
+              (cond
+                (numeric/safe-int?  value) (str value)
+                (= :auto value) "auto"
+                (= "auto" value) "auto"
+                :else nil)
+
+              (= "opacity" prop-name)
+              (when (and (numeric/finite-number?  value) (<= 0.0 (double value) 1.0))
+                (numeric/format-number  value))
+
+              (= "flex-grow" prop-name)
+              (when (and (numeric/layout-number?  value) (>= (double value) 0.0))
+                (numeric/format-number  value))
+
+              (= "flex-shrink" prop-name)
+              (when (and (numeric/layout-number?  value) (>= (double value) 0.0))
+                (numeric/format-number  value))
+
+              (= "font-weight" prop-name)
+              (validate-font-weight value)
+
+              (= "font-family" prop-name)
+              (when (and (string? value)
+                         (not (str/blank? value))
+                         (not (css-unsafe-string? value))
+                         (re-matches safe-font-family-pattern (str/trim value)))
+                (str/trim value))
+
+              (= "line-height" prop-name)
+              (cond
+                (and (numeric/layout-number?  value) (pos? (double value))) (numeric/format-number  value)
+                (string? value) (validate-dimension value false)
+                :else nil)
+
+              (= "aspect-ratio" prop-name)
+              (validate-aspect-ratio value)
+
+              (= "padding" prop-name)
+              (cond
+                (numeric/layout-number?  value) (validate-dimension value false)
+                (and (vector? value) (contains? #{1 2 3 4} (count value))
+                     (every? #(and (numeric/layout-number?  %) (>= (double %) 0.0)) value))
+                (str/join " " (map #(str (numeric/format-number  %) "px") value))
+                (string? value)
+                (let [parts (str/split (str/trim value) #"\s+")]
+                  (when (and (<= 1 (count parts) 4)
+                             (every? #(validate-dimension % false) parts))
+                    (str/join " " parts)))
+                :else nil)
+
+              (= "margin" prop-name)
+              (cond
+                (numeric/layout-number?  value) (validate-dimension value true)
+                (and (vector? value) (contains? #{1 2 3 4} (count value))
+                     (every? numeric/layout-number? value))
+                (str/join " " (map #(str (numeric/format-number  %) "px") value))
+                (string? value)
+                (let [parts (str/split (str/trim value) #"\s+")]
+                  (when (and (<= 1 (count parts) 4)
+                             (every? #(validate-dimension % true) parts))
+                    (str/join " " parts)))
+                :else nil)
+
+              (= "border-radius" prop-name)
+              (cond
+                (numeric/layout-number?  value) (validate-dimension value false)
+                (and (vector? value) (contains? #{1 2 4} (count value))
+                     (every? #(and (numeric/layout-number?  %) (>= (double %) 0.0)) value))
+                (str/join " " (map #(str (numeric/format-number  %) "px") value))
+                (string? value)
+                (let [parts (str/split (str/trim value) #"\s+")]
+                  (when (and (<= 1 (count parts) 4)
+                             (every? #(validate-dimension % false) parts))
+                    (str/join " " parts)))
+                :else nil)
+
+              (contains? #{"flex" "grid-template-columns" "grid-template-rows"
+                           "grid-column" "grid-row" "grid-area" "inset" "border"
+                           "box-shadow" "backdrop-filter" "transform"} prop-name)
+              (when (and (string? value)
+                         (not (str/blank? value))
+                         (not (css-unsafe-string? value)))
+                (str/trim value))
+
+              :else nil)]
+        (if validated
+          {:ok? true :property prop-name :value validated :css (str prop-name ": " validated)}
+          (fail))))))
 
 
 ;; =============================================================================
 ;; Structural Modal Stack & Scoped Focus Total Order (dao.gui.event.v2 §6.2, §8)
 ;; =============================================================================
 
-(defn focus-order-key
+(defn- focus-order-key
   "Exact dao.gui.event.v2.md §6.2 total order sort key:
    non-nil integer :focus/order ascending (including negative safe ints),
    followed by nil, tie-broken by canonical pr-str of :node-id."
@@ -1396,7 +399,7 @@
           (compare na nb))))))
 
 
-(defn sort-focus-entries
+(defn- sort-focus-entries
   "Sort focusable records into exact §6.2 total order, deduplicating by :node-id."
   [entries]
   (let [deduped (second
@@ -1441,8 +444,8 @@
         nid (:node-id attrs)]
     (cond
       (or (keyword? cr) (string? cr)) cr
-      (and (true? cr) (valid-target-id? nid)) nid
-      (valid-target-id? nid) nid
+      (and (true? cr) (wire/valid-target-id?  nid)) nid
+      (wire/valid-target-id?  nid) nid
       (or (keyword? scope) (string? scope)) scope
       :else [:trap path])))
 
@@ -1553,13 +556,6 @@
        :active-trap (select-active-structural-trap traps)})
 
     :else {:entries [] :traps [] :active-trap nil}))
-
-
-(defn active-trap-root
-  "Return the active structural modal trap ID (innermost active trap, even if empty),
-   or nil when no trap is active."
-  [focus-input]
-  (:id (:active-trap (unwrap-focus-model focus-input))))
 
 
 (defn- entry-in-trap?
@@ -1686,6 +682,7 @@
 (def ^:private pseudo-class-precedence
   [:hover :focused :pressed :invalid :disabled])
 
+
 (def ^:private pseudo-class-css-selectors
   {:hover ":hover"
    :focused ":focus-visible"
@@ -1737,7 +734,7 @@
                      (let [v (get (:vals deduped) k)]
                        (if (true? v)
                          k
-                         (str k "=\"" (escape-html v) "\""))))
+                         (str k "=\"" (wire/escape-html  v) "\""))))
                    (:order deduped))]
     (if (seq parts)
       (str " " (str/join " " parts))
@@ -1767,12 +764,14 @@
    :space-around "space-around"
    :space-evenly "space-evenly"})
 
+
 (def ^:private cross-align-css
   {:start "flex-start"
    :center "center"
    :end "flex-end"
    :stretch "stretch"
    :baseline "baseline"})
+
 
 ;; CSS Grid single-cell stack alignment preserves intrinsic child sizing!
 (def ^:private stack-grid-alignments
@@ -1792,20 +791,20 @@
    into a validated CSS track token, or nil if invalid."
   [spec]
   (cond
-    (and (layout-number? spec) (>= (double spec) 0.0))
-    (str (format-number spec) "px")
+    (and (numeric/layout-number?  spec) (>= (double spec) 0.0))
+    (str (numeric/format-number  spec) "px")
 
     (= :auto spec) "auto"
     (= :min-content spec) "min-content"
     (= :max-content spec) "max-content"
 
     (and (sequential? spec) (= 2 (count spec)) (= :px (first spec))
-         (layout-number? (second spec)) (>= (double (second spec)) 0.0))
-    (str (format-number (second spec)) "px")
+         (numeric/layout-number?  (second spec)) (>= (double (second spec)) 0.0))
+    (str (numeric/format-number  (second spec)) "px")
 
     (and (sequential? spec) (= 2 (count spec)) (= :fr (first spec))
-         (layout-number? (second spec)) (>= (double (second spec)) 0.0))
-    (str (format-number (second spec)) "fr")
+         (numeric/layout-number?  (second spec)) (>= (double (second spec)) 0.0))
+    (str (numeric/format-number  (second spec)) "fr")
 
     (and (sequential? spec) (= 3 (count spec)) (= :minmax (first spec)))
     (let [lo (lower-grid-track (nth spec 1))
@@ -1844,8 +843,8 @@
 (defn- lower-flex-child
   [flex node-id path]
   (cond
-    (and (layout-number? flex) (>= (double flex) 0.0))
-    {:decls [["flex" (str (format-number flex) " 1 0px")]] :diagnostics []}
+    (and (numeric/layout-number?  flex) (>= (double flex) 0.0))
+    {:decls [["flex" (str (numeric/format-number  flex) " 1 0px")]] :diagnostics []}
 
     (map? flex)
     (let [grow (:grow flex 0)
@@ -1853,13 +852,13 @@
           basis (:basis flex :auto)
           basis-str (cond
                       (= :auto basis) "auto"
-                      (and (layout-number? basis) (>= (double basis) 0.0))
-                      (str (format-number basis) "px")
+                      (and (numeric/layout-number?  basis) (>= (double basis) 0.0))
+                      (str (numeric/format-number  basis) "px")
                       :else (validate-dimension basis false))]
-      (if (and (layout-number? grow) (>= (double grow) 0.0)
-               (layout-number? shrink) (>= (double shrink) 0.0)
+      (if (and (numeric/layout-number?  grow) (>= (double grow) 0.0)
+               (numeric/layout-number?  shrink) (>= (double shrink) 0.0)
                basis-str)
-        {:decls [["flex" (str (format-number grow) " " (format-number shrink) " " basis-str)]]
+        {:decls [["flex" (str (numeric/format-number  grow) " " (numeric/format-number  shrink) " " basis-str)]]
          :diagnostics []}
         {:decls []
          :diagnostics [{:severity :warning
@@ -1908,23 +907,23 @@
           elevation-pair (when (some? elevation)
                            (let [raw-off (when (map? elevation) (:offset elevation [0 0]))
                                  valid-off? (and (vector? raw-off) (= 2 (count raw-off))
-                                                 (every? layout-number? raw-off))
+                                                 (every? numeric/layout-number? raw-off))
                                  blur-r (when (map? elevation) (:blur-radius elevation 0))
                                  spread (when (map? elevation) (:spread elevation 0))
                                  col (when (and (map? elevation) (some? (:color elevation)))
                                        (validate-color (theme-token theme :palette (:color elevation))))]
                              (if (and (map? elevation) valid-off? col
-                                      (layout-number? blur-r) (layout-number? spread))
-                               ["box-shadow" (str (format-number (nth raw-off 0)) "px "
-                                                  (format-number (nth raw-off 1)) "px "
-                                                  (format-number blur-r) "px "
-                                                  (format-number spread) "px " col)]
+                                      (numeric/layout-number?  blur-r) (numeric/layout-number?  spread))
+                               ["box-shadow" (str (numeric/format-number  (nth raw-off 0)) "px "
+                                                  (numeric/format-number  (nth raw-off 1)) "px "
+                                                  (numeric/format-number  blur-r) "px "
+                                                  (numeric/format-number  spread) "px " col)]
                                ["box-shadow" elevation])))
           blur (:blur style-map)
           blur-css (when (some? blur)
                      (let [r (if (map? blur) (:radius blur) blur)]
-                       (when (and (layout-number? r) (pos? (double r)))
-                         (str "blur(" (format-number r) "px)"))))
+                       (when (and (numeric/layout-number?  r) (pos? (double r)))
+                         (str "blur(" (numeric/format-number  r) "px)"))))
           blend (:blend style-map)
           padding (when (contains? style-map :padding)
                     (theme-token theme :spacing (:padding style-map)))]
@@ -2195,13 +1194,13 @@
       (and role-str (not= :heading role)) (conj ["role" role-str])
       (string? label) (conj ["aria-label" label])
 
-      (layout-number? value) (conj ["aria-valuenow" (format-number value)])
+      (numeric/layout-number?  value) (conj ["aria-valuenow" (numeric/format-number  value)])
       (string? value) (conj ["aria-valuetext" value])
       (map? value)
       (into (cond-> []
-              (layout-number? (:now value)) (conj ["aria-valuenow" (format-number (:now value))])
-              (layout-number? (:min value)) (conj ["aria-valuemin" (format-number (:min value))])
-              (layout-number? (:max value)) (conj ["aria-valuemax" (format-number (:max value))])
+              (numeric/layout-number?  (:now value)) (conj ["aria-valuenow" (numeric/format-number  (:now value))])
+              (numeric/layout-number?  (:min value)) (conj ["aria-valuemin" (numeric/format-number  (:min value))])
+              (numeric/layout-number?  (:max value)) (conj ["aria-valuemax" (numeric/format-number  (:max value))])
               (string? (:text value)) (conj ["aria-valuetext" (:text value)])))
 
       disabled? (conj ["aria-disabled" "true"])
@@ -2269,7 +1268,7 @@
         states (if (set? (:a11y/states attrs)) (:a11y/states attrs) #{})
         has-order? (contains? attrs :focus/order)
         raw-order (:focus/order attrs)
-        valid-order? (or (not has-order?) (nil? raw-order) (safe-int? raw-order))
+        valid-order? (or (not has-order?) (nil? raw-order) (numeric/safe-int?  raw-order))
         order-diag (when-not valid-order?
                      {:severity :warning
                       :code :yang.html/invalid-focus-order
@@ -2301,7 +1300,7 @@
         trap-ids (into #{} (map :id) trap-stack)
         this-cycle-id (cond
                         (or (keyword? cycle-root) (string? cycle-root)) cycle-root
-                        (and (true? cycle-root) (valid-target-id? node-id)) node-id
+                        (and (true? cycle-root) (wire/valid-target-id?  node-id)) node-id
                         (true? cycle-root) [:cycle path]
                         :else nil)
         cycle-stack (cond-> (vec (:cycle-stack ctx))
@@ -2311,7 +1310,7 @@
         eligible? (and wants-focus?
                        (not inactive?)
                        valid-order?
-                       (valid-target-id? node-id))
+                       (wire/valid-target-id?  node-id))
         focused? (and (some? node-id) (= node-id (:focus-id ctx)) (not inactive?))
         ;; Make keyboard-intercepted native controls non-tabbable via HTML5 `inert`
         emit-kbd-inert? (and kbd-intercepted? wants-focus?)
@@ -2320,14 +1319,14 @@
           eligible? (conj ["tabindex" "0"])
           (or emit-inert-boundary? emit-kbd-inert?) (conj ["inert" true])
           emit-inert-boundary? (conj ["aria-hidden" "true"])
-          (some? effective-scope) (conj ["data-dao-focus-scope" (encode-target-id effective-scope)])
+          (some? effective-scope) (conj ["data-dao-focus-scope" (wire/encode-target-id  effective-scope)])
           (and has-order? valid-order? (some? raw-order))
           (conj ["data-dao-focus-order" (str raw-order)])
           (some? cycle-root)
-          (conj ["data-dao-focus-cycle-root" (encode-target-id this-cycle-id)])
+          (conj ["data-dao-focus-cycle-root" (wire/encode-target-id  this-cycle-id)])
           trap? (conj ["data-dao-focus-trap" "true"])
           (true? (:focus/default? attrs)) (conj ["data-dao-focus-default" "true"])
-          (some? restore-id) (conj ["data-dao-focus-restore-id" (encode-target-id restore-id)])
+          (some? restore-id) (conj ["data-dao-focus-restore-id" (wire/encode-target-id  restore-id)])
           (and (set? consumes-keys) (seq consumes-keys))
           (conj ["data-dao-consumes-keys"
                  (str/join " " (sort (map name (filter keyword? consumes-keys))))])
@@ -2375,144 +1374,6 @@
      :wheel-intercepted? wheel-intercepted?
      :keyboard-intercepted? kbd-intercepted?
      :child-ctx child-ctx}))
-
-
-;; =============================================================================
-;; Virtualization Engine (Extent Index, Visible-Plus-Overscan, Anchor Stability)
-;; =============================================================================
-
-(defn- compute-virtual-window*
-  "Compute visible window [window-start .. window-end) with overscan using an
-   ALREADY-ADMITTED extent index (never calling `admit-extent-index`), a fixed
-   numeric extent, or a pure extent-estimator function. Clamps scroll offset
-   to [0, max-scroll] BEFORE selecting visible rows."
-  [item-count item-extent safe-index bad-index? viewport-offset viewport-height overscan]
-  (let [n (if (and (integer? item-count) (pos? item-count))
-            (min item-count 10000000)
-            0)
-        ov (if (and (integer? overscan) (>= overscan 0))
-             (min overscan 1000)
-             2)
-        valid-offset? (and (layout-number? viewport-offset) (>= (double viewport-offset) 0.0))
-        raw-offset (if valid-offset? (double viewport-offset) 0.0)
-        valid-vh? (and (layout-number? viewport-height) (>= (double viewport-height) 0.0))
-        vh (if valid-vh? (double viewport-height) 400.0)]
-    (cond
-      (zero? n)
-      {:indices [] :first-visible 0 :last-visible-excl 0
-       :top-spacer 0.0 :bottom-spacer 0.0 :total-extent 0.0
-       :clamped-offset 0.0
-       :extents-fn (constantly 0.0) :offset-fn (constantly 0.0)
-       :viewport-height vh
-       :invalid-extent-index? bad-index?}
-
-      ;; Admitted immutable balanced tree index: O(log N + V + overscan) window
-      ;; with O(1)-per-visited-node defensive guards (fallback on ::malformed)!
-      (some? safe-index)
-      (let [idx-n (min n (:count safe-index))
-            total (if (= idx-n (:count safe-index))
-                    (double (:total safe-index))
-                    (extent-index-offset* safe-index idx-n))
-            win-res
-            (when-not (= ::malformed total)
-              (let [max-scroll (max 0.0 (- total vh))
-                    offset (min max-scroll raw-offset)
-                    raw-first-vis (extent-index-find* safe-index offset)]
-                (when-not (= ::malformed raw-first-vis)
-                  (let [first-vis (min idx-n raw-first-vis)
-                        last-vis
-                        (if (pos? vh)
-                          (let [end-pos (+ offset vh)
-                                raw-end (extent-index-find* safe-index end-pos)]
-                            (if (= ::malformed raw-end)
-                              ::malformed
-                              (let [start-of-raw (extent-index-offset* safe-index raw-end)]
-                                (if (= ::malformed start-of-raw)
-                                  ::malformed
-                                  (if (and (< raw-end idx-n) (< start-of-raw end-pos))
-                                    (inc raw-end)
-                                    raw-end)))))
-                          first-vis)]
-                    (when-not (= ::malformed last-vis)
-                      (let [win-start (max 0 (- first-vis ov))
-                            win-end (min idx-n (+ last-vis ov))
-                            indices (if (< first-vis last-vis) (vec (range win-start win-end)) [])
-                            win-data (if (seq indices)
-                                       (extent-index-window* safe-index win-start win-end)
-                                       {:start-offset 0.0 :extents [] :end-offset 0.0})]
-                        (when-not (= ::malformed win-data)
-                          (let [{:keys [start-offset extents end-offset]} win-data
-                                top-sp (if (seq indices) start-offset 0.0)
-                                bot-sp (if (seq indices) (max 0.0 (- total end-offset)) total)]
-                            {:indices indices
-                             :first-visible first-vis
-                             :last-visible-excl last-vis
-                             :top-spacer top-sp
-                             :bottom-spacer bot-sp
-                             :total-extent total
-                             :clamped-offset offset
-                             :extents-fn (fn [i]
-                                           (let [rel (- i win-start)]
-                                             (if (and (<= 0 rel) (< rel (count extents)))
-                                               (nth extents rel)
-                                               (let [v (extent-index-get* safe-index i)]
-                                                 (if (number? v) v 32.0)))))
-                             :offset-fn #(extent-index-offset* safe-index %)
-                             :viewport-height vh
-                             :invalid-extent-index? false}))))))))]
-        (if (some? win-res)
-          win-res
-          (compute-virtual-window* item-count item-extent nil true raw-offset vh ov)))
-
-      ;; Fixed numeric extent: O(1)
-      (and (layout-number? item-extent) (pos? (double item-extent)))
-      (let [ext (double item-extent)
-            total (* ext n)
-            max-scroll (max 0.0 (- total vh))
-            offset (min max-scroll raw-offset)
-            first-vis (min n (max 0 (floor-long (/ offset ext))))
-            last-vis (if (pos? vh)
-                       (min n (max first-vis (ceil-long (/ (+ offset vh) ext))))
-                       first-vis)
-            win-start (max 0 (- first-vis ov))
-            win-end (min n (+ last-vis ov))
-            indices (if (< first-vis last-vis) (vec (range win-start win-end)) [])
-            top-sp (if (seq indices) (* ext (first indices)) 0.0)
-            bot-sp (if (seq indices) (* ext (- n (inc (peek indices)))) total)]
-        {:indices indices
-         :first-visible first-vis
-         :last-visible-excl last-vis
-         :top-spacer top-sp
-         :bottom-spacer bot-sp
-         :total-extent total
-         :clamped-offset offset
-         :extents-fn (constantly ext)
-         :offset-fn #(* ext %)
-         :viewport-height vh
-         :invalid-extent-index? bad-index?})
-
-      ;; Pure extent estimator function: build immutable O(log N) tree index once
-      (fn? item-extent)
-      (let [idx (build-extent-index n item-extent)]
-        (assoc (compute-virtual-window* n nil idx false raw-offset vh ov)
-               :invalid-extent-index? bad-index?))
-
-      :else
-      {:indices [] :first-visible 0 :last-visible-excl 0
-       :top-spacer 0.0 :bottom-spacer 0.0 :total-extent 0.0
-       :clamped-offset 0.0
-       :extents-fn (constantly 0.0) :offset-fn (constantly 0.0)
-       :viewport-height vh
-       :invalid-extent? true
-       :invalid-extent-index? bad-index?})))
-
-
-(defn- compute-virtual-window
-  [item-count item-extent extent-index viewport-offset viewport-height overscan]
-  (let [safe-index (when (some? extent-index) (admit-extent-index-warm extent-index))
-        bad-index? (and (some? extent-index) (nil? safe-index))]
-    (compute-virtual-window* item-count item-extent safe-index bad-index?
-                             viewport-offset viewport-height overscan)))
 
 
 ;; =============================================================================
@@ -2572,15 +1433,15 @@
   "Fixed Datastar expression boundary (Boundary 1) + reversible percent-encoded
    URL (Boundary 2). Requires a valid semantic `node-id`."
   [occurrence node-id action-id trigger-event keyboard-button?]
-  (when (valid-target-id? node-id)
-    (let [url (action-url occurrence node-id)
+  (when (wire/valid-target-id?  node-id)
+    (let [url (wire/action-url  occurrence node-id)
           on-attr (str "data-on:" (or trigger-event "click"))]
       (cond-> [[on-attr "@post(el.dataset.daoAction)"]
                ["data-dao-action" url]]
         keyboard-button?
         (conj ["data-on:keydown"
                "if (evt.key === 'Enter' || evt.key === ' ') { evt.preventDefault(); @post(el.dataset.daoAction); }"])
-        (some? action-id) (conj ["data-dao-action-id" (encode-target-id action-id)])))))
+        (some? action-id) (conj ["data-dao-action-id" (wire/encode-target-id  action-id)])))))
 
 
 (defn- resolve-widget-state
@@ -2603,7 +1464,7 @@
                                     explicit-node-id explicit-dom-id dom-id-prefix
                                     require-node-id?]}]
   (let [raw-node-id (if (some? explicit-node-id) explicit-node-id (:node-id attrs))
-        valid-nid? (valid-target-id? raw-node-id)
+        valid-nid? (wire/valid-target-id?  raw-node-id)
         node-id (when valid-nid? raw-node-id)
         missing-nid-diag (when (and require-node-id? (not valid-nid?))
                            {:severity :warning
@@ -2641,7 +1502,7 @@
                       (let [a (:alignment attrs)]
                         (cond
                           (keyword? a) (get stack-grid-alignments a)
-                          (and (vector? a) (= 2 (count a)) (every? finite-number? a))
+                          (and (vector? a) (= 2 (count a)) (every? numeric/finite-number? a))
                           {:class "dg-align-custom"
                            :styles [["align-self" "start"] ["justify-self" "start"]]}
                           :else nil)))
@@ -2652,7 +1513,7 @@
                           (:pointer-intercepted? focus-info) (conj ["pointer-events" "none"]))
         dom-id (or explicit-dom-id
                    (when valid-nid?
-                     (str (or dom-id-prefix "dao-node-") (encode-dom-key node-id))))
+                     (str (or dom-id-prefix "dao-node-") (wire/encode-dom-key  node-id))))
         reserved-prop-names (into #{}
                                   (keep (fn [[p _]]
                                           (cond (keyword? p) (name p)
@@ -2694,12 +1555,12 @@
                                     (not (:pointer-intercepted? focus-info))
                                     (set? (:a11y/actions attrs))
                                     (seq (:a11y/actions attrs)))
-                           [["data-dao-action" (action-url (:occurrence ctx) node-id)]])
+                           [["data-dao-action" (wire/action-url  (:occurrence ctx) node-id)]])
         base-pairs (cond-> []
                      dom-id (conj ["id" dom-id])
                      (seq classes) (conj ["class" (str/join " " classes)])
-                     valid-nid? (conj ["data-dao-node" (encode-target-id node-id)])
-                     (some? gui-id) (conj ["data-dao-gui-id" (encode-target-id gui-id)])
+                     valid-nid? (conj ["data-dao-node" (wire/encode-target-id  node-id)])
+                     (some? gui-id) (conj ["data-dao-gui-id" (wire/encode-target-id  gui-id)])
                      (= false (:managed? attrs)) (conj ["hidden" true])
                      (seq inline-css-parts) (conj ["style" (str/join "; " inline-css-parts)])
                      true (into a11y-attrs)
@@ -2756,7 +1617,7 @@
                  native-button? "button"
                  :else "div")
         url-res (when (contains? attrs :href)
-                  (sanitize-url (:href attrs) (:node-id attrs) path))
+                  (wire/sanitize-url  (:href attrs) (:node-id attrs) path))
         common (build-common-attrs cls attrs ctx path
                                    {:default-role (when (and on-tap? (= "div" el-tag)) :button)
                                     :inherent-focusable? (or on-tap? link?)
@@ -2837,7 +1698,7 @@
                                  ["z-index" z-idx]]
                           backdrop? (conj ["inset" "0px"]))
         extra (cond-> [["data-dao-precedence" (str prec)]]
-                (some? (:anchor attrs)) (conj ["data-dao-anchor" (encode-target-id (:anchor attrs))])
+                (some? (:anchor attrs)) (conj ["data-dao-anchor" (wire/encode-target-id  (:anchor attrs))])
                 (true? (:focus/trap? attrs)) (conj ["aria-modal" "true"]))
         prec-diag (when-not valid-prec?
                     {:severity :warning
@@ -2871,7 +1732,7 @@
                  (or (= :paragraph role) (:block? attrs)) "p"
                  :else "span")
         url-res (when (contains? attrs :href)
-                  (sanitize-url (:href attrs) (:node-id attrs) path))
+                  (wire/sanitize-url  (:href attrs) (:node-id attrs) path))
         common (build-common-attrs "dg-text" attrs ctx path
                                    {:inherent-focusable? (or link? on-tap?)
                                     :require-node-id? on-tap?})
@@ -2886,7 +1747,7 @@
                       (conj ["href" (:url url-res)])
                       (seq action-attrs) (into action-attrs))
         text-val (or (:value attrs) (:text attrs))
-        text-html (if (some? text-val) (escape-html text-val) "")
+        text-html (if (some? text-val) (wire/escape-html  text-val) "")
         kids (if (seq children)
                (render-children children (:child-ctx common) path)
                {:html "" :css-rules [] :signals {} :focus-entries [] :diagnostics []})
@@ -2908,7 +1769,7 @@
                  (= :heading role) (heading-tag attrs)
                  :else "p")
         url-res (when (contains? attrs :href)
-                  (sanitize-url (:href attrs) (:node-id attrs) path))
+                  (wire/sanitize-url  (:href attrs) (:node-id attrs) path))
         common (build-common-attrs "dg-rich-text" attrs ctx path
                                    {:inherent-focusable? link?})
         allow-ptr? (and (not (:disabled? common)) (not (:pointer-intercepted? common)))
@@ -2921,7 +1782,7 @@
         (map-indexed
           (fn [idx span]
             (if (map? span)
-              (let [span-text (escape-html (or (:text span) (:value span) ""))
+              (let [span-text (wire/escape-html  (or (:text span) (:value span) ""))
                     {:keys [css-parts diagnostics]}
                     (collect-box-and-style-decls
                       span {} theme (:node-id common) (conj path :spans idx) [] [])
@@ -2929,7 +1790,7 @@
                                  (seq css-parts) (conj ["style" (str/join "; " css-parts)]))]
                 {:html (html-el "span" span-attrs span-text)
                  :diagnostics diagnostics})
-              {:html (escape-html span) :diagnostics []}))
+              {:html (wire/escape-html  span) :diagnostics []}))
           spans)
         kids (if (seq children)
                (render-children children (:child-ctx common) path)
@@ -2954,18 +1815,18 @@
                     (string? src) src
                     (and (vector? src) (= :url (first src)) (string? (second src))) (second src)
                     :else src))
-        url-res (when (some? raw-src) (sanitize-url raw-src node-id path))
+        url-res (when (some? raw-src) (wire/sanitize-url  raw-src node-id path))
         alt-text (or (:alt attrs) (:a11y/label attrs) "")
         fit (or (:object-fit attrs) (:fit attrs))
         base-styles (cond-> []
                       (some? fit) (conj ["object-fit" fit]))
-        iw (or (:intrinsic-width attrs) (when (layout-number? (:width attrs)) (:width attrs)))
-        ih (or (:intrinsic-height attrs) (when (layout-number? (:height attrs)) (:height attrs)))
+        iw (or (:intrinsic-width attrs) (when (numeric/layout-number?  (:width attrs)) (:width attrs)))
+        ih (or (:intrinsic-height attrs) (when (numeric/layout-number?  (:height attrs)) (:height attrs)))
         extra (cond-> []
                 (and url-res (:ok? url-res)) (conj ["src" (:url url-res)])
                 true (conj ["alt" (str alt-text)])
-                (and (layout-number? iw) (>= (double iw) 0.0)) (conj ["width" (format-number iw)])
-                (and (layout-number? ih) (>= (double ih) 0.0)) (conj ["height" (format-number ih)]))
+                (and (numeric/layout-number?  iw) (>= (double iw) 0.0)) (conj ["width" (numeric/format-number  iw)])
+                (and (numeric/layout-number?  ih) (>= (double ih) 0.0)) (conj ["height" (numeric/format-number  ih)]))
         common (build-common-attrs "dg-image" attrs ctx path
                                    {:base-styles base-styles
                                     :extra-attrs extra})
@@ -2983,7 +1844,7 @@
   (let [disabled? (node-disabled? attrs ctx)
         link? (or (contains? attrs :href) (= :link (:a11y/role attrs)))
         url-res (when (contains? attrs :href)
-                  (sanitize-url (:href attrs) (:node-id attrs) path))
+                  (wire/sanitize-url  (:href attrs) (:node-id attrs) path))
         wants-dispatch? (or (not link?) (some? (:on-tap attrs)) (some? (:action/id attrs)))
         common (build-common-attrs (if link? "dg-link" "dg-button") attrs ctx path
                                    {:inherent-focusable? true
@@ -2997,7 +1858,7 @@
                       (and (not link?) disabled?) (conj ["disabled" true])
                       (and link? allow-ptr? url-res (:ok? url-res)) (conj ["href" (:url url-res)])
                       (seq action-attrs) (into action-attrs))
-        label-html (if (string? (:label attrs)) (escape-html (:label attrs)) "")
+        label-html (if (string? (:label attrs)) (wire/escape-html  (:label attrs)) "")
         kids (if (seq children)
                (render-children children (:child-ctx common) path)
                {:html "" :css-rules [] :signals {} :focus-entries [] :diagnostics []})
@@ -3024,7 +1885,7 @@
         checkbox-variant? (or (= :checkbox (:variant attrs))
                               (= :checkbox (:control attrs)))
         signals (if (some? gui-id)
-                  {(encode-target-id gui-id) checked?}
+                  {(wire/encode-target-id  gui-id) checked?}
                   {})]
     (if checkbox-variant?
       (let [common (build-common-attrs "dg-toggle-input" attrs ctx path
@@ -3045,7 +1906,7 @@
                    {:html "" :css-rules [] :signals {} :focus-entries [] :diagnostics []})
             input-html (html-el "input" final-attrs)
             label-span (when (string? label-text)
-                         (html-el "span" [] (escape-html label-text)))]
+                         (html-el "span" [] (wire/escape-html  label-text)))]
         {:html (html-el "label" [["class" "dg-toggle"]] (str input-html label-span (:html kids)))
          :css-rules (into (:css-rules common) (:css-rules kids))
          :signals (merge-signals signals (:signals kids))
@@ -3064,7 +1925,7 @@
                                      ["aria-checked" (if checked? "true" "false")])
                           disabled? (conj ["disabled" true])
                           (seq action-attrs) (into action-attrs))
-            label-html (if (string? (:label attrs)) (escape-html (:label attrs)) "")
+            label-html (if (string? (:label attrs)) (wire/escape-html  (:label attrs)) "")
             kids (if (seq children)
                    (render-children children (:child-ctx common) path)
                    {:html "" :css-rules [] :signals {} :focus-entries [] :diagnostics []})]
@@ -3078,7 +1939,7 @@
 (defn- safe-signal-key
   "Deterministic alphanumeric signal key safe for `data-bind:<key>`."
   [id]
-  (str "daoVal_" (str/replace (encode-dom-key id) "-" "_2D")))
+  (str "daoVal_" (str/replace (wire/encode-dom-key  id) "-" "_2D")))
 
 
 (defn- render-text-editor
@@ -3108,15 +1969,15 @@
         sig-key (when (some? gui-id) (safe-signal-key gui-id))
         ;; Distinct, typed observation bindings using fixed static Datastar expressions
         obs-attrs (when can-observe?
-                    (cond-> [["data-dao-action" (action-url occ nid)]
+                    (cond-> [["data-dao-action" (wire/action-url  occ nid)]
                              ["data-dao-ime" "true"]
-                             ["data-dao-obs-focus" (action-url occ nid :focus)]
-                             ["data-dao-obs-blur" (action-url occ nid :blur)]
-                             ["data-dao-obs-input" (action-url occ nid :text-input)]
-                             ["data-dao-obs-change" (action-url occ nid :text-commit)]
-                             ["data-dao-obs-comp-start" (action-url occ nid :ime-start)]
-                             ["data-dao-obs-comp-update" (action-url occ nid :ime-preedit)]
-                             ["data-dao-obs-comp-end" (action-url occ nid :ime-end)]
+                             ["data-dao-obs-focus" (wire/action-url  occ nid :focus)]
+                             ["data-dao-obs-blur" (wire/action-url  occ nid :blur)]
+                             ["data-dao-obs-input" (wire/action-url  occ nid :text-input)]
+                             ["data-dao-obs-change" (wire/action-url  occ nid :text-commit)]
+                             ["data-dao-obs-comp-start" (wire/action-url  occ nid :ime-start)]
+                             ["data-dao-obs-comp-update" (wire/action-url  occ nid :ime-preedit)]
+                             ["data-dao-obs-comp-end" (wire/action-url  occ nid :ime-end)]
                              ["data-on:focus" "@post(el.dataset.daoObsFocus)"]
                              ["data-on:blur" "@post(el.dataset.daoObsBlur)"]
                              ["data-on:input" "@post(el.dataset.daoObsInput)"]
@@ -3129,7 +1990,7 @@
         final-attrs (cond-> (:attrs common)
                       (not textarea?) (conj ["type" input-type]
                                             ["value" value])
-                      (some? gui-id) (conj ["name" (encode-target-id gui-id)])
+                      (some? gui-id) (conj ["name" (wire/encode-target-id  gui-id)])
                       (string? (:placeholder attrs)) (conj ["placeholder" (:placeholder attrs)])
                       (string? (:autocomplete attrs)) (conj ["autocomplete" (:autocomplete attrs)])
                       (and textarea? (integer? (:rows attrs)) (pos? (:rows attrs)))
@@ -3139,10 +2000,10 @@
                       (seq obs-attrs) (into obs-attrs)
                       (string? preedit) (conj ["data-dao-preedit" preedit]))
         signals (cond-> {}
-                  (some? gui-id) (assoc (encode-target-id gui-id) value)
+                  (some? gui-id) (assoc (wire/encode-target-id  gui-id) value)
                   sig-key (assoc sig-key value))]
     {:html (if textarea?
-             (html-el "textarea" final-attrs (escape-html value))
+             (html-el "textarea" final-attrs (wire/escape-html  value))
              (html-el "input" final-attrs))
      :css-rules (:css-rules common)
      :signals signals
@@ -3169,7 +2030,7 @@
                           ["hidden" "auto"])
         wstate (resolve-widget-state attrs ctx)
         offset (or (:scroll-offset wstate) (:offset wstate) (:offset attrs) [0 0])
-        [ox oy] (if (and (vector? offset) (= 2 (count offset)) (every? layout-number? offset))
+        [ox oy] (if (and (vector? offset) (= 2 (count offset)) (every? numeric/layout-number? offset))
                   offset
                   [0 0])
         can-scroll (:scroll/can-scroll attrs)
@@ -3182,13 +2043,13 @@
                       (not (:disabled? common))
                       (not (:wheel-intercepted? common)))
         obs-attrs (cond-> [["data-dao-scroll-axis" (name axis)]
-                           ["data-dao-scroll-offset" (str (format-number ox) "," (format-number oy))]]
+                           ["data-dao-scroll-offset" (str (numeric/format-number  ox) "," (numeric/format-number  oy))]]
                     (and (set? can-scroll) (seq can-scroll))
                     (conj ["data-dao-can-scroll"
                            (str/join " " (sort (map name (filter keyword? can-scroll))))])
                     can-obs?
-                    (into [["data-dao-obs-scroll" (action-url occ nid :scroll)]
-                           ["data-dao-obs-wheel" (action-url occ nid :wheel)]
+                    (into [["data-dao-obs-scroll" (wire/action-url  occ nid :scroll)]
+                           ["data-dao-obs-wheel" (wire/action-url  occ nid :wheel)]
                            ["data-on:scroll" "@post(el.dataset.daoObsScroll)"]
                            ["data-on:wheel" "@post(el.dataset.daoObsWheel)"]]))
         final-attrs (into (:attrs common) obs-attrs)
@@ -3221,11 +2082,11 @@
         index-identity? (or (= :index (:row/identity container-attrs))
                             (true? (:index-is-identity? container-attrs)))]
     (cond
-      (valid-target-id? explicit-id)
+      (wire/valid-target-id?  explicit-id)
       {:row-id explicit-id :stable? true :wrapper-key explicit-id :diagnostic nil}
 
       index-identity?
-      (if (valid-target-id? (:node-id container-attrs))
+      (if (wire/valid-target-id?  (:node-id container-attrs))
         (let [rid [:row-index (:node-id container-attrs) index]]
           {:row-id rid :stable? true :wrapper-key rid :diagnostic nil})
         {:row-id nil
@@ -3269,16 +2130,16 @@
   (let [[tag raw-attrs children] (if (and (vector? item) (keyword? (first item)))
                                    (normalize-hiccup item)
                                    [:gui/table-row {} [item]])
-        row-target (when stable? (or (when (valid-target-id? (:node-id raw-attrs))
+        row-target (when stable? (or (when (wire/valid-target-id?  (:node-id raw-attrs))
                                        (:node-id raw-attrs))
                                      row-id))
-        wrapper-dom-id (when (some? wrapper-key) (str "dao-row-" (encode-dom-key wrapper-key)))
+        wrapper-dom-id (when (some? wrapper-key) (str "dao-row-" (wire/encode-dom-key  wrapper-key)))
         row-attrs (cond-> (if stable?
                             (assoc raw-attrs :node-id row-target)
                             (dissoc raw-attrs :node-id :on-tap :action/id))
                     selected? (update :a11y/states (fnil conj #{}) :selected))
-        measured? (and (layout-number? (:height raw-attrs)) (pos? (double (:height raw-attrs))))
-        base-styles (when (and (not measured?) (layout-number? est-height) (pos? (double est-height)))
+        measured? (and (numeric/layout-number?  (:height raw-attrs)) (pos? (double (:height raw-attrs))))
+        base-styles (when (and (not measured?) (numeric/layout-number?  est-height) (pos? (double est-height)))
                       [["height" est-height]])
         on-tap? (and stable? (or (some? (:on-tap row-attrs)) (some? (:action/id row-attrs))))
         disabled? (node-disabled? row-attrs ctx)
@@ -3296,7 +2157,7 @@
                                                  "click" true))
         extra (cond-> [["data-dao-row-index" (str row-index)]
                        ["aria-rowindex" (str (inc row-index))]]
-                stable? (conj ["data-dao-row-id" (encode-target-id row-id)])
+                stable? (conj ["data-dao-row-id" (wire/encode-target-id  row-id)])
                 (seq action-attrs) (into action-attrs))
         final-attrs (into (:attrs common) extra)
         cell-results
@@ -3324,9 +2185,9 @@
   [item row-id wrapper-key stable? row-index est-height selected? ctx path]
   (let [vec-with-attrs? (and (vector? item) (map? (second item)))
         item-attrs (if vec-with-attrs? (second item) {})
-        inner-owns-node-id? (and vec-with-attrs? (valid-target-id? (:node-id item-attrs)))
-        measured? (and (layout-number? (:height item-attrs)) (pos? (double (:height item-attrs))))
-        base-styles (when (and (not measured?) (layout-number? est-height) (pos? (double est-height)))
+        inner-owns-node-id? (and vec-with-attrs? (wire/valid-target-id?  (:node-id item-attrs)))
+        measured? (and (numeric/layout-number?  (:height item-attrs)) (pos? (double (:height item-attrs))))
+        base-styles (when (and (not measured?) (numeric/layout-number?  est-height) (pos? (double est-height)))
                       [["height" est-height]])
         li-attrs (if (not stable?)
                    {}
@@ -3343,7 +2204,7 @@
                      (not inner-owns-node-id?)
                      (or (some? (:on-tap li-attrs)) (some? (:action/id li-attrs))))
         disabled? (node-disabled? li-attrs ctx)
-        wrapper-dom-id (when (some? wrapper-key) (str "dao-row-" (encode-dom-key wrapper-key)))
+        wrapper-dom-id (when (some? wrapper-key) (str "dao-row-" (wire/encode-dom-key  wrapper-key)))
         common (build-common-attrs "dg-list-item" li-attrs ctx path
                                    {:explicit-node-id (when (and stable? (not inner-owns-node-id?))
                                                         row-id)
@@ -3356,7 +2217,7 @@
                                                  "click" true))
         extra (cond-> [["data-dao-row-index" (str row-index)]]
                 wrapper-dom-id (conj ["id" wrapper-dom-id])
-                stable? (conj ["data-dao-row-id" (encode-target-id row-id)])
+                stable? (conj ["data-dao-row-id" (wire/encode-target-id  row-id)])
                 (seq action-attrs) (into action-attrs))
         final-attrs (into (:attrs common) extra)
         effective-item (cond
@@ -3414,27 +2275,27 @@
                                (get-in ctx [:extent-indices gid]))
                              (when-let [nid (:node-id attrs)]
                                (get-in ctx [:extent-indices nid])))
-            viewport-height (or (when (layout-number? (:viewport-height attrs)) (:viewport-height attrs))
-                                (when (layout-number? (:height attrs)) (:height attrs))
-                                (when (layout-number? (:max-height attrs)) (:max-height attrs))
-                                (when (layout-number? (second (:viewport-size ctx)))
+            viewport-height (or (when (numeric/layout-number?  (:viewport-height attrs)) (:viewport-height attrs))
+                                (when (numeric/layout-number?  (:height attrs)) (:height attrs))
+                                (when (numeric/layout-number?  (:max-height attrs)) (:max-height attrs))
+                                (when (numeric/layout-number?  (second (:viewport-size ctx)))
                                   (second (:viewport-size ctx)))
                                 400)
             ;; Optional [stable-row-id intra-row-offset] anchor reconstruction
             scroll-anchor (or (:scroll-anchor wstate) (:scroll-anchor attrs))
             [anchor-in-id anchor-in-intra] (when (and (vector? scroll-anchor)
                                                       (= 2 (count scroll-anchor))
-                                                      (layout-number? (second scroll-anchor)))
+                                                      (numeric/layout-number?  (second scroll-anchor)))
                                              scroll-anchor)
             base-offset (or (:viewport-offset wstate)
                             (when-let [so (:scroll-offset wstate)]
-                              (when (and (vector? so) (layout-number? (second so))) (second so)))
+                              (when (and (vector? so) (numeric/layout-number?  (second so))) (second so)))
                             (:viewport-offset attrs)
                             0)
             ;; Build container common attrs FIRST so virtualized rows inherit
             ;; focus scope, trap state, visibility, interception, and theme!
             base-styles (cond-> [["overflow-y" "auto"]]
-                          (and (layout-number? viewport-height) (pos? (double viewport-height)))
+                          (and (numeric/layout-number?  viewport-height) (pos? (double viewport-height)))
                           (conj ["height" viewport-height]
                                 ["max-height" viewport-height]))
             common (build-common-attrs (if table? "dg-table dg-virtual" "dg-list dg-virtual")
@@ -3443,23 +2304,23 @@
             row-ctx (:child-ctx common)
             ;; Admit the extent index ONCE before computing either window,
             ;; and reuse that admitted index if an anchor adjusts the offset!
-            admitted-index (when (some? extent-index) (admit-extent-index-warm extent-index))
+            admitted-index (when (some? extent-index) (viewport/admit-extent-index-warm  extent-index))
             bad-index? (and (some? extent-index) (nil? admitted-index))
             ;; If a pure estimator function is used with no supplied index, build once too
             effective-index (or admitted-index
                                 (when (and (fn? item-extent)
                                            (integer? item-count)
                                            (pos? item-count))
-                                  (build-extent-index item-count item-extent)))
-            pre-win (compute-virtual-window* item-count item-extent effective-index bad-index?
-                                             base-offset viewport-height (:overscan attrs 2))
+                                  (viewport/build-extent-index  item-count item-extent)))
+            pre-win (viewport/compute-virtual-window* item-count item-extent effective-index bad-index?
+                                                      base-offset viewport-height (:overscan attrs 2))
             anchor-idx (find-anchor-row-index attrs item-count anchor-in-id)
             raw-anchor-off (when (and (some? anchor-idx) (some? anchor-in-intra))
                              ((:offset-fn pre-win) anchor-idx))
-            anchor-malformed? (= ::malformed raw-anchor-off)
+            anchor-malformed? (= :yang.html/malformed raw-anchor-off)
             pre-win-safe (if anchor-malformed?
-                           (compute-virtual-window* item-count item-extent nil true
-                                                    base-offset viewport-height (:overscan attrs 2))
+                           (viewport/compute-virtual-window* item-count item-extent nil true
+                                                             base-offset viewport-height (:overscan attrs 2))
                            pre-win)
             effective-index-safe (when-not (or anchor-malformed? (:invalid-extent-index? pre-win-safe))
                                    effective-index)
@@ -3473,8 +2334,8 @@
                                            (double anchor-in-intra)))
                                (:clamped-offset pre-win-safe))
             win (if (and (some? anchor-idx) (not= effective-offset (:clamped-offset pre-win-safe)))
-                  (compute-virtual-window* item-count item-extent effective-index-safe bad-index-safe?
-                                           effective-offset viewport-height (:overscan attrs 2))
+                  (viewport/compute-virtual-window* item-count item-extent effective-index-safe bad-index-safe?
+                                                    effective-offset viewport-height (:overscan attrs 2))
                   pre-win-safe)
             window-offset (:clamped-offset win)
             indices (:indices win)
@@ -3524,23 +2385,23 @@
                           (not (:wheel-intercepted? common)))
             extra (cond-> [["data-dao-virtual" "true"]
                            ["data-dao-item-count" (str item-count)]
-                           ["data-dao-total-extent" (format-number adjusted-total)]
-                           ["data-dao-viewport-offset" (format-number clamped-offset)]
-                           ["data-dao-scroll-offset" (format-number clamped-offset)]]
+                           ["data-dao-total-extent" (numeric/format-number  adjusted-total)]
+                           ["data-dao-viewport-offset" (numeric/format-number  clamped-offset)]
+                           ["data-dao-scroll-offset" (numeric/format-number  clamped-offset)]]
                     (some? anchor-row-id)
-                    (conj ["data-dao-anchor-row" (encode-target-id anchor-row-id)]
-                          ["data-dao-scroll-anchor" (encode-json [(encode-target-id anchor-row-id) anchor-intra])])
+                    (conj ["data-dao-anchor-row" (wire/encode-target-id  anchor-row-id)]
+                          ["data-dao-scroll-anchor" (wire/encode-json  [(wire/encode-target-id  anchor-row-id) anchor-intra])])
                     (seq indices) (conj ["data-dao-window-start" (str (first indices))]
                                         ["data-dao-window-end" (str (peek indices))])
                     can-obs?
-                    (into [["data-dao-obs-scroll" (action-url occ nid :scroll)]
-                           ["data-dao-obs-wheel" (action-url occ nid :wheel)]
+                    (into [["data-dao-obs-scroll" (wire/action-url  occ nid :scroll)]
+                           ["data-dao-obs-wheel" (wire/action-url  occ nid :wheel)]
                            ["data-on:scroll" "@post(el.dataset.daoObsScroll)"]
                            ["data-on:wheel" "@post(el.dataset.daoObsWheel)"]]))
             final-attrs (into (:attrs common) extra)
             rows-merged (merge-child-results rendered-rows)
-            scroll-key (or (when-let [gid (:gui/id attrs)] (encode-target-id gid))
-                           (when (:valid-node-id? common) (encode-target-id (:node-id common))))
+            scroll-key (or (when-let [gid (:gui/id attrs)] (wire/encode-target-id  gid))
+                           (when (:valid-node-id? common) (wire/encode-target-id  (:node-id common))))
             correction-signal (when scroll-key
                                 {"daoScrollCorrections"
                                  {scroll-key
@@ -3548,7 +2409,7 @@
                                            :totalExtent adjusted-total
                                            :viewportHeight (:viewport-height win)}
                                     (some? anchor-row-id)
-                                    (assoc :anchorRow (encode-target-id anchor-row-id)
+                                    (assoc :anchorRow (wire/encode-target-id  anchor-row-id)
                                            :intraOffset anchor-intra))}})
             merged-signals (merge-signals (:signals rows-merged) correction-signal)
             diags (cond-> (into (:diagnostics common) (:diagnostics rows-merged))
@@ -3576,18 +2437,18 @@
                                                                         (when (keyword? (:id col)) (name (:id col)))
                                                                         "col")
                                                                     (str col))]
-                                                          (html-el "th" [["scope" "col"]] (escape-html lbl))))
+                                                          (html-el "th" [["scope" "col"]] (wire/escape-html  lbl))))
                                                       columns)))))
                 top-row (when (pos? top-spacer)
                           (html-el "tr" [["class" "dg-virtual-spacer dg-virtual-spacer-top"]
                                          ["aria-hidden" "true"]]
                                    (html-el "td" [["colspan" (str col-count)]
-                                                  ["style" (str "height: " (format-number top-spacer) "px; padding: 0px; border-style: none")]])))
+                                                  ["style" (str "height: " (numeric/format-number  top-spacer) "px; padding: 0px; border-style: none")]])))
                 bot-row (when (pos? bottom-spacer)
                           (html-el "tr" [["class" "dg-virtual-spacer dg-virtual-spacer-bottom"]
                                          ["aria-hidden" "true"]]
                                    (html-el "td" [["colspan" (str col-count)]
-                                                  ["style" (str "height: " (format-number bottom-spacer) "px; padding: 0px; border-style: none")]])))
+                                                  ["style" (str "height: " (numeric/format-number  bottom-spacer) "px; padding: 0px; border-style: none")]])))
                 tbody (html-el "tbody" [] (str top-row (:html rows-merged) bot-row))]
             {:html (html-el "table" final-attrs (str thead tbody))
              :css-rules (into (:css-rules common) (:css-rules rows-merged))
@@ -3598,11 +2459,11 @@
                 top-li (when (pos? top-spacer)
                          (html-el "li" [["class" "dg-virtual-spacer dg-virtual-spacer-top"]
                                         ["aria-hidden" "true"]
-                                        ["style" (str "height: " (format-number top-spacer) "px")]]))
+                                        ["style" (str "height: " (numeric/format-number  top-spacer) "px")]]))
                 bot-li (when (pos? bottom-spacer)
                          (html-el "li" [["class" "dg-virtual-spacer dg-virtual-spacer-bottom"]
                                         ["aria-hidden" "true"]
-                                        ["style" (str "height: " (format-number bottom-spacer) "px")]]))]
+                                        ["style" (str "height: " (numeric/format-number  bottom-spacer) "px")]]))]
             {:html (html-el list-tag final-attrs (str top-li (:html rows-merged) bot-li))
              :css-rules (into (:css-rules common) (:css-rules rows-merged))
              :signals merged-signals
@@ -3621,7 +2482,7 @@
                                                                         (when (keyword? (:id col)) (name (:id col)))
                                                                         "col")
                                                                     (str col))]
-                                                          (html-el "th" [["scope" "col"]] (escape-html lbl))))
+                                                          (html-el "th" [["scope" "col"]] (wire/escape-html  lbl))))
                                                       columns)))))
                 row-items (or (seq children) (:rows attrs) [])
                 rendered-rows (map-indexed
@@ -3670,7 +2531,7 @@
       (render-node (:fallback attrs) ctx (conj path :fallback))
 
       (string? (:poster attrs))
-      (let [url-res (sanitize-url (:poster attrs) node-id (conj path :poster))]
+      (let [url-res (wire/sanitize-url  (:poster attrs) node-id (conj path :poster))]
         (if (:ok? url-res)
           {:html (html-el "img" [["class" "dg-slot-poster"]
                                  ["src" (:url url-res)]
@@ -3680,7 +2541,7 @@
            :focus-entries []
            :diagnostics []}
           {:html (html-el "span" [["class" "dg-slot-fallback"]]
-                          (escape-html (or (:summary attrs) (:a11y/label attrs) "")))
+                          (wire/escape-html  (or (:summary attrs) (:a11y/label attrs) "")))
            :css-rules []
            :signals {}
            :focus-entries []
@@ -3688,7 +2549,7 @@
 
       (or (string? (:summary attrs)) (string? (:a11y/label attrs)))
       {:html (html-el "span" [["class" "dg-slot-fallback"]]
-                      (escape-html (or (:summary attrs) (:a11y/label attrs))))
+                      (wire/escape-html  (or (:summary attrs) (:a11y/label attrs))))
        :css-rules []
        :signals {}
        :focus-entries []
@@ -3702,12 +2563,12 @@
   "Resolve explicit semantic slot identity without reusing bare tag names."
   [attrs path]
   (let [explicit (or (:node-id attrs) (:foreign/id attrs) (:target/id attrs))]
-    (if (valid-target-id? explicit)
+    (if (wire/valid-target-id?  explicit)
       {:slot-target explicit
-       :slot-dom-id (str "dao-slot-" (encode-dom-key explicit))
+       :slot-dom-id (str "dao-slot-" (wire/encode-dom-key  explicit))
        :diagnostic nil}
       {:slot-target [:slot path]
-       :slot-dom-id (str "dao-slot-" (encode-dom-key [:slot path]))
+       :slot-dom-id (str "dao-slot-" (wire/encode-dom-key  [:slot path]))
        :diagnostic {:severity :warning
                     :code :yang.html/missing-node-id
                     :path path}})))
@@ -3718,7 +2579,7 @@
   (let [{:keys [slot-target slot-dom-id diagnostic]} (resolve-slot-identity attrs path)
         common (build-common-attrs "dg-gpu-slot" attrs ctx path {})
         slot-attrs (into [["id" slot-dom-id]
-                          ["data-dao-slot" (encode-target-id slot-target)]
+                          ["data-dao-slot" (wire/encode-target-id  slot-target)]
                           ["data-dao-slot-kind" (name tag)]
                           ["data-ignore-morph" true]]
                          (remove #(= "id" (first %)) (:attrs common)))
@@ -3744,9 +2605,9 @@
                  (validate-color (theme-token theme :palette (:fill shape))))
           stroke (when (some? (:stroke shape))
                    (validate-color (theme-token theme :palette (:stroke shape))))
-          sw (when (and (layout-number? (:stroke-width shape))
+          sw (when (and (numeric/layout-number?  (:stroke-width shape))
                         (>= (double (:stroke-width shape)) 0.0))
-               (format-number (:stroke-width shape)))
+               (numeric/format-number  (:stroke-width shape)))
           common (cond-> []
                    fill (conj ["fill" fill])
                    stroke (conj ["stroke" stroke])
@@ -3754,34 +2615,34 @@
       (case (:shape shape)
         :rect
         (let [x (:x shape 0) y (:y shape 0) w (:width shape 0) h (:height shape 0)]
-          (when (every? layout-number? [x y w h])
-            (html-el "rect" (into [["x" (format-number x)]
-                                   ["y" (format-number y)]
-                                   ["width" (format-number w)]
-                                   ["height" (format-number h)]]
+          (when (every? numeric/layout-number? [x y w h])
+            (html-el "rect" (into [["x" (numeric/format-number  x)]
+                                   ["y" (numeric/format-number  y)]
+                                   ["width" (numeric/format-number  w)]
+                                   ["height" (numeric/format-number  h)]]
                                   common))))
         :circle
         (let [cx (:cx shape 0) cy (:cy shape 0) r (:r shape 0)]
-          (when (every? layout-number? [cx cy r])
-            (html-el "circle" (into [["cx" (format-number cx)]
-                                     ["cy" (format-number cy)]
-                                     ["r" (format-number r)]]
+          (when (every? numeric/layout-number? [cx cy r])
+            (html-el "circle" (into [["cx" (numeric/format-number  cx)]
+                                     ["cy" (numeric/format-number  cy)]
+                                     ["r" (numeric/format-number  r)]]
                                     common))))
         :line
         (let [x1 (:x1 shape 0) y1 (:y1 shape 0) x2 (:x2 shape 0) y2 (:y2 shape 0)]
-          (when (every? layout-number? [x1 y1 x2 y2])
-            (html-el "line" (into [["x1" (format-number x1)]
-                                   ["y1" (format-number y1)]
-                                   ["x2" (format-number x2)]
-                                   ["y2" (format-number y2)]]
+          (when (every? numeric/layout-number? [x1 y1 x2 y2])
+            (html-el "line" (into [["x1" (numeric/format-number  x1)]
+                                   ["y1" (numeric/format-number  y1)]
+                                   ["x2" (numeric/format-number  x2)]
+                                   ["y2" (numeric/format-number  y2)]]
                                   common))))
         :text
         (let [x (:x shape 0) y (:y shape 0)]
-          (when (every? layout-number? [x y])
-            (html-el "text" (into [["x" (format-number x)]
-                                   ["y" (format-number y)]]
+          (when (every? numeric/layout-number? [x y])
+            (html-el "text" (into [["x" (numeric/format-number  x)]
+                                   ["y" (numeric/format-number  y)]]
                                   common)
-                     (escape-html (or (:text shape) "")))))
+                     (wire/escape-html  (or (:text shape) "")))))
         nil))))
 
 
@@ -3843,9 +2704,9 @@
 
       :canvas
       (if (and (or (not (contains? merged :width))
-                   (and (layout-number? (:width merged)) (>= (double (:width merged)) 0.0)))
+                   (and (numeric/layout-number?  (:width merged)) (>= (double (:width merged)) 0.0)))
                (or (not (contains? merged :height))
-                   (and (layout-number? (:height merged)) (>= (double (:height merged)) 0.0))))
+                   (and (numeric/layout-number?  (:height merged)) (>= (double (:height merged)) 0.0))))
         {:mode :canvas :invalid? false :merged merged}
         {:mode :fallback :invalid? true :merged attrs})
 
@@ -3884,7 +2745,7 @@
       (if (= :gui/surface tag)
         (let [sub-kind (or (:surface/kind sub-attrs) (:surface/contributor sub-attrs))
               sub-target (or (:node-id sub-attrs) (:foreign/id sub-attrs) (:target/id sub-attrs))
-              valid-sub-target? (valid-target-id? sub-target)
+              valid-sub-target? (wire/valid-target-id?  sub-target)
               sub-mounted? (and valid-sub-target?
                                 (slot-mounted? sub-attrs sub-target ctx))]
           (if sub-mounted?
@@ -3954,7 +2815,7 @@
   [attrs children ctx path]
   (let [{:keys [slot-target slot-dom-id diagnostic]} (resolve-slot-identity attrs path)
         explicit-node-id (or (:node-id attrs) (:foreign/id attrs) (:target/id attrs))
-        has-explicit-id? (valid-target-id? explicit-node-id)
+        has-explicit-id? (wire/valid-target-id?  explicit-node-id)
         kind (or (:surface/kind attrs) (:surface/contributor attrs))
         active-contribs (or (::active-surface-contributors ctx) #{})
         active-mounts (or (::active-mounted-slots ctx) #{})
@@ -4033,7 +2894,7 @@
       :hiccup
       (let [common (build-common-attrs "dg-surface dg-surface-declarative" attrs ctx path
                                        {:extra-attrs [["data-dao-surface-kind"
-                                                       (or (encode-target-id kind) "e:custom")]]})
+                                                       (or (wire/encode-target-id  kind) "e:custom")]]})
             nested-ctx (assoc (:child-ctx common)
                               ::active-surface-contributors next-active-contribs
                               ::active-mounted-slots active-mounts
@@ -4046,11 +2907,11 @@
          :diagnostics (vec (concat base-diags (:diagnostics common) (:diagnostics inner)))})
 
       :canvas
-      (let [w (when (and (layout-number? (:width merged-attrs)) (>= (double (:width merged-attrs)) 0.0))
-                (format-number (:width merged-attrs)))
-            h (when (and (layout-number? (:height merged-attrs)) (>= (double (:height merged-attrs)) 0.0))
-                (format-number (:height merged-attrs)))
-            extra (cond-> [["data-dao-surface-kind" (or (encode-target-id kind) "k:canvas")]]
+      (let [w (when (and (numeric/layout-number?  (:width merged-attrs)) (>= (double (:width merged-attrs)) 0.0))
+                (numeric/format-number  (:width merged-attrs)))
+            h (when (and (numeric/layout-number?  (:height merged-attrs)) (>= (double (:height merged-attrs)) 0.0))
+                (numeric/format-number  (:height merged-attrs)))
+            extra (cond-> [["data-dao-surface-kind" (or (wire/encode-target-id  kind) "k:canvas")]]
                     w (conj ["width" w])
                     h (conj ["height" h]))
             common (build-common-attrs "dg-surface dg-surface-canvas" merged-attrs ctx path
@@ -4068,13 +2929,13 @@
          :diagnostics (vec (concat base-diags (:diagnostics common) (:diagnostics fallback)))})
 
       :svg
-      (let [w (if (and (layout-number? (:width merged-attrs)) (pos? (double (:width merged-attrs))))
+      (let [w (if (and (numeric/layout-number?  (:width merged-attrs)) (pos? (double (:width merged-attrs))))
                 (:width merged-attrs) 300)
-            h (if (and (layout-number? (:height merged-attrs)) (pos? (double (:height merged-attrs))))
+            h (if (and (numeric/layout-number?  (:height merged-attrs)) (pos? (double (:height merged-attrs))))
                 (:height merged-attrs) 150)
-            vb (str "0 0 " (format-number w) " " (format-number h))
+            vb (str "0 0 " (numeric/format-number  w) " " (numeric/format-number  h))
             extra [["viewBox" vb]
-                   ["data-dao-surface-kind" (or (encode-target-id kind) "k:svg")]]
+                   ["data-dao-surface-kind" (or (wire/encode-target-id  kind) "k:svg")]]
             common (build-common-attrs "dg-surface dg-surface-svg" merged-attrs ctx path
                                        {:default-role :img
                                         :extra-attrs extra})
@@ -4082,7 +2943,7 @@
             shapes (if (sequential? (:svg/shapes merged-attrs)) (:svg/shapes merged-attrs) [])
             shapes-html (apply str (keep #(render-svg-shape % theme) shapes))
             title-html (when (string? (:a11y/label merged-attrs))
-                         (html-el "title" [] (escape-html (:a11y/label merged-attrs))))]
+                         (html-el "title" [] (wire/escape-html  (:a11y/label merged-attrs))))]
         {:html (html-el "svg" (:attrs common) (str title-html shapes-html))
          :css-rules (:css-rules common)
          :signals {}
@@ -4094,20 +2955,20 @@
             rows (if (sequential? (:rows merged-attrs)) (:rows merged-attrs) [])
             common (build-common-attrs "dg-surface dg-surface-table" merged-attrs ctx path
                                        {:extra-attrs [["data-dao-surface-kind"
-                                                       (or (encode-target-id kind) "k:summary-table")]]})
+                                                       (or (wire/encode-target-id  kind) "k:summary-table")]]})
             thead (when (seq cols)
                     (html-el "thead" []
                              (html-el "tr" []
                                       (apply str
                                              (map #(html-el "th" [["scope" "col"]]
-                                                            (escape-html (if (map? %) (or (:label %) (:id %)) %)))
+                                                            (wire/escape-html  (if (map? %) (or (:label %) (:id %)) %)))
                                                   cols)))))
             tbody (html-el "tbody" []
                            (apply str
                                   (map (fn [row]
                                          (let [cells (if (sequential? row) row [row])]
                                            (html-el "tr" []
-                                                    (apply str (map #(html-el "td" [] (escape-html %)) cells)))))
+                                                    (apply str (map #(html-el "td" [] (wire/escape-html  %)) cells)))))
                                        rows)))]
         {:html (html-el "table" (:attrs common) (str thead tbody))
          :css-rules (:css-rules common)
@@ -4118,8 +2979,8 @@
       :dual-attach
       (let [common (build-common-attrs "dg-surface-slot" attrs ctx path {})
             slot-attrs (into [["id" slot-dom-id]
-                              ["data-dao-slot" (encode-target-id slot-target)]
-                              ["data-dao-surface-kind" (or (encode-target-id kind) "k:graphical")]
+                              ["data-dao-slot" (wire/encode-target-id  slot-target)]
+                              ["data-dao-surface-kind" (or (wire/encode-target-id  kind) "k:graphical")]
                               ["data-dao-surface-mounted" "true"]
                               ["data-ignore-morph" true]]
                              (remove #(= "id" (first %)) (:attrs common)))
@@ -4143,8 +3004,8 @@
       ;; never recurse into a cyclic `:fallback` subtree!
       (let [common (build-common-attrs "dg-surface-slot" attrs ctx path {})
             slot-attrs (into [["id" slot-dom-id]
-                              ["data-dao-slot" (encode-target-id slot-target)]
-                              ["data-dao-surface-kind" (or (encode-target-id kind) "k:unknown")]
+                              ["data-dao-slot" (wire/encode-target-id  slot-target)]
+                              ["data-dao-surface-kind" (or (wire/encode-target-id  kind) "k:unknown")]
                               ["data-ignore-morph" true]]
                              (remove #(= "id" (first %)) (:attrs common)))
             nested-ctx (assoc (:child-ctx common)
@@ -4194,7 +3055,7 @@
     {:html "" :css-rules [] :signals {} :focus-entries [] :diagnostics []}
 
     (or (string? node) (number? node) (boolean? node))
-    {:html (escape-html node) :css-rules [] :signals {} :focus-entries [] :diagnostics []}
+    {:html (wire/escape-html  node) :css-rules [] :signals {} :focus-entries [] :diagnostics []}
 
     (and (vector? node) (empty? node))
     {:html "" :css-rules [] :signals {} :focus-entries [] :diagnostics []}
@@ -4261,7 +3122,7 @@
                        (and on-tap? (not link?) (not has-nested-interactive?)) "button"
                        :else "div")
               url-res (when (contains? attrs :href)
-                        (sanitize-url (:href attrs) (:node-id attrs) path))
+                        (wire/sanitize-url  (:href attrs) (:node-id attrs) path))
               common (build-common-attrs "dg-rect" attrs ctx path
                                          {:default-role (when (and on-tap? (= "div" el-tag)) :button)
                                           :inherent-focusable? (or on-tap? link?)
@@ -4337,13 +3198,13 @@
    `<div data-dao-style-host=\"true\">` with `<style>` as a sibling before the root."
   [html-str focus-id css-str]
   (let [with-focus-attr
-        (if (and (valid-target-id? focus-id)
+        (if (and (wire/valid-target-id?  focus-id)
                  (string? html-str)
                  (str/starts-with? html-str "<"))
           (let [gt-idx (str/index-of html-str ">")]
             (if gt-idx
               (str (subs html-str 0 gt-idx)
-                   " data-dao-focus-target=\"" (escape-html (encode-target-id focus-id)) "\""
+                   " data-dao-focus-target=\"" (wire/escape-html  (wire/encode-target-id  focus-id)) "\""
                    (subs html-str gt-idx))
               html-str))
           html-str)]
@@ -4422,11 +3283,11 @@
          active-entries (scoped-focus-order raw-focus-model)
          active-entry-ids (into #{} (map :node-id) active-entries)
          ;; Only publish focus-id when it is an eligible candidate inside the active trap/order
-         effective-focus-id (when (and (valid-target-id? focus-id)
+         effective-focus-id (when (and (wire/valid-target-id?  focus-id)
                                        (contains? active-entry-ids focus-id))
                               focus-id)
          focus-model (assoc raw-focus-model :active-focus-id effective-focus-id)
-         active-order-ids (mapv (comp encode-target-id :node-id) active-entries)
+         active-order-ids (mapv (comp wire/encode-target-id :node-id) active-entries)
          css-str (str/join "\n" (distinct (:css-rules result)))
          final-html (inject-root-metadata (:html result) effective-focus-id css-str)
          base-signals (if (map? (:signals sctx)) (:signals sctx) {})
@@ -4435,10 +3296,10 @@
                    base-signals
                    (:signals result)
                    {"daoFocusId" (when (some? effective-focus-id)
-                                   (encode-target-id effective-focus-id))
+                                   (wire/encode-target-id  effective-focus-id))
                     "daoFocusOrder" active-order-ids
                     "daoActiveTrap" (when (some? active-trap)
-                                      (encode-target-id (:id active-trap)))})]
+                                      (wire/encode-target-id  (:id active-trap)))})]
      {:html final-html
       :css css-str
       :signals signals

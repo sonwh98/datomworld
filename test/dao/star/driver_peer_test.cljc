@@ -15,32 +15,40 @@
             [dao.stream.ringbuffer :as ring]
             [yang.gui :as gui]
             [yang.html :as html]
+            [yang.html.wire :as wire]
             [yang.postgraphics.wgpu :as wgpu]
             [yang.postgraphics.wgpu.draw2d :as draw2d]
             [yang.postgraphics.wgpu.text :as text]))
 
-(defn- ring-stream []
+
+(defn- ring-stream
+  []
   (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
                                      ring/capacity-key 64})))
 
-(defn- entries [medium]
+
+(defn- entries
+  [medium]
   (:values (lease/drain medium (lease/oldest-cursor medium))))
+
 
 (def ^:private program
   (await/go*
-   '[(let [input (await/cursor in)]
-       (await/>! out 0)
-       (do (def counter
-             (fn [n]
-               (let [request (await/<! input)
-                     delta (get (get (get request :dao.star/input) :arguments) :delta)
-                     total (+ n delta)]
-                 (await/>! out total)
-                 (counter total))))
-           (counter 0)))]
-   {}))
+    '[(let [input (await/cursor in)]
+        (await/>! out 0)
+        (do (def counter
+              (fn [n]
+                (let [request (await/<! input)
+                      delta (get (get (get request :dao.star/input) :arguments) :delta)
+                      total (+ n delta)]
+                  (await/>! out total)
+                  (counter total))))
+            (counter 0)))]
+    {}))
 
-(defn- snapshot [lineage occurrence n]
+
+(defn- snapshot
+  [lineage occurrence n]
   {:dao.gui/snapshot-version 1
    :dao.star/lineage lineage :dao.star/occurrence occurrence
    :dao.gui/tx n :dao.gui/state {:count n}
@@ -49,27 +57,35 @@
                   [:text {:value (str "Count " n) :font-family "monospace"
                           :font-size 14 :color [1 1 1 1]}]]})
 
-(defn- gpu-project [snap]
+
+(defn- gpu-project
+  [snap]
   (let [tx (:dao.gui/tx snap)
         compiled (gui/compile [:gui/stack {:width 144 :height 84} (:dao.gui/tree snap)]
                               {} (:dao.gui/state snap)
                               {:viewport-size [144 84] :measure-text text/measure-text})
         lowered (wgpu/lower-ui-fragment
-                 compiled {:segment :ui :attempt-id [0 tx] :format :rgba8unorm-srgb
-                           :programs (draw2d/slice-programs)})]
+                  compiled {:segment :ui :attempt-id [0 tx] :format :rgba8unorm-srgb
+                            :programs (draw2d/slice-programs)})]
     (assoc lowered :occurrence (:dao.star/occurrence snap) :tx tx)))
 
-(defn- web-project [snap]
-  (str (html/format-sse-patch (:html (html/render snap)))
-       (html/format-sse-signals {:occurrence (:dao.star/occurrence snap)
+
+(defn- web-project
+  [snap]
+  (str (wire/format-sse-patch (:html (html/render snap)))
+       (wire/format-sse-signals {:occurrence (:dao.star/occurrence snap)
                                  :count (:dao.gui/tx snap)})))
 
-(defn- gated-facts [facts blocked]
+
+(defn- gated-facts
+  [facts blocked]
   (reify stream/IDaoStreamWriter
-    (append! [_ v]
+    (append!
+      [_ v]
       (if (and (= :consumption (facts/fact-kind v)) (= :block (last (entries blocked))))
         {:dao.stream/outcome :dao.stream/full}
         (stream/append! facts v)))))
+
 
 (defn- world
   ([] (world #{:gpu :web}))
@@ -84,15 +100,15 @@
          blocked (ring-stream)
          interval (dl/renewal-interval {:ms 1} {:ms 100} {:ms 30} {:ms 10})
          drv (driver/make-driver
-              {:facts (gated-facts facts blocked) :facts-declaration (lease/facts-declaration)
-               :egress http :begin begin :begin-fn (constantly "Start") :program program
-               :snapshot-fn snapshot
-               :peers (filterv #(contains? peer-ids (:peer/id %))
-                               [{:peer/id :gpu :project-fn gpu-project :egress gpu}
-                                {:peer/id :web :transport :http :project-fn web-project :egress http}])
-               :lineage-lease lineage-lease :exchange-lease exchange-lease :tick tick
-               :lineage-renewal-interval interval :exchange-renewal-interval interval
-               :units {:ms 1} :session-capacity 64 :lease-capacity 64})]
+               {:facts (gated-facts facts blocked) :facts-declaration (lease/facts-declaration)
+                :egress http :begin begin :begin-fn (constantly "Start") :program program
+                :snapshot-fn snapshot
+                :peers (filterv #(contains? peer-ids (:peer/id %))
+                                [{:peer/id :gpu :project-fn gpu-project :egress gpu}
+                                 {:peer/id :web :transport :http :project-fn web-project :egress http}])
+                :lineage-lease lineage-lease :exchange-lease exchange-lease :tick tick
+                :lineage-renewal-interval interval :exchange-renewal-interval interval
+                :units {:ms 1} :session-capacity 64 :lease-capacity 64})]
      (stream/append! tick (dl/tick {:ms 1}))
      (stream/append! begin {:kind :begin :exchange :start})
      (driver/driver-step! drv)
@@ -104,38 +120,53 @@
         :gpu gpu :http http :lineage-lease lineage-lease :exchange-lease exchange-lease
         :tick tick :facts facts :blocked blocked}))))
 
-(defn- step! [w message]
+
+(defn- step!
+  [w message]
   (stream/append! (:ingress w) message)
   (driver/driver-step! (:driver w)))
 
-(defn- grant-exchange! [w x]
+
+(defn- grant-exchange!
+  [w x]
   (stream/append! (:exchange-lease w)
                   (dl/grant x {:http/exchange x} :egress {:ms 100}
                             {:dao.lease/max {:ms 1000}})))
 
-(defn- attach! [w]
+
+(defn- attach!
+  [w]
   (grant-exchange! w :subscription)
   (step! w {:kind :subscribe :peer/id :web :exchange :subscription})
   (step! w {:kind :subscribe :peer/id :gpu})
   w)
 
-(defn- invocation [w occurrence delta]
-  (:input
-   (ui/invocation {:dao.star/lineage (:lineage w) :dao.star/occurrence occurrence
-                   :dao.star/input {:action/id :counter/add :node-id :counter
-                                    :event/kind :activate :arguments {:delta delta}}})))
 
-(defn- latest [w]
+(defn- invocation
+  [w occurrence delta]
+  (:input
+    (ui/invocation {:dao.star/lineage (:lineage w) :dao.star/occurrence occurrence
+                    :dao.star/input {:action/id :counter/add :node-id :counter
+                                     :event/kind :activate :arguments {:delta delta}}})))
+
+
+(defn- latest
+  [w]
   (driver/latest (:driver w) (:lineage w)))
 
-(defn- chunks [w x]
+
+(defn- chunks
+  [w x]
   (into [] (comp (filter #(and (= x (:http/exchange %))
                                (= :http/chunk (:http/effect %))))
                  (map :http/body))
         (entries (:http w))))
 
-(defn- consumptions [w]
+
+(defn- consumptions
+  [w]
   (filter #(= :consumption (facts/fact-kind %)) (entries (:facts w))))
+
 
 (deftest one-parked-session-projects-both-peers
   (let [w (attach! (world))
@@ -161,6 +192,7 @@
     (is (= 1 (count (chunks w :click))))
     (is (= #{root} (driver/sessions (:driver w))))))
 
+
 (deftest blocked-fact-publishes-to-neither-peer
   (let [w (attach! (world))
         root (:lineage w)
@@ -179,6 +211,7 @@
       (is (= occurrence (:occurrence (last (entries (:gpu w))))))
       (is (str/includes? (last (chunks w :subscription)) occurrence)))))
 
+
 (deftest lease-loss-gates-both-peers
   (doseq [lose-lease! [(fn [w] (stream/append! (:tick w) (dl/tick {:ms 101})))
                        (fn [w] (stream/append! (:lineage-lease w) (dl/lapsed :lineage :policy)))]]
@@ -195,6 +228,7 @@
       (is (= 0 (:model (latest w))))
       (is (= gpu (entries (:gpu w))))
       (is (= http (entries (:http w)))))))
+
 
 (deftest reconnect-and-stale-replay-the-latest-occurrence
   (let [w (attach! (world))

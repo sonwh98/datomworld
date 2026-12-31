@@ -1,0 +1,20 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"sdk"}
+R3 complete. Final report:
+
+## R3 — 3 Codex R2 audit edge cases fixed identically in both test files
+
+**Edge 1 — one-element require vectors** (`expand-require-libs`, both files): the libspec dispatch is now a `cond` with an explicit `(empty? more)` arm returning `[head]` before the prefix-list branch — `[clojure.set]` and its list form `(clojure.set)` both expand to `clojure.set` instead of being silently dropped as an "empty prefix list".
+
+**Edge 2 — source-order branch resolution** (`pick-branch`, both files): replaced the map-based `(or (find m feature) (find m :default))` (which gave the target feature priority regardless of position) with `(some (fn [[k v]] (when (or (= k feature) (= k :default)) [k v])) (partition 2 cond-form))` — the **first** matching branch in source order, exactly Clojure's reader semantics. An earlier `:default` is now never shadowed by a later explicit target-feature branch. The selected pair is a vector, so all three `(val e)` consumer sites became `(second e)`.
+
+**Edge 3 — top-level `(do ...)` flattening** (`public-var-names`, both files): a new recursive `top-level-decls` letfn binding mapcats over `(do ...)` wrappers (arbitrarily nested) before the declaration scan, so a `defn` wrapped in `do` inside any reader branch is caught. (The wrapper's own close was the one paren I initially miscounted — caught by the scanner + reader.)
+
+**Mutation-resistance validation** — throwaway probe ran **6/6**: one-element vector and prefix-list forms expand ✓, earlier-`:default` wins over a later `:cljs` branch (forbidden require selected → assertion catches it) ✓, do-wrapped CLJS-only `defn` visible in `:cljs` exports ✓, unselected branch yields no declarations ✓ — then deleted.
+
+**Verification:**
+| Lane | Result |
+|---|---|
+| JVM (brief scope: html-test + router-test) | **22 tests / 865 assertions, 0 failures** |
+| Node/CLJS (all 7 namespaces, targeted) | **65 tests / 1965 assertions, 0 failures, 0 warnings** |
+
+`git diff --check` clean; working tree holds exactly the slice-3 authorized files (8 modified + 3 new); `.flutter-plugins-dependencies` restored after the flutter run. Assertion totals unchanged from R2 (523/342) — these fixes close *detection* gaps, not coverage. Memory updated. Ready for reviewer re-dispatch.
