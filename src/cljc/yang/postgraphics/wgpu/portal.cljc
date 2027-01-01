@@ -587,11 +587,16 @@
                                     {:translation translation' :clips clips'
                                      :ancestor-violation violation' :ancestors ancestors'}
                                     path child acc))
-                         acc (:children node))]
-        (assoc-in acc' [:occ-nodes occ]
-                  (assoc node :id occ
-                         :children (mapv (fn [child] [address (get-in acc' [:path-occ (conj path (second child))])])
-                                         (:children node)))))
+                         acc (:children node))
+            portal-ancestor? (> (count (:portals acc')) (count (:portals acc)))
+            occ-node (cond-> (assoc node :id occ
+                                    :children (mapv (fn [child] [address (get-in acc' [:path-occ (conj path (second child))])])
+                                                    (:children node)))
+                       ;; N4 / Rule A3: canonicalize admitted portal-path group transforms
+                       ;; to [:translate tx ty] so draw2d/parse-transform always agrees.
+                       (and portal-ancestor? (contains? node :transform) group-t)
+                       (assoc :transform [:translate (nth group-t 0) (nth group-t 1)]))]
+        (assoc-in acc' [:occ-nodes occ] occ-node))
 
       (= :view/portal kind)
       (let [index (count (:portals acc))]

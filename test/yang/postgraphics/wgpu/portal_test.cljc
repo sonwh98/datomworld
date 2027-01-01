@@ -396,16 +396,47 @@
 
 
 (deftest a3-accepts-explicit-identity-transforms
-  (doseq [xform [[:matrix16 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
-                 [:matrix9 1 0 0 0 1 0 0 0 1]
-                 [:affine 1 0 0 1 0 0]
-                 [:scale 1.0 1.0]
-                 [:rotate-z 0.0]
-                 [:quaternion 0.0 0.0 0.0 1.0]
-                 [:compose]]]
-    (let [w (assoc-in (fixture/ui-world) [:nodes :portal :transform] xform)
-          res (lower w)]
-      (is (= :ok (:status res)) (str (pr-str xform) " -> " (pr-str (:diagnostics res)))))))
+  (let [identity-forms [[:matrix16 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+                        [:matrix9 1 0 0 0 1 0 0 0 1]
+                        [:affine 1 0 0 1 0 0]
+                        [:scale 1.0 1.0]
+                        [:rotate-z 0.0]
+                        [:quaternion 0.0 0.0 0.0 1.0]
+                        [:compose]]
+        translate-forms [[:matrix16 1 0 0 0 0 1 0 0 0 0 1 0 4 4 0 1]
+                         [:matrix9 1 0 4 0 1 4 0 0 1]
+                         [:affine 1 0 0 1 4 4]
+                         [:compose [:quaternion 0.0 0.0 0.0 1.0] [:translate 4.0 4.0]]]]
+    (testing "identity forms accepted directly on :portal node"
+      (doseq [xform identity-forms]
+        (let [w (assoc-in (fixture/ui-world) [:nodes :portal :transform] xform)
+              res (lower w)]
+          (is (= :ok (:status res)) (str "portal " (pr-str xform) " -> " (pr-str (:diagnostics res)))))))
+    (testing "N4: identity and pure-translation forms on ancestor :portal-viewport canonicalize to [:translate tx ty]"
+      (doseq [[xform expected-tx expected-ty]
+              (concat (map #(vector % 0.0 0.0) identity-forms)
+                      (map #(vector % 4.0 4.0) translate-forms))]
+        (let [w (assoc-in (fixture/ui-world) [:nodes :portal-viewport :transform] xform)
+              v (portal/validate-portals w {:worlds fixture/worlds})
+              res (lower w)
+              occ-transforms (keep :transform (vals (get-in v [:occurrence-world :nodes])))]
+          (is (= :ok (:status v)) (str "viewport validate " (pr-str xform) " -> " (pr-str (:diagnostics v))))
+          (is (some #{[:translate expected-tx expected-ty]} occ-transforms)
+              (str "viewport canonical transform expected [:translate " expected-tx " " expected-ty "], got " (pr-str occ-transforms)))
+          (is (= :ok (:status res)) (str "viewport lower " (pr-str xform) " -> " (pr-str (:diagnostics res))))
+          (is (= [expected-tx expected-ty 32.0 32.0] (get-in res [:portals 0 :dest-rect]))
+              (str "viewport dest-rect for " (pr-str xform))))))
+    (testing "N4: identity forms on shared ancestor :root lower HUD + portal cleanly"
+      (doseq [xform identity-forms]
+        (let [w (assoc-in (fixture/ui-world) [:nodes :root :transform] xform)
+              v (portal/validate-portals w {:worlds fixture/worlds})
+              res (lower w)
+              root-occ (get-in v [:occurrence-world :nodes (first (get-in v [:occurrence-world :roots]))])]
+          (is (= :ok (:status v)) (str "root validate " (pr-str xform) " -> " (pr-str (:diagnostics v))))
+          (is (= [:translate 0.0 0.0] (:transform root-occ))
+              (str "root canonical transform for " (pr-str xform) " -> " (pr-str (:transform root-occ))))
+          (is (= :ok (:status res)) (str "root lower " (pr-str xform) " -> " (pr-str (:diagnostics res))))
+          (is (= [:draw2d/image :draw2d/solid :draw2d/solid] (op-programs (root-step res)))))))))
 
 
 (deftest a4-partial-clip-allocates-clipped-offscreen-extent
@@ -727,18 +758,38 @@
         setup (get-in res [:fragment :setup])
         steps (get-in res [:fragment :steps])
         color-id (get-in steps [0 :colors 0 :target :resource])
+        depth-id (get-in steps [0 :depth-stencil :target :resource])
+        ;; N6: existing, non-overlapping texture resource (not a render target of step 0)
+        earth-tex-id (get-in steps [0 :ops 0 :bind [1 0] :resource])
         clean-authored (authored-plan setup steps)
         ;; B1: missing offscreen portal texture backing
         missing (vec (remove #(= color-id (:dao.nao.wgpu/id %)) setup))
         ;; B2: write+sample hazard on TEXTURE slot [1 0] (not sampler slot [1 1])
         hazard-tex (assoc-in steps [0 :ops 0 :bind [1 0]] {:resource color-id})
-        ;; B2: sampler-slot binding kind mismatch ([1 1] expects :sampler, given :resource)
-        hazard-sampler (assoc-in steps [0 :ops 0 :bind [1 1]] {:resource color-id})
+        ;; B2 / N6: sampler-slot binding kind mismatch ([1 1] expects :sampler, given non-overlapping texture)
+        hazard-sampler (assoc-in steps [0 :ops 0 :bind [1 1]] {:resource earth-tex-id})
         ;; B2: target aliasing (surface bound twice in root step, and offscreen color twice)
         alias-surface (update-in steps [1 :colors] conj {:target :surface :load :load :store :store})
         alias-texture (update-in steps [0 :colors] conj (get-in steps [0 :colors 0]))
         ;; B2: stale sampled revision ([1 0] instead of chained [2 0])
         stale (assoc-in steps [1 :ops 0 :bind [1 0] :revision] [1 0])
+        ;; N2 (i): out-of-range :layer 1 on single-layer offscreen attachment
+        bad-layer-steps (assoc-in steps [0 :colors 0 :target :layer] 1)
+        ;; N2 (ii): :rgba8unorm backing with no alternate :view-formats + explicit :rgba8unorm-srgb attachment view
+        unorm-no-views-setup (mapv (fn [c]
+                                     (if (= color-id (:dao.nao.wgpu/id c))
+                                       (-> c
+                                           (assoc :dao.nao.wgpu/format :rgba8unorm)
+                                           (dissoc :dao.nao.wgpu/view-formats))
+                                       c))
+                                   setup)
+        srgb-view-steps (assoc-in steps [0 :colors 0 :target :format] :rgba8unorm-srgb)
+        ;; N2 (iii): sampled texture lacking :sampled usage
+        no-sampled-usage-setup (mapv (fn [c]
+                                       (if (= color-id (:dao.nao.wgpu/id c))
+                                         (update c :dao.nao.wgpu/usage disj :sampled)
+                                         c))
+                                     setup)
         ;; B3: target format disagrees with configured surface format
         mismatch (assoc-in steps [1 :ops 0 :state :targets 0 :format] :rgba8unorm)
         ;; Clean small plan that fits a shrunk [32 24] surface for follow-up reuse check
@@ -753,7 +804,39 @@
                                   (conj (pop cmds)
                                         (assoc-in (peek cmds)
                                                   [:dao.nao.wgpu/steps 1 :ops 0 :state :targets 0 :format]
-                                                  :rgba8unorm))))]
+                                                  :rgba8unorm))))
+        ;; N1 counterexample: closed plan with mutated sampled-texture :generation (correct revision [2 0])
+        closed-bad-gen (update closed-base :commands
+                               (fn [cmds]
+                                 (let [pass (peek cmds)
+                                       cur-gen (get-in pass [:dao.nao.wgpu/steps 1 :ops 0 :bind [1 0] :generation])]
+                                   (conj (pop cmds)
+                                         (assoc-in pass
+                                                   [:dao.nao.wgpu/steps 1 :ops 0 :bind [1 0] :generation]
+                                                   (+ (or cur-gen 1) 777))))))
+        ;; N1: mock where an unrelated allocation occurred between link and submit (advancing :last-generation)
+        mock-after-alloc (first (mock/execute (configured-mock)
+                                              {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                                               :dao.nao.wgpu/epoch 4
+                                               :dao.nao.wgpu/request [2 0]
+                                               :dao.nao.wgpu/id :unrelated/buf
+                                               :dao.nao.wgpu/action :put
+                                               :dao.nao.wgpu/kind :buffer
+                                               :dao.nao.wgpu/size [16 0]
+                                               :dao.nao.wgpu/usage #{:uniform :copy-dst}
+                                               :dao.nao.wgpu/next-revision [1 0]}))
+        ;; N2 closed-plan variants for layer 1 and disallowed sRGB view format
+        closed-bad-layer (update closed-base :commands
+                                 (fn [cmds]
+                                   (conj (pop cmds)
+                                         (assoc-in (peek cmds)
+                                                   [:dao.nao.wgpu/steps 0 :colors 0 :target :layer]
+                                                   1))))
+        closed-bad-view-fmt (composer/link (:boundary (configured-mock))
+                                           (authored-plan unorm-no-views-setup srgb-view-steps))]
+    (is (some? earth-tex-id))
+    (is (not= earth-tex-id color-id) "N6: sampler test texture must not overlap step 0 color target")
+    (is (not= earth-tex-id depth-id) "N6: sampler test texture must not overlap step 0 depth target")
     (testing "the clean plan is accepted"
       (let [[result accounting] (submit-display (configured-mock) setup steps)]
         (is (= :ok (:status result)) (pr-str (select-keys result [:status :reason])))
@@ -772,8 +855,8 @@
                                      (authored-plan setup hazard-tex)
                                      :validation
                                      clean-authored))
-    (testing "B2: sampler-slot binding kind mismatch on [1 1] refuses pre-dispatch"
-      (assert-zero-dispatch-refusal! "B2 sampler-kind [1 1]"
+    (testing "B2 / N6: sampler-slot binding kind mismatch on [1 1] with non-overlapping texture refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B2 sampler-kind [1 1] isolated"
                                      (configured-mock)
                                      (authored-plan setup hazard-sampler)
                                      :validation
@@ -794,6 +877,46 @@
                                      (configured-mock)
                                      (authored-plan setup stale)
                                      :stale
+                                     clean-authored))
+    (testing "N1: closed plan with wrong sampled-texture :generation (correct revision) refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "N1 mutated generation in closed plan"
+                                     (configured-mock)
+                                     closed-bad-gen
+                                     :stale
+                                     clean-authored))
+    (testing "N1: closed plan linked before an intervening allocation refuses pre-dispatch with zero host calls"
+      (assert-zero-dispatch-refusal! "N1 allocation between link and submit"
+                                     mock-after-alloc
+                                     closed-base
+                                     :stale
+                                     clean-authored))
+    (testing "N2 (i): :layer 1 on single-layer offscreen attachment refuses pre-dispatch (authored + closed)"
+      (assert-zero-dispatch-refusal! "N2 layer 1 authored"
+                                     (configured-mock)
+                                     (authored-plan setup bad-layer-steps)
+                                     :validation
+                                     clean-authored)
+      (assert-zero-dispatch-refusal! "N2 layer 1 closed"
+                                     (configured-mock)
+                                     closed-bad-layer
+                                     :validation
+                                     clean-authored))
+    (testing "N2 (ii): :rgba8unorm backing without alternate :view-formats + :rgba8unorm-srgb attachment refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "N2 disallowed sRGB view authored"
+                                     (configured-mock)
+                                     (authored-plan unorm-no-views-setup srgb-view-steps)
+                                     :validation
+                                     clean-authored)
+      (assert-zero-dispatch-refusal! "N2 disallowed sRGB view closed"
+                                     (configured-mock)
+                                     closed-bad-view-fmt
+                                     :validation
+                                     clean-authored))
+    (testing "N2 (iii): sampled read from texture lacking :sampled usage refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "N2 missing :sampled usage"
+                                     (configured-mock)
+                                     (authored-plan no-sampled-usage-setup steps)
+                                     :validation
                                      clean-authored))
     (testing "B3: target format mismatch refuses pre-dispatch"
       (assert-zero-dispatch-refusal! "B3 format mismatch"
@@ -836,6 +959,170 @@
                (:reason (portal/validate-portals (fixture/ui-world)
                                                  {:worlds fixture/worlds :target-extent [32 24]})))
             "a resize race shrinking surface extent below a portal rect refuses pre-link")))))
+
+
+;; ---------------------------------------------------------------------------
+;; N3 (waiting-atlas predecessor chain) & N5 (compute per-step snapshot)
+;; ---------------------------------------------------------------------------
+
+(deftest preflight-n3-waiting-atlas-predecessor-chain-accepted
+  (let [m0 (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}
+                         :atlas-ids #{:atlas}})
+        [m1 _] (mock/execute m0 {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 4
+                                 :dao.nao.wgpu/request [1 0] :dao.nao.wgpu/slot surface
+                                 :dao.nao.wgpu/generation 7 :dao.nao.wgpu/action :configure
+                                 :dao.nao.wgpu/extent [64 48] :dao.nao.wgpu/format :rgba8unorm-srgb
+                                 :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb})
+        [m2 _] (mock/execute m1 {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 4
+                                 :dao.nao.wgpu/request [2 0] :dao.nao.wgpu/action :put
+                                 :dao.nao.wgpu/id :atlas :dao.nao.wgpu/kind :texture
+                                 :dao.nao.wgpu/extent [2 2 1] :dao.nao.wgpu/format :rgba8unorm
+                                 :dao.nao.wgpu/usage #{:copy-src :copy-dst :sampled}
+                                 :dao.nao.wgpu/next-revision [1 0]})
+        ;; Pin :atlas with an incomplete readback so subsequent atlas patches enter :waiting-atlas
+        [m3 _] (mock/execute m2 {:dao.nao.wgpu/op :dao.nao.wgpu/readback :dao.nao.wgpu/epoch 4
+                                 :dao.nao.wgpu/request [3 0] :dao.nao.wgpu/format :rgba8unorm
+                                 :dao.nao.wgpu/source {:resource :atlas :generation 1 :revision [1 0]
+                                                       :rect [0 0 1 1]}}
+                             {:complete? false})
+        mk-patch (fn [expected next-rev]
+                   {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                    :dao.nao.wgpu/action :patch
+                    :dao.nao.wgpu/id :atlas
+                    :dao.nao.wgpu/kind :texture
+                    :dao.nao.wgpu/generation 1
+                    :dao.nao.wgpu/expected-revision expected
+                    :dao.nao.wgpu/next-revision next-rev
+                    :dao.nao.wgpu/mip 0
+                    :dao.nao.wgpu/origin [0 0 0]
+                    :dao.nao.wgpu/extent [1 1 1]
+                    :dao.nao.wgpu/layout {:bytes-per-row 4 :rows-per-image 1}
+                    :dao.nao.wgpu/data "AAAAAA=="})
+        ;; Queue first waiting-atlas writer [1 0] -> [2 0]
+        [m4 _] (mock/execute m3 (assoc (mk-patch [1 0] [2 0])
+                                       :dao.nao.wgpu/epoch 4 :dao.nao.wgpu/request [4 0]))
+        sel {:epoch 4 :surface surface :generation 7 :attempt-id [10 0]}
+        successor-plan {:selection sel
+                        :commands [(mk-patch [2 0] [3 0])]}
+        duplicate-plan {:selection (assoc sel :attempt-id [11 0])
+                        :commands [(mk-patch [1 0] [2 0])]}
+        host (mock-host m4)
+        arbiter (cf/open-arbiter (assoc (:options host) :writer-id :arbiter/primary))]
+    (is (= [1 0] (get-in (:boundary m4) [:backings [4 1] :revision])) "committed revision is still [1 0]")
+    (is (= :waiting-atlas (get-in (:boundary m4) [:pending [4 0] :status])) "predecessor is :waiting-atlas")
+    (is (= [2 0] (get-in (:boundary m4) [:pending [4 0] :writes [4 1]])) "predecessor writes [2 0]")
+    (testing "duplicate patch [1 0]->[2 0] against waiting-atlas [2 0] is refused pre-dispatch as :stale"
+      (let [res (cf/submit-display! arbiter {:writer-id :arbiter/primary :epoch 4
+                                             :attempt-id [11 0] :plan duplicate-plan})]
+        (is (= :refused (:status res)))
+        (is (= :plan-refused (:reason res)))
+        (is (= :stale (:cause res)))
+        (is (= 0 @(:calls host)))
+        (is (false? (:frozen? @arbiter)))))
+    (testing "successor patch [2 0]->[3 0] chains off :waiting-atlas predecessor (NOT :plan-refused)"
+      (let [res (cf/submit-display! arbiter {:writer-id :arbiter/primary :epoch 4
+                                             :attempt-id [10 0] :plan successor-plan})
+            queued (get-in (:boundary @(:state host)) [:pending [5 0]])]
+        (is (= :ok (:status res)) (pr-str res))
+        (is (= 1 @(:calls host)))
+        (is (= :waiting-atlas (:status queued)))
+        (is (= [3 0] (get-in queued [:writes [4 1]])))))))
+
+
+(deftest preflight-n5-compute-step-uses-step-entry-snapshot-and-tracks-intra-step-access
+  (let [wgsl "@compute @workgroup_size(1) fn main() {}"
+        digest (jing/blake3 wgsl)
+        write-prog {:dao.nao.wgpu/op :dao.nao.wgpu/program
+                    :dao.nao.wgpu/id :compute/write
+                    :dao.nao.wgpu/wgsl wgsl
+                    :dao.nao.wgpu/digest digest
+                    :dao.nao.wgpu/bindings [[[0 0] :storage #{:compute} {:min-size 16}]]
+                    :dao.nao.wgpu/vertex []}
+        read-prog {:dao.nao.wgpu/op :dao.nao.wgpu/program
+                   :dao.nao.wgpu/id :compute/read
+                   :dao.nao.wgpu/wgsl wgsl
+                   :dao.nao.wgpu/digest digest
+                   :dao.nao.wgpu/bindings [[[0 0] :read-only-storage #{:compute} {:min-size 16}]]
+                   :dao.nao.wgpu/vertex []}
+        buf-put {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                 :dao.nao.wgpu/action :put
+                 :dao.nao.wgpu/id :compute/buf
+                 :dao.nao.wgpu/kind :buffer
+                 :dao.nao.wgpu/size [16 0]
+                 :dao.nao.wgpu/usage #{:storage :copy-dst}
+                 :dao.nao.wgpu/next-revision [1 0]}
+        base-setup [write-prog read-prog buf-put]
+        clear-root {:kind :render
+                    :colors [{:target :surface :load :clear :store :store :clear [0 0 0 1]}]
+                    :ops []}
+        ;; Valid inter-step chaining: step 0 writes [1 0]->[2 0], step 1 reads [2 0], step 2 clears surface
+        inter-step-steps [{:kind :compute
+                           :ops [{:program :compute/write :entry "main" :dispatch [1 1 1]
+                                  :bind {[0 0] {:resource :compute/buf
+                                                :dao.nao.wgpu/expected-revision [1 0]
+                                                :dao.nao.wgpu/next-revision [2 0]}}}]}
+                          {:kind :compute
+                           :ops [{:program :compute/read :entry "main" :dispatch [1 1 1]
+                                  :bind {[0 0] {:resource :compute/buf :revision [2 0]}}}]}
+                          clear-root]
+        inter-step-clean (authored-plan base-setup inter-step-steps)
+        ;; Invalid intra-step read-after-write within ONE compute step
+        intra-step-raw-steps [{:kind :compute
+                               :ops [{:program :compute/write :entry "main" :dispatch [1 1 1]
+                                      :bind {[0 0] {:resource :compute/buf
+                                                    :dao.nao.wgpu/expected-revision [1 0]
+                                                    :dao.nao.wgpu/next-revision [2 0]}}}
+                                     {:program :compute/read :entry "main" :dispatch [1 1 1]
+                                      :bind {[0 0] {:resource :compute/buf :revision [2 0]}}}]}
+                              clear-root]
+        ;; Invalid intra-step write-after-write within ONE compute step
+        intra-step-waw-steps [{:kind :compute
+                               :ops [{:program :compute/write :entry "main" :dispatch [1 1 1]
+                                      :bind {[0 0] {:resource :compute/buf
+                                                    :dao.nao.wgpu/expected-revision [1 0]
+                                                    :dao.nao.wgpu/next-revision [2 0]}}}
+                                     {:program :compute/write :entry "main" :dispatch [1 1 1]
+                                      :bind {[0 0] {:resource :compute/buf
+                                                    :dao.nao.wgpu/expected-revision [2 0]
+                                                    :dao.nao.wgpu/next-revision [3 0]}}}]}
+                              clear-root]
+        closed-intra-raw (composer/link (:boundary (configured-mock))
+                                        (authored-plan base-setup intra-step-raw-steps))]
+    (testing "inter-step compute chaining ([1 0]->[2 0] in step 0, read [2 0] in step 1) succeeds"
+      (let [[result accounting] (submit-display (configured-mock) base-setup inter-step-steps)]
+        (is (= :ok (:status result)) (pr-str result))
+        (is (= 0 (:in-flight accounting)))))
+    (testing "intra-step read-after-write within one compute step refuses pre-dispatch with zero host calls"
+      (assert-zero-dispatch-refusal! "N5 intra-step compute RAW (authored)"
+                                     (configured-mock)
+                                     (authored-plan base-setup intra-step-raw-steps)
+                                     :validation
+                                     inter-step-clean)
+      (assert-zero-dispatch-refusal! "N5 intra-step compute RAW (closed)"
+                                     (configured-mock)
+                                     closed-intra-raw
+                                     :validation
+                                     inter-step-clean))
+    (testing "intra-step write-after-write within one compute step refuses pre-dispatch with zero host calls"
+      (assert-zero-dispatch-refusal! "N5 intra-step compute WAW (authored)"
+                                     (configured-mock)
+                                     (authored-plan base-setup intra-step-waw-steps)
+                                     :validation
+                                     inter-step-clean))))
+
+
+(deftest n4-canonicalized-ancestor-transforms-settle-through-arbiter
+  (doseq [xform [[:quaternion 0.0 0.0 0.0 1.0]
+                 [:compose]
+                 [:matrix9 1 0 0 0 1 0 0 0 1]]]
+    (let [w (assoc-in (fixture/ui-world) [:nodes :root :transform] xform)
+          res (lower w)
+          [verdict accounting] (submit-display (configured-mock)
+                                               (get-in res [:fragment :setup])
+                                               (get-in res [:fragment :steps]))]
+      (is (= :ok (:status res)) (pr-str xform))
+      (is (= :ok (:status verdict)) (str (pr-str xform) " -> " (pr-str verdict)))
+      (is (= 0 (:in-flight accounting))))))
 
 
 ;; ---------------------------------------------------------------------------
