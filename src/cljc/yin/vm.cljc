@@ -394,23 +394,29 @@
          :yin.k/function function))
 
 
-(defn- collection-assoc [coll k v & kvs]
+(defn- collection-assoc
+  [coll k v & kvs]
   (apply assoc coll (key/normalize k) v
          (map-indexed (fn [i x] (if (even? i) (key/normalize x) x)) kvs)))
 
-(defn- normalize-map-conj [x]
+
+(defn- normalize-map-conj
+  [x]
   (cond
     (and (vector? x) (= 2 (count x))) [(key/normalize (nth x 0)) (nth x 1)]
     (map? x) (into (empty x) (map (fn [[k v]] [(key/normalize k) v])) x)
     (sequential? x) (map normalize-map-conj x)
     :else x))
 
-(defn- collection-conj [coll & xs]
+
+(defn- collection-conj
+  [coll & xs]
   (apply conj coll
          (map (fn [x]
                 (cond (set? coll) (key/normalize x)
                       (map? coll) (normalize-map-conj x)
                       :else x)) xs)))
+
 
 (defn- collection-get
   ([coll k] (get coll (if (or (map? coll) (set? coll)) (key/normalize k) k)))
@@ -528,7 +534,7 @@
            ::ambiguous))))))
 
 
-(defn assert-primitive-reverse-lookup-unique!
+(defn- assert-primitive-reverse-lookup-unique!
   "Assert UCF §7.5.2 reverse-lookup uniqueness for an installed primitive map.
 
    Intentional aliases must resolve directly to one name through
@@ -728,31 +734,6 @@
    :yin.code/ffi-op {},    ; keyword (dao.stream.apply operation key)
    :yin.code/parked-id {}  ; keyword
    })
-
-
-(def ^:private cardinality-many-attrs
-  "Attributes with :db.cardinality/many — their values are vectors of refs
-   that must be expanded into individual :db/add assertions."
-  #{:yin/operands})
-
-
-(defn datoms->tx-data
-  "Convert [e a v t m] datoms to DaoDB tx-data [:db/add e a v m].
-   Expands cardinality-many vector values into individual assertions.
-
-   DaoDB implementations like InMemoryDaoDB do not allow nil as a stored
-   value, so nil-valued assertions are omitted in this index projection.
-   The canonical datom stream remains unchanged and still carries the
-   original nil facts."
-  [datoms]
-  (mapcat (fn [[e a v _t m]]
-            (cond (and (contains? cardinality-many-attrs a) (vector? v))
-                  (->> v
-                       (remove nil?)
-                       (map (fn [ref] [:db/add e a ref m])))
-                  (nil? v) []
-                  :else [[:db/add e a v m]]))
-          datoms))
 
 
 (defn ast->datoms-with-root

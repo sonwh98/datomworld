@@ -47,10 +47,11 @@ not scheduler machinery, and a VM without those keys that is ever placed
 under `dao.stream.observer` must supply its own idle predicate. B4 does not
 consume it.
 
-The program-cache helpers (`pinned-compiled-versions` and friends) walk
-`:parked`, `:ready-queue`, and `:wait-set` looking for `:compiled-version`
-inside `:next`-chained frames. On a payload without those keys they find
-nothing, which is correct; no VM in this repository uses the compiled cache.
+Historical note (retired): the former program-cache helpers
+(`pinned-compiled-versions` and friends) walked `:parked`, `:ready-queue`,
+and `:wait-set` looking for `:compiled-version` inside `:next`-chained
+frames. No VM in this repository uses the compiled cache, and the dead
+program-cache block has been deleted from `yin.vm.engine`.
 
 ### 1.1 Names and the program store (Rule R)
 
