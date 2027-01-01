@@ -12,7 +12,7 @@
   (:require
     #?(:cljd ["dart:io" :as io]
        :cljs ["fs" :as fs])
-    #?(:clj [clojure.data.json :as json])
+    #?(:cljd nil :clj [clojure.data.json :as json])
     #?(:cljs [cljs.reader :as edn]
        :default [clojure.edn :as edn])
     [clojure.test :refer [deftest is testing]]
@@ -202,7 +202,7 @@
         (str (:label frame) " " (pr-str probe) " sits on a region boundary"))))
 
 
-#?(:clj
+#?(:cljd nil :clj
    (defn- live-readback
      "Spawn the harness with the live wire on stdin; answer the parsed capture.
       Chrome's stderr is inherited, never piped."
@@ -224,7 +224,7 @@
 
 
 (deftest live-browser-readback
-  #?(:clj
+  #?(:cljd nil :clj
      (if (= "1" (System/getenv "POSTGRAPHICS_GATE4_LIVE"))
        (let [{:keys [adapter samples]} (live-readback)
              frozen (:frames (frozen-goldens))]

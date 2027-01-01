@@ -626,7 +626,7 @@
   "The whole corpus as the JSON `browser.mjs` reads on stdin."
   []
   (let [corpus {:frames (mapv tier4-wire tier4-frames)}]
-    #?(:clj (json/write-str corpus)
+    #?(:cljd nil :clj (json/write-str corpus)
        :cljs (js/JSON.stringify (clj->js corpus)))))
 
 
