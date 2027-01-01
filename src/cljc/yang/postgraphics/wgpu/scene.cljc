@@ -1004,16 +1004,43 @@
   (- (* (- px ax) (- by ay)) (* (- py ay) (- bx ax))))
 
 
+(def ^:private depth-comparators
+  "The WebGPU depth comparison functions over (fragment depth, stored depth).
+   Mirrors command/enums :compare so a CPU pass can match any GPU pipeline."
+  {:never (fn [_fragment _stored] false)
+   :less (fn [fragment stored] (< fragment stored))
+   :equal (fn [fragment stored] (= fragment stored))
+   :less-equal (fn [fragment stored] (<= fragment stored))
+   :greater (fn [fragment stored] (> fragment stored))
+   :not-equal (fn [fragment stored] (not= fragment stored))
+   :greater-equal (fn [fragment stored] (>= fragment stored))
+   :always (fn [_fragment _stored] true)})
+
+
+(defn- depth-pass?
+  "Resolve the sink's :depth-compare once per primitive. Absent means :less,
+   the frozen pre-Slice-0D convention; an unknown keyword rejects rather
+   than silently falling back."
+  [compare]
+  (or (get depth-comparators compare)
+      (when (nil? compare) (:less depth-comparators))
+      (reject! :unsupported-depth-compare
+               (str "Unsupported :depth-compare " (pr-str compare)))))
+
+
 (defn rasterize-triangle!
   "Rasterize a triangle.  v0-v2 are projected vertices with :x :y :z :inv-w
    and per-vertex attributes (:uv :normal :world-pos :color).  Sink is a map
    of callbacks: {:put-pixel! :depth-get :depth-set! :viewport-w :viewport-h
-   :clips :depth-test? :depth-write? :shade-fn}.  shade-fn is called as
-   (shade-fn uv normal world-pos color) and must return [r g b a]."
+   :clips :depth-test? :depth-write? :shade-fn :depth-compare}.  shade-fn is
+   called as (shade-fn uv normal world-pos color) and must return [r g b a].
+   Optional :depth-compare is a command/enums :compare keyword applied as
+   (compare fragment-z stored-z); it defaults to :less."
   [v0 v1 v2
    {:keys [put-pixel! depth-get depth-set! viewport-w viewport-h clips
-           depth-test? depth-write? shade-fn fast-color?]}]
-  (let [raw-area (edge-fn (:x v0) (:y v0) (:x v1) (:y v1) (:x v2) (:y v2))]
+           depth-test? depth-write? shade-fn fast-color? depth-compare]}]
+  (let [depth-pass (depth-pass? depth-compare)
+        raw-area (edge-fn (:x v0) (:y v0) (:x v1) (:y v1) (:x v2) (:y v2))]
     (when (> (mabs raw-area) EPSILON)
       ;; Normalize to positive winding by swapping v1/v2 when needed, so
       ;; the top-left fill rule below applies consistently; both input
@@ -1107,8 +1134,7 @@
                             b2 (/ w2 area)
                             z-interp (+ (* b0 z0) (* b1 z1) (* b2 z2))]
                         (when (or (not depth-test?)
-                                  (let [current (depth-get px py)]
-                                    (< z-interp current)))
+                                  (depth-pass z-interp (depth-get px py)))
                           (when depth-write? (depth-set! px py z-interp))
                           (let [denom (+ (* b0 iw0) (* b1 iw1) (* b2 iw2))
                                 c0 (/ (* b0 iw0) denom)
@@ -1164,11 +1190,13 @@
 
 (defn rasterize-line!
   "Rasterize a line segment from v0 to v1 (projected vertices).  DDA with
-   depth test and write."
+   depth test and write. Optional sink :depth-compare (default :less) is a
+   command/enums :compare keyword applied as (compare fragment-z stored-z)."
   [v0 v1
    {:keys [put-pixel! depth-get depth-set! viewport-w viewport-h clips
-           depth-test? depth-write? color-fn]}]
-  (let [x0 (:x v0)
+           depth-test? depth-write? color-fn depth-compare]}]
+  (let [depth-pass (depth-pass? depth-compare)
+        x0 (:x v0)
         y0 (:y v0)
         z0 (:z v0)
         x1 (:x v1)
@@ -1194,7 +1222,7 @@
                                    (< px (+ cx cw))
                                    (< py (+ cy ch))))
                             clips))
-              (when (or (not depth-test?) (< z (depth-get px py)))
+              (when (or (not depth-test?) (depth-pass z (depth-get px py)))
                 (when depth-write? (depth-set! px py z))
                 (let [[r g b a] (color-fn t)] (put-pixel! px py r g b a)))))
           (recur (+ i 1.0)))))))
@@ -1249,7 +1277,9 @@
   "Render 3D draws from a lowered pass into the injected sink.
    Sink: {:put-pixel! :depth-get :depth-set! :viewport-w :viewport-h}.
    Draw keys consumed: :pipeline :op :mvp :model-m :lights :camera-pos
-   :lighting-enabled :depth-test :depth-write :clips :texture.
+   :lighting-enabled :depth-test :depth-write :clips :texture and optional
+   :depth-compare (a command/enums :compare keyword, default :less) which is
+   threaded to both rasterizers unchanged.
    Each primitive is depth clipped in clip space before projection."
   [pass sink]
   (let [vp-w (:viewport-w sink)
@@ -1264,7 +1294,8 @@
             sink' (assoc base-sink
                          :clips (:clips draw)
                          :depth-test? (:depth-test draw)
-                         :depth-write? (:depth-write draw))]
+                         :depth-write? (:depth-write draw)
+                         :depth-compare (:depth-compare draw))]
         (case pipeline
           :clear nil ; handled by caller
           :camera-reset nil
