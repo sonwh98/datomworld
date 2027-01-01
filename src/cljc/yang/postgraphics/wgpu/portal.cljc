@@ -888,10 +888,16 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- dedupe-programs
+  "First occurrence per program id, in first-occurrence order. An explicit
+   vector accumulation: an `assoc`+`vals` fold only preserves insertion order
+   on small JVM array-maps, not on CLJD hash maps, so the lowered setup order
+   (and the frozen Gate-4 wire) would diverge per host."
   [programs]
-  (vec (vals (reduce (fn [m p]
-                       (if (contains? m (:dao.nao.wgpu/id p)) m (assoc m (:dao.nao.wgpu/id p) p)))
-                     {} programs))))
+  (vec (reduce (fn [acc p]
+                 (if (some #(= (:dao.nao.wgpu/id %) (:dao.nao.wgpu/id p)) acc)
+                   acc
+                   (conj acc p)))
+               [] programs)))
 
 
 (defn lower-portal-fragment

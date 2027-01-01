@@ -7,18 +7,36 @@
    overlapping `:view/portal`s under HUD shapes. Shared by the Tier 1-3 tests
    (`yang.postgraphics.wgpu.portal-test`) and the Tier 4 real-WebGPU harness
    (`dao.postgraphics.gate4-portal-shaders-test`)."
-  (:require
-    [dao.postgraphics.profile :as profile]
-    [dao.nao.wgpu.mock :as mock]
-    [yang.postgraphics.wgpu.composer :as composer]
-    [yang.postgraphics.wgpu.portal :as portal]
-    [yang.postgraphics.wgpu.scene :as scene]
-    [yang.postgraphics.wgpu.scene-world :as scene-world]
-    [yang.postgraphics.wgpu.shaders.draw2d :as draw2d-shader]
-    [yang.postgraphics.wgpu.shaders.mesh :as mesh-shader]
-    #?@(:cljd [["dart:convert" :as dart-convert]
-               ["dart:core" :as dart]]
-        :clj [[clojure.data.json :as json]])))
+  #?@(:cljd [(:require
+               [dao.postgraphics.profile :as profile]
+               [dao.nao.wgpu.mock :as mock]
+               [yang.postgraphics.wgpu.composer :as composer]
+               [yang.postgraphics.wgpu.portal :as portal]
+               [yang.postgraphics.wgpu.scene :as scene]
+               [yang.postgraphics.wgpu.scene-world :as scene-world]
+               [yang.postgraphics.wgpu.shaders.draw2d :as draw2d-shader]
+               [yang.postgraphics.wgpu.shaders.mesh :as mesh-shader]
+               ["dart:convert" :as dart-convert])
+             (:import ["dart:core" List Map])]
+      :clj [(:require
+              [dao.postgraphics.profile :as profile]
+              [dao.nao.wgpu.mock :as mock]
+              [yang.postgraphics.wgpu.composer :as composer]
+              [yang.postgraphics.wgpu.portal :as portal]
+              [yang.postgraphics.wgpu.scene :as scene]
+              [yang.postgraphics.wgpu.scene-world :as scene-world]
+              [yang.postgraphics.wgpu.shaders.draw2d :as draw2d-shader]
+              [yang.postgraphics.wgpu.shaders.mesh :as mesh-shader]
+              [clojure.data.json :as json])]
+      :default [(:require
+                  [dao.postgraphics.profile :as profile]
+                  [dao.nao.wgpu.mock :as mock]
+                  [yang.postgraphics.wgpu.composer :as composer]
+                  [yang.postgraphics.wgpu.portal :as portal]
+                  [yang.postgraphics.wgpu.scene :as scene]
+                  [yang.postgraphics.wgpu.scene-world :as scene-world]
+                  [yang.postgraphics.wgpu.shaders.draw2d :as draw2d-shader]
+                  [yang.postgraphics.wgpu.shaders.mesh :as mesh-shader])]))
 
 
 (def ^:private surface :main)
@@ -701,8 +719,8 @@
 #?(:cljd
    (defn- dart->clj
      [x]
-     (cond (dart/is? x dart/List) (mapv dart->clj x)
-           (dart/is? x dart/Map) (into {} (map (fn [entry] [(key entry) (dart->clj (val entry))])) x)
+     (cond (dart/is? x List) (mapv dart->clj x)
+           (dart/is? x Map) (into {} (map (fn [entry] [(key entry) (dart->clj (val entry))])) x)
            :else x)))
 
 
