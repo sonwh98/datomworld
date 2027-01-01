@@ -10,18 +10,22 @@
    `composer/link`, and proves the submission-time refusals B1-B3 dispatch
    nothing. Portable: every `deftest` is unconditional."
   (:require [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
             [dao.postgraphics.world :as world]
             [dao.nao.wgpu.mock :as mock]
             [dao.postgraphics.gate4-fixture :as fixture]
+            [dao.stream.base64 :as base64]
+            [yang.gui :as gui]
             [yang.postgraphics.wgpu.composer :as composer]
             [yang.postgraphics.wgpu.composer-flow :as cf]
             [yang.postgraphics.wgpu.draw2d :as draw2d]
             [yang.postgraphics.wgpu.portal :as portal]
             [yang.postgraphics.wgpu.scene :as scene]
             [yang.postgraphics.wgpu.scene-world :as sw]
-            [yang.postgraphics.wgpu.shaders.draw2d :as shader]))
+            [yang.postgraphics.wgpu.shaders.draw2d :as shader]
+            [yang.postgraphics.wgpu.text :as text]))
 
 
 (def ^:private programs
@@ -262,29 +266,36 @@
    :pose {:position [0.0 0.0 0.0] :orientation [0.0 0.0 0.0 1.0]}})
 
 
+(def ^:private embedded-ui-panel
+  {:id :embedded-panel :op/kind :scene/panel :content :gate4/ui
+   :pose {:position [0.0 0.0 0.0] :orientation [0.0 0.0 0.0 1.0]}})
+
+
 (def ^:private refusal-table
   "Each row: label, expected reason, a function from `[world opts]` to the
    world and options to lower."
   [["A1 nested :view/portal inside the resolved scene" :nested-portal-unsupported
     (fn [w o] [w (with-scene-child o {:id :inner :op/kind :view/portal :root :x :camera :c :extent [1 1]})])]
+   ["A1 :scene/panel embedding reachable UI/portal inside the resolved scene" :nested-portal-unsupported
+    (fn [w o] [w (with-scene-child o embedded-ui-panel)])]
    ["A2 portal under an isolated group" :portal-in-isolated-group-unsupported
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :isolated?] true) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :isolated?] true) o])]
    ["A2 portal under an opacity<1 group" :portal-in-isolated-group-unsupported
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :opacity] 0.5) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :opacity] 0.5) o])]
    ["A2 portal under a blended group" :portal-in-isolated-group-unsupported
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :blend] :multiply) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :blend] :multiply) o])]
    ["A2 portal under a masked group" :portal-in-isolated-group-unsupported
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :mask] {:shape [:rect [0 0 1 1]]}) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :mask] {:shape [:rect [0 0 1 1]]}) o])]
    ["A2 portal under a blurred group" :portal-in-isolated-group-unsupported
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :blur] {:sigma 1.0}) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :blur] {:sigma 1.0}) o])]
    ["A2 portal with opacity<1" :portal-in-isolated-group-unsupported
     (fn [w o] [(assoc-in w [:nodes :portal :opacity] 0.5) o])]
    ["A3 rotated ancestor" :unsupported-portal-transform
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :transform] [:rotate-z 0.1]) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :transform] [:rotate-z 0.1]) o])]
    ["A3 scaled ancestor" :unsupported-portal-transform
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :transform] [:scale 2.0 2.0]) o])]
-   ["A3 transformed portal" :unsupported-portal-transform
-    (fn [w o] [(assoc-in w [:nodes :portal :transform] [:matrix16 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :transform] [:scale 2.0 2.0]) o])]
+   ["A3 non-identity matrix16 portal transform" :unsupported-portal-transform
+    (fn [w o] [(assoc-in w [:nodes :portal :transform] [:matrix16 2 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]) o])]
    ["A4 negative extent" :invalid-portal-extent
     (fn [w o] [(assoc-in w [:nodes :portal :extent] [-1.0 10.0]) o])]
    ["A4 zero extent" :invalid-portal-extent
@@ -292,14 +303,14 @@
    ["A4 extent out of bounds without a confining clip" :portal-extent-out-of-bounds
     (fn [w o]
       [(-> w
-           (assoc-in [:nodes :portal/viewport :transform] [:translate 50.0 40.0])
-           (update-in [:nodes :portal/viewport] dissoc :clip)
+           (assoc-in [:nodes :portal-viewport :transform] [:translate 50.0 40.0])
+           (update-in [:nodes :portal-viewport] dissoc :clip)
            (update-in [:nodes :portal] dissoc :clip))
        o])]
    ["A4 rounded-rect clip on the portal" :unsupported-portal-clip
     (fn [w o] [(assoc-in w [:nodes :portal :clip] [:rounded-rect [0.0 0.0 32.0 32.0] 4.0]) o])]
    ["A4 clip that empties the portal" :invalid-portal-extent
-    (fn [w o] [(assoc-in w [:nodes :portal/viewport :clip] [:rect [100.0 100.0 4.0 4.0]]) o])]
+    (fn [w o] [(assoc-in w [:nodes :portal-viewport :clip] [:rect [100.0 100.0 4.0 4.0]]) o])]
    ["A5 external root absent from :worlds" :portal-root-unresolved
     (fn [w o] [w (update o :worlds dissoc :gate4/scene)])]
    ["A5 external root that is not a scene group" :portal-root-kind
@@ -317,6 +328,27 @@
     (fn [w o] [(assoc-in w [:nodes :portal :root] [:gate4/ui :missing-scene]) o])]
    ["A5 external portal carrying children" :unsupported-portal-children
     (fn [w o] [(assoc-in w [:nodes :portal :children] [[:gate4/scene :root]]) o])]
+   ["A5 external portal carrying nil children" :unsupported-portal-children
+    (fn [w o] [(assoc-in w [:nodes :portal :children] nil) o])]
+   ["A5 external portal carrying empty children" :unsupported-portal-children
+    (fn [w o] [(assoc-in w [:nodes :portal :children] []) o])]
+   ["A5 in-world portal omitting :children" :unsupported-portal-children
+    (fn [_ o]
+      [(update-in (fixture/coplanar-ui-world) [:nodes :portal] dissoc :children)
+       (dissoc o :worlds :textures :closure)])]
+   ["A5 in-world portal with nil :children" :unsupported-portal-children
+    (fn [_ o]
+      [(assoc-in (fixture/coplanar-ui-world) [:nodes :portal :children] nil)
+       (dissoc o :worlds :textures :closure)])]
+   ["A5 in-world portal with empty :children" :unsupported-portal-children
+    (fn [_ o]
+      [(assoc-in (fixture/coplanar-ui-world) [:nodes :portal :children] [])
+       (dissoc o :worlds :textures :closure)])]
+   ["A5 in-world portal with extra child" :unsupported-portal-children
+    (fn [_ o]
+      [(assoc-in (fixture/coplanar-ui-world) [:nodes :portal :children]
+                 [[:gate4/coplanar :scene-3d] [:gate4/coplanar :a]])
+       (dissoc o :worlds :textures :closure)])]
    ["A5 in-world portal with children other than [root]" :unsupported-portal-children
     (fn [_ o]
       [(assoc-in (fixture/coplanar-ui-world) [:nodes :portal :children] [[:gate4/coplanar :a]])
@@ -340,7 +372,7 @@
        o])]
    ["A6 2D UI inside the scene group" :unsupported-ui-node
     (fn [w o] [w (with-scene-child o {:id :leak :op/kind :vector/shape :shape [:rect [0 0 1 1]]})])]
-   ["A6 :scene/panel inside the portal" :unsupported-scene-node
+   ["A6 ordinary :scene/panel inside the portal" :unsupported-scene-node
     (fn [w o] [w (with-scene-child o panel)])]
    ["A7 unresolved texture reference" :unresolved-texture-ref
     (fn [w o] [w (update o :textures dissoc :gate4/moon)])]
@@ -350,6 +382,56 @@
     (fn [w o]
       [w (assoc-in o [:worlds :gate4/scene :nodes :earth :material]
                    {:model :material/pbr :base-color :gate4/earth})])]])
+
+
+(deftest positive-fixture-worlds-have-empty-structural-diagnostics
+  (doseq [[label w] [[:scene-world fixture/scene-world]
+                     [:ui-world (fixture/ui-world)]
+                     [:two-world two-world]
+                     [:coplanar-ui-world (fixture/coplanar-ui-world)]
+                     [:zero-light-ui-world (fixture/zero-light-ui-world)]
+                     [:contrast-nonuniform-ui-world (fixture/contrast-nonuniform-ui-world)]]]
+    (is (empty? (world/structural-diagnostics w))
+        (str (name label) " structural diagnostics: " (pr-str (world/structural-diagnostics w))))))
+
+
+(deftest a3-accepts-explicit-identity-transforms
+  (doseq [xform [[:matrix16 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+                 [:matrix9 1 0 0 0 1 0 0 0 1]
+                 [:affine 1 0 0 1 0 0]
+                 [:scale 1.0 1.0]
+                 [:rotate-z 0.0]
+                 [:quaternion 0.0 0.0 0.0 1.0]
+                 [:compose]]]
+    (let [w (assoc-in (fixture/ui-world) [:nodes :portal :transform] xform)
+          res (lower w)]
+      (is (= :ok (:status res)) (str (pr-str xform) " -> " (pr-str (:diagnostics res)))))))
+
+
+(deftest a4-partial-clip-allocates-clipped-offscreen-extent
+  (let [clipped-w (assoc-in (fixture/ui-world) [:nodes :portal-viewport :clip] [:rect [4.0 4.0 16.0 24.0]])
+        res (lower clipped-w)
+        [offscreen root] (get-in res [:fragment :steps])
+        color-id (get-in offscreen [:colors 0 :target :resource])
+        depth-id (get-in offscreen [:depth-stencil :target :resource])
+        by-id (into {} (map (juxt :dao.nao.wgpu/id identity) (puts-of res :texture)))
+        quad (first (image-ops root))]
+    (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+    (is (= [4.0 4.0 32.0 32.0] (get-in res [:portals 0 :dest-rect])))
+    (is (= [8.0 8.0 16.0 24.0] (get-in res [:portals 0 :clip-rect])))
+    (is (= [16 24 1] (get-in by-id [color-id :dao.nao.wgpu/extent]))
+        "offscreen color attachment allocated to clipped extent, not full dest")
+    (is (= [16 24 1] (get-in by-id [depth-id :dao.nao.wgpu/extent]))
+        "offscreen depth attachment allocated to clipped extent, not full dest")
+    (is (= [8 8 16 24] (:scissor quad)))
+    (testing "clipped sub-frustum matches the same region of the unclipped portal"
+      (let [full-px (fixture/cpu-composite-root (lower (fixture/ui-world)) hud-default)
+            clip-px (fixture/cpu-composite-root res hud-default)]
+        (is (= fixture/sentinel (get clip-px [5 5])) "cropped margin leaves sentinel untouched")
+        (doseq [p [[16 20] [20 20] [14 24]]]
+          (is (every? (fn [i] (<= (scene/mabs (- (nth (get full-px p) i) (nth (get clip-px p) i))) 1))
+                      (range 4))
+              (str p " full=" (get full-px p) " clip=" (get clip-px p))))))))
 
 
 (deftest lowering-refuses-unsupported-interleavings-pre-submission
@@ -490,15 +572,17 @@
 
 
 (defn- configured-mock
-  "A mock device whose root surface is configured at 64x48 sRGB, generation 7."
-  []
-  (let [m (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}})]
-    (first (mock/execute m {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 4
-                            :dao.nao.wgpu/request [1 0] :dao.nao.wgpu/slot surface
-                            :dao.nao.wgpu/generation 7 :dao.nao.wgpu/action :configure
-                            :dao.nao.wgpu/extent fixture/root-extent
-                            :dao.nao.wgpu/format :rgba8unorm-srgb :dao.nao.wgpu/alpha :opaque
-                            :dao.nao.wgpu/transfer :srgb}))))
+  "A mock device whose root surface is configured at `extent` (default 64x48)
+   sRGB, generation 7."
+  ([] (configured-mock fixture/root-extent))
+  ([extent]
+   (let [m (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}})]
+     (first (mock/execute m {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 4
+                             :dao.nao.wgpu/request [1 0] :dao.nao.wgpu/slot surface
+                             :dao.nao.wgpu/generation 7 :dao.nao.wgpu/action :configure
+                             :dao.nao.wgpu/extent extent
+                             :dao.nao.wgpu/format :rgba8unorm-srgb :dao.nao.wgpu/alpha :opaque
+                             :dao.nao.wgpu/transfer :srgb})))))
 
 
 (defn- authored-plan
@@ -572,16 +656,23 @@
 
 
 (defn- mock-host
-  "Host seams over one configured mock device, as the composer-flow tests
-   build them."
+  "Host seams over one configured mock device, recording every execute
+   invocation and every emitted device fact for zero-dispatch verification."
   [m]
   (let [cell (atom m)
+        calls (atom 0)
+        facts (atom [])
         lease (cf/device-lease-cell)]
     {:state cell
+     :calls calls
+     :facts facts
      :options {:device (:boundary m) :lease lease
                :execute (fn [_ command]
+                          (swap! calls inc)
                           (let [[m' trace] (mock/execute @cell command)]
-                            (reset! cell m') [(:boundary m') trace]))
+                            (reset! cell m')
+                            (swap! facts into (mapcat :facts trace))
+                            [(:boundary m') trace]))
                :event (fn [_ event]
                         (let [[m' output] (mock/event @cell event)]
                           (reset! cell m') [(:boundary m') output]))
@@ -591,8 +682,8 @@
 
 
 (defn- submit-display
-  "The composer-flow verdict for an authored portal plan, with the host
-   accounting afterwards."
+  "The composer-flow verdict for a display plan (authored or closed), with
+   the host accounting afterwards."
   [m setup steps]
   (let [host (mock-host m)
         arbiter (cf/open-arbiter (assoc (:options host) :writer-id :arbiter/primary))
@@ -601,47 +692,136 @@
     [result (mock/accounting @(:state host))]))
 
 
+(defn- assert-zero-dispatch-refusal!
+  "Submit `bad-plan` (authored or closed) via `cf/submit-display!`, assert
+   exact `:refused`/`:plan-refused`/expected `:cause`, nil `:plan`, 0 host
+   execute invocations, 0 `:dao.nao.wgpu/dispatched` facts, unchanged
+   accounting & `:last-request`, unfrozen arbiter, and then verify a clean
+   valid plan succeeds on the SAME arbiter."
+  [label m bad-plan expected-cause clean-plan]
+  (let [host (mock-host m)
+        arbiter (cf/open-arbiter (assoc (:options host) :writer-id :arbiter/primary))
+        acct-before (mock/accounting @(:state host))
+        last-req-before (:last-request (:boundary @(:state host)))
+        result (cf/submit-display! arbiter {:writer-id :arbiter/primary :epoch 4
+                                            :attempt-id (get-in bad-plan [:selection :attempt-id])
+                                            :plan bad-plan})]
+    (is (= :refused (:status result)) (str label " result=" (pr-str result)))
+    (is (= :plan-refused (:reason result)) label)
+    (is (= expected-cause (:cause result)) (str label " cause=" (:cause result)))
+    (is (nil? (:plan result)) label)
+    (is (= 0 @(:calls host)) (str label " must execute 0 host commands"))
+    (is (= 0 (count (filter dispatched? @(:facts host)))) (str label " must emit 0 dispatched facts"))
+    (is (= acct-before (mock/accounting @(:state host))) (str label " accounting unchanged"))
+    (is (= last-req-before (:last-request (:boundary @(:state host)))) (str label " last-request unchanged"))
+    (is (false? (:frozen? @arbiter)) (str label " arbiter stays unfrozen"))
+    (let [next-result (cf/submit-display! arbiter {:writer-id :arbiter/primary :epoch 4
+                                                   :attempt-id (get-in clean-plan [:selection :attempt-id])
+                                                   :plan clean-plan})]
+      (is (= :ok (:status next-result)) (str label " clean follow-up failed: " (pr-str next-result)))
+      (is (= 0 (:in-flight (mock/accounting @(:state host)))) label))))
+
+
 (deftest submission-time-refusals-dispatch-nothing
   (let [res (lower (fixture/ui-world))
         setup (get-in res [:fragment :setup])
         steps (get-in res [:fragment :steps])
         color-id (get-in steps [0 :colors 0 :target :resource])
-        hazard (update-in steps [0 :ops 0 :bind] assoc [1 1] {:resource color-id})
+        clean-authored (authored-plan setup steps)
+        ;; B1: missing offscreen portal texture backing
+        missing (vec (remove #(= color-id (:dao.nao.wgpu/id %)) setup))
+        ;; B2: write+sample hazard on TEXTURE slot [1 0] (not sampler slot [1 1])
+        hazard-tex (assoc-in steps [0 :ops 0 :bind [1 0]] {:resource color-id})
+        ;; B2: sampler-slot binding kind mismatch ([1 1] expects :sampler, given :resource)
+        hazard-sampler (assoc-in steps [0 :ops 0 :bind [1 1]] {:resource color-id})
+        ;; B2: target aliasing (surface bound twice in root step, and offscreen color twice)
+        alias-surface (update-in steps [1 :colors] conj {:target :surface :load :load :store :store})
+        alias-texture (update-in steps [0 :colors] conj (get-in steps [0 :colors 0]))
+        ;; B2: stale sampled revision ([1 0] instead of chained [2 0])
         stale (assoc-in steps [1 :ops 0 :bind [1 0] :revision] [1 0])
-        mismatch (assoc-in steps [1 :ops 0 :state :targets 0 :format] :rgba8unorm)]
+        ;; B3: target format disagrees with configured surface format
+        mismatch (assoc-in steps [1 :ops 0 :state :targets 0 :format] :rgba8unorm)
+        ;; Clean small plan that fits a shrunk [32 24] surface for follow-up reuse check
+        small-world (fixture/ui-world [{:id :portal :translate [2 2] :extent [16 16] :camera :camera}]
+                                      [{:id :hud-small :rect [20 2 8 8] :fill [1.0 1.0 1.0 1.0]}])
+        small-res (lower (assoc-in small-world [:space :extent] [32.0 24.0]))
+        small-clean (authored-plan (get-in small-res [:fragment :setup]) (get-in small-res [:fragment :steps]))
+        ;; Closed-plan (:commands) variants linked against 64x48 before mutation / resize
+        closed-base (composer/link (:boundary (configured-mock)) clean-authored)
+        closed-mismatch (update closed-base :commands
+                                (fn [cmds]
+                                  (conj (pop cmds)
+                                        (assoc-in (peek cmds)
+                                                  [:dao.nao.wgpu/steps 1 :ops 0 :state :targets 0 :format]
+                                                  :rgba8unorm))))]
     (testing "the clean plan is accepted"
       (let [[result accounting] (submit-display (configured-mock) setup steps)]
         (is (= :ok (:status result)) (pr-str (select-keys result [:status :reason])))
         (is (= 0 (:in-flight accounting)))))
-    (testing "B1: a root composite sampling a portal texture absent from setup"
-      (let [missing (remove #(= color-id (:dao.nao.wgpu/id %)) setup)]
-        (is (thrown-with-msg? #?(:cljd Object :cljs :default :default Exception) #"missing-dependency"
-              (composer/link (:boundary (configured-mock)) (authored-plan missing steps))))
-        (let [[result accounting] (submit-display (configured-mock) missing steps)]
-          (is (= {:status :refused :reason :plan-refused :cause :missing-dependency}
-                 (select-keys result [:status :reason :cause])))
-          (is (= 0 (:in-flight accounting)))
-          (is (nil? (:plan result))))))
-    (testing "B2: a step that writes and samples the same offscreen color"
-      (let [{:keys [mock traces commands]} (settle (configured-mock) setup hazard)]
-        (is (= [[:dao.nao.wgpu/refused :validation]] (refusals traces)))
-        (is (= 0 (:in-flight (mock/accounting mock))))
-        (is (= (dec (count commands)) (count (filter dispatched? (facts-of traces))))
-            "the hazardous pass alone is never dispatched")))
-    (testing "B2: a stale revision on the sampled portal color"
-      (let [{:keys [mock traces commands]} (settle (configured-mock) setup stale)]
-        (is (= [[:dao.nao.wgpu/refused :stale]] (refusals traces)))
-        (is (= 0 (:in-flight (mock/accounting mock))))
-        (is (= (dec (count commands)) (count (filter dispatched? (facts-of traces)))))))
-    (testing "B3: a root op whose target format disagrees with the configured surface"
-      (let [{:keys [mock traces commands]} (settle (configured-mock) setup mismatch)]
-        (is (= [[:dao.nao.wgpu/refused :validation]] (refusals traces)))
-        (is (= 0 (:in-flight (mock/accounting mock))))
-        (is (= (dec (count commands)) (count (filter dispatched? (facts-of traces)))))))
-    (testing "B3: a portal rect beyond the configured extent is refused before any link"
-      (let [far (assoc-in (fixture/ui-world) [:nodes :portal/viewport :transform] [:translate 40.0 30.0])
+    (testing "B1: missing offscreen portal backing refuses pre-dispatch with zero host calls"
+      (is (thrown-with-msg? #?(:cljd Object :cljs :default :default Exception) #"missing-dependency"
+            (composer/link (:boundary (configured-mock)) (authored-plan missing steps))))
+      (assert-zero-dispatch-refusal! "B1 missing-dependency"
+                                     (configured-mock)
+                                     (authored-plan missing steps)
+                                     :missing-dependency
+                                     clean-authored))
+    (testing "B2: write+sample hazard on TEXTURE slot [1 0] refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B2 write+sample [1 0]"
+                                     (configured-mock)
+                                     (authored-plan setup hazard-tex)
+                                     :validation
+                                     clean-authored))
+    (testing "B2: sampler-slot binding kind mismatch on [1 1] refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B2 sampler-kind [1 1]"
+                                     (configured-mock)
+                                     (authored-plan setup hazard-sampler)
+                                     :validation
+                                     clean-authored))
+    (testing "B2: target aliasing (surface twice and offscreen texture twice) refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B2 alias surface"
+                                     (configured-mock)
+                                     (authored-plan setup alias-surface)
+                                     :validation
+                                     clean-authored)
+      (assert-zero-dispatch-refusal! "B2 alias texture"
+                                     (configured-mock)
+                                     (authored-plan setup alias-texture)
+                                     :validation
+                                     clean-authored))
+    (testing "B2: stale sampled revision refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B2 stale revision"
+                                     (configured-mock)
+                                     (authored-plan setup stale)
+                                     :stale
+                                     clean-authored))
+    (testing "B3: target format mismatch refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B3 format mismatch"
+                                     (configured-mock)
+                                     (authored-plan setup mismatch)
+                                     :validation
+                                     clean-authored))
+    (testing "B3: configured-surface shrink (64x48 plan submitted against 32x24 surface) refuses pre-dispatch"
+      (assert-zero-dispatch-refusal! "B3 surface shrink authored"
+                                     (configured-mock [32 24])
+                                     clean-authored
+                                     :extent-out-of-bounds
+                                     small-clean))
+    (testing "B3: closed-plan (:commands) variants refuse pre-dispatch with zero host calls"
+      (assert-zero-dispatch-refusal! "B3 closed-plan format mismatch"
+                                     (configured-mock)
+                                     closed-mismatch
+                                     :validation
+                                     clean-authored)
+      (assert-zero-dispatch-refusal! "B3 closed-plan surface shrink"
+                                     (configured-mock [32 24])
+                                     closed-base
+                                     :extent-out-of-bounds
+                                     small-clean))
+    (testing "B3: a portal rect beyond the configured extent is also refused before any link"
+      (let [far (assoc-in (fixture/ui-world) [:nodes :portal-viewport :transform] [:translate 40.0 30.0])
             far (-> far
-                    (update-in [:nodes :portal/viewport] dissoc :clip)
+                    (update-in [:nodes :portal-viewport] dissoc :clip)
                     (update-in [:nodes :portal] dissoc :clip))]
         (is (= :portal-extent-out-of-bounds (:reason (portal/validate-portals far {:worlds fixture/worlds :target-extent [64 48]}))))
         (is (= :portal-extent-out-of-bounds
@@ -655,24 +835,34 @@
         (is (= :portal-extent-out-of-bounds
                (:reason (portal/validate-portals (fixture/ui-world)
                                                  {:worlds fixture/worlds :target-extent [32 24]})))
-            "a resize race shrinking surface extent below a portal rect refuses pre-link")))
-    (testing "the arbiter reports each device-engaged refusal as a failed batch, nothing in flight"
-      (doseq [[label steps'] [["B2 write-and-sample" hazard] ["B2 stale" stale] ["B3 format" mismatch]]]
-        (let [[result accounting] (submit-display (configured-mock) setup steps')]
-          (is (= :failed (:status result)) (str label " " (pr-str (select-keys result [:status :reason]))))
-          (is (= :command-refused (:reason result)) label)
-          (is (= 0 (:in-flight accounting)) label))))))
+            "a resize race shrinking surface extent below a portal rect refuses pre-link")))))
 
 
 ;; ---------------------------------------------------------------------------
-;; Rule B3's extent half: fractional DPR snapping (Risk 4)
+;; Rule B3's extent half: fractional DPR snapping & explicit target extent
 ;; ---------------------------------------------------------------------------
+
+(defn- decode-f32-le
+  [bs byte-offset]
+  (let [b0 (bytes/get bs byte-offset)
+        b1 (bytes/get bs (+ byte-offset 1))
+        b2 (bytes/get bs (+ byte-offset 2))
+        b3 (bytes/get bs (+ byte-offset 3))
+        bits (bit-or b0 (bit-shift-left b1 8) (bit-shift-left b2 16) (bit-shift-left b3 24))
+        sign (if (zero? (bit-and bits 0x80000000)) 1.0 -1.0)
+        exp (bit-and (unsigned-bit-shift-right bits 23) 0xff)
+        mant (bit-and bits 0x7fffff)]
+    (cond
+      (zero? exp) 0.0
+      :else (* sign (+ 1.0 (/ (double mant) 8388608.0)) (scene/mpow 2.0 (double (- exp 127)))))))
+
 
 (deftest fractional-dpr-snaps-portal-extents-like-draw2d
   (let [pp {:dpi-scale 1.5 :flow [] :overlay []}
         v (portal/validate-portals (fixture/ui-world) {:worlds fixture/worlds :physical-placements pp})]
     (is (= :ok (:status v)) (pr-str (:diagnostics v)))
     (is (= [96.0 72.0] (:target-extent v)) "64x48 at 1.5")
+    (is (= [96 72] (:physical-target-extent v)))
     (is (= 1.5 (:dpi-scale v)))
     (is (= [6.0 6.0 48.0 48.0] (:dest-rect (first (:portals v))))
         "the offscreen extent is the snapped physical destination rect")
@@ -681,4 +871,99 @@
       (is (= :ok (:status res)) (pr-str (:diagnostics res)))
       (is (= [48 48 1] (:dao.nao.wgpu/extent (first (filter #(= color-id (:dao.nao.wgpu/id %)) (puts-of res :texture))))))
       (is (= [6 6 48 48] (get-in res [:fragment :steps 1 :ops 0 :scissor])))
-      (is (= [0.0 0.0 96.0 72.0 0.0 1.0] (get-in res [:fragment :steps 1 :ops 0 :viewport]))))))
+      (is (= [0.0 0.0 96.0 72.0 0.0 1.0] (get-in res [:fragment :steps 1 :ops 0 :viewport])))))
+  (testing "explicit physical target-extent != DPR-derived extent agrees between portal quad and HUD draws"
+    (let [pp {:dpi-scale 1.5 :flow [] :overlay []}
+          res (lower (fixture/ui-world) {:physical-placements pp :target-extent [100 80]})
+          root (root-step res)
+          portal-op (first (image-ops root))
+          hud-op (first (filter #(= :draw2d/solid (:program %)) (:ops root)))
+          by-id (into {} (map (juxt :dao.nao.wgpu/id identity) (puts-of res :buffer)))
+          portal-params-bytes (:dao.nao.wgpu/data (get by-id (get-in portal-op [:bind [0 0] :resource])))
+          hud-params-b64 (:dao.nao.wgpu/data (get by-id (get-in hud-op [:bind [0 0] :resource])))
+          hud-params-bytes (base64/decode hud-params-b64)]
+      (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+      (is (= [0.0 0.0 100.0 80.0 0.0 1.0] (:viewport portal-op)))
+      ;; Parameters transform matrix: m00 = 2.0 / 100.0 = 0.02, m11 = -2.0 / 80.0 = -0.025
+      (is (< (scene/mabs (- (decode-f32-le portal-params-bytes 0) 0.02)) 1.0e-6))
+      (is (< (scene/mabs (- (decode-f32-le portal-params-bytes 20) -0.025)) 1.0e-6))
+      (is (< (scene/mabs (- (decode-f32-le hud-params-bytes 0) 0.02)) 1.0e-6)
+          "HUD draw must project onto explicit [100 80], NOT fallback DPR-derived [96 72]")
+      (is (< (scene/mabs (- (decode-f32-le hud-params-bytes 20) -0.025)) 1.0e-6)))))
+
+
+;; ---------------------------------------------------------------------------
+;; Architect Q1: Canonical compiled-GUI HUD integration (:font/default) + negative font checks
+;; ---------------------------------------------------------------------------
+
+(deftest canonical-compiled-gui-hud-lowers-and-settles-with-default-font
+  (let [canonical-tree
+        [:gui/stack {:node-id :em/root :width 800.0 :height 600.0}
+         [:gui/viewport-3d
+          {:node-id :em/viewport
+           :gui/id :em/viewport
+           :width 800.0
+           :height 600.0
+           :ops [{:portal/root :gate4/scene}
+                 {:op/kind :camera3d/set
+                  :camera/id :camera
+                  :pose fixture/earth-pose
+                  :projection :perspective
+                  :vertical-fov-deg 48.0
+                  :near 0.1
+                  :far 80.0}]}]
+         [:gui/row
+          {:node-id :em/hud
+           :alignment :bottom-center
+           :z-index 1
+           :gap 8
+           :cross-align :center
+           :padding [8 12 8 12]}
+          [:gui/button {:node-id :em/btn-play :action/id :em/toggle-play :padding [6 10 6 10]}
+           [:gui/text {:value "Pause"}]]
+          [:gui/button {:node-id :em/btn-drag :action/id :em/toggle-drag-mode :padding [6 10 6 10]}
+           [:gui/text {:value "Drag: Scrub"}]]
+          [:gui/button {:node-id :em/btn-reset :action/id :em/reset :padding [6 10 6 10]}
+           [:gui/text {:value "Reset"}]]]]
+        caps {:viewport-size [800.0 600.0]
+              :measure-text (fn [{:keys [text/value text/font-size]}]
+                              (text/measure-text (or value "") (or font-size 14)))}
+        compiled-world (gui/compile-world canonical-tree nil {} caps)
+        res (lower compiled-world)]
+    (is (empty? (world/structural-diagnostics compiled-world))
+        (pr-str (world/structural-diagnostics compiled-world)))
+    (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+    (let [root (root-step res)
+          ops (:ops root)
+          progs (mapv :program ops)
+          image-idx (first (keep-indexed #(when (= :draw2d/image %2) %1) progs))
+          glyph-indices (vec (keep-indexed #(when (= :draw2d/glyph %2) %1) progs))
+          atlas-puts (filter #(and (= :rgba8unorm (:dao.nao.wgpu/format %))
+                                   (= [256 256 1] (:dao.nao.wgpu/extent %)))
+                             (puts-of res :texture))]
+      (is (some? image-idx) "portal composite quad emitted")
+      (is (seq glyph-indices) "canonical unstyled button labels emit :draw2d/glyph ops")
+      (is (every? #(> % image-idx) glyph-indices)
+          "glyph HUD ops appear AFTER the portal composite quad in painter order")
+      (is (seq atlas-puts) "embedded monospace glyph atlas texture put emitted"))
+    (testing "compiled canonical portal + text HUD plan settles cleanly through submit-display! + mock"
+      (let [[result accounting] (submit-display (configured-mock [800 600])
+                                                (get-in res [:fragment :setup])
+                                                (get-in res [:fragment :steps]))]
+        (is (= :ok (:status result)) (pr-str (select-keys result [:status :reason :cause])))
+        (is (= 0 (:in-flight accounting)))))))
+
+
+(deftest unsupported-hud-fonts-and-non-ascii-still-refuse-fail-closed
+  (let [with-text (fn [run]
+                    (-> (fixture/ui-world)
+                        (update-in [:nodes :hud :children] conj [:gate4/ui :label])
+                        (assoc-in [:nodes :label]
+                                  {:id :label :op/kind :text/paragraph
+                                   :runs [run] :fill [1.0 1.0 1.0 1.0]})))]
+    (testing ":font/serif refuses with :unsupported-paragraph and zero commands"
+      (let [res (lower (with-text {:text "Pause" :font :font/serif :size 14}))]
+        (is (refused? res :unsupported-paragraph) (pr-str res))))
+    (testing "non-ASCII text refuses with :unsupported-paragraph and zero commands"
+      (let [res (lower (with-text {:text "Ω" :font :font/default :size 14}))]
+        (is (refused? res :unsupported-paragraph) (pr-str res))))))

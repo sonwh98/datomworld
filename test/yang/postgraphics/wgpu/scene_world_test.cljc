@@ -95,7 +95,7 @@
     (is (= [[[0 0] :uniform #{:vertex} {:min-size 192}]
             [[1 0] :texture #{:fragment} {:sample :float :dim :2d}]
             [[1 1] :sampler #{:fragment} {:kind :filtering}]
-            [[2 0] :read-only-storage #{:fragment} {}]]
+            [[2 0] :read-only-storage #{:fragment} {:min-size 96}]]
            (:dao.nao.wgpu/bindings program)))
     (is (every? command/valid? (numbered (sw/scene-programs))))
     (is (not (command/valid? program)) "authored setup carries no epoch or request")))
@@ -245,8 +245,11 @@
                   (assoc-in [:nodes (:id node)] node))]
         (is (refused? (sw/lower-scene-world w :root opts) reason) (name (:op/kind node))))))
   (testing "bad extent, root and camera"
+    ;; Portable mathematical-integer contract: fractional extents such as
+    ;; [32.5 32] are refused identically across CLJ, CLJS, and CLJD (in CLJS
+    ;; 32.0 is indistinguishable from 32 per JS number semantics).
     (is (refused? (sw/lower-scene-world fixture/scene-world :root (assoc opts :extent [0 32])) :invalid-portal-extent))
-    (is (refused? (sw/lower-scene-world fixture/scene-world :root (assoc opts :extent [32.0 32])) :invalid-portal-extent))
+    (is (refused? (sw/lower-scene-world fixture/scene-world :root (assoc opts :extent [32.5 32])) :invalid-portal-extent))
     (is (refused? (sw/lower-scene-world fixture/scene-world :camera opts) :portal-root-kind))
     (is (refused? (sw/lower-scene-world fixture/scene-world :root (assoc opts :camera-id :nope)) :portal-camera-unresolved))
     (is (refused? (sw/lower-scene-world fixture/scene-world :root (assoc opts :camera-id :light)) :portal-camera-unresolved))
@@ -254,7 +257,170 @@
                                (assoc (get-in fixture/scene-world [:nodes :camera]) :id :orphan-cam))]
       (is (refused? (sw/lower-scene-world orphan-cam :root (assoc opts :camera-id :orphan-cam))
                     :portal-camera-unresolved)
-          "an unreachable orphan camera in :nodes is refused"))))
+          "an unreachable orphan camera in :nodes is refused")))
+  (testing "Rule A7: shadowed unresolved prototype texture cannot escape validation"
+    (let [shadowed-closure (assoc-in fixture/closure [:gate4/sphere :texture] :gate4/missing-proto-tex)
+          res (sw/lower-scene-world fixture/scene-world :root (assoc opts :closure shadowed-closure))]
+      (is (refused? res :unresolved-texture-ref)
+          "prototype :texture is validated under A7 even when :material :base-color overrides it"))))
+
+
+(deftest zero-light-scene-emits-96-byte-minimum-lighting-binding
+  (let [scene {:dao.postgraphics/world :t/zero-light
+               :nodes {:root {:id :root :op/kind :scene/group :children [[:t/zero-light :cam] [:t/zero-light :a]]}
+                       :cam {:id :cam :op/kind :scene/camera :projection :perspective :vertical-fov-deg 90.0
+                             :near 0.1 :far 100.0}
+                       :a {:id :a :op/kind :scene/geometry :topology :triangles
+                           :vertices [[0 0 -5] [1 0 -5] [0 1 -5]] :normals [[0 0 1] [0 0 1] [0 0 1]]
+                           :indices [[0 1 2]] :color [1 0 0 1]}}
+               :roots [:root]}
+        res (sw/lower-scene-world scene :root {:extent [8 8] :scope [1 0 :zl]})
+        lighting-buf (first (filter #(= :lighting (last (:dao.nao.wgpu/id %))) (resources-of res :buffer)))
+        raw (vec (bytes/to-vector (:dao.nao.wgpu/data lighting-buf)))]
+    (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+    (is (= 96 (:dao.nao.wgpu/size lighting-buf)) "48-byte header + 48-byte zeroed dummy Light")
+    (is (= 96 (count raw)))
+    ;; camera_count.w (bytes 12..15) is 0.0f and dummy light (bytes 48..95) is all zeros
+    (is (= [0 0 0 0] (subvec raw 12 16)) "logical light count is 0.0")
+    (is (every? zero? (subvec raw 48 96)) "dummy light record is zeroed")
+    (let [m (mock/open 4)
+          plan (composer/link (:boundary m) {:epoch 4 :setup (:setup res) :steps [(:step res)]})
+          [m' traces] (reduce (fn [[m ts] c] (let [[m' t] (mock/execute m c)] [m' (conj ts t)]))
+                              [m []] (:commands plan))
+          facts (mapcat #(mapcat :facts %) traces)]
+      (is (empty? (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) facts))
+          "mock boundary accepts the 96-byte lighting buffer against :min-size 96")
+      (is (= 0 (:in-flight (mock/accounting m')))))))
+
+
+(deftest light-direction-uses-w0-and-composes-ancestor-transforms
+  (let [base-tri {:id :a :op/kind :scene/geometry :topology :triangles
+                  :vertices [[0 0 -5] [1 0 -5] [0 1 -5]] :normals [[0 0 1] [0 0 1] [0 0 1]]
+                  :indices [[0 1 2]] :color [1 1 1 1]}]
+    (testing "directional light translation never contaminates direction (homogeneous w=0)"
+      (let [scene {:dao.postgraphics/world :t/w0
+                   :nodes {:root {:id :root :op/kind :scene/group
+                                  :children [[:t/w0 :cam] [:t/w0 :light] [:t/w0 :a]]}
+                           :cam {:id :cam :op/kind :scene/camera :projection :perspective
+                                 :vertical-fov-deg 90.0 :near 0.1 :far 100.0}
+                           :light {:id :light :op/kind :light/directional
+                                   ;; Previously pose-point added [0 0 1] to [0 0 -1], yielding zero!
+                                   :pose {:position [0.0 0.0 1.0] :orientation [0.0 0.0 0.0 1.0]}
+                                   :illuminance 1.0 :color [1.0 1.0 1.0]}
+                           :a base-tri}
+                   :roots [:root]}
+            res (sw/lower-scene-world scene :root {:extent [8 8] :scope [1 0 :w0]})
+            dir (get-in res [:scene :lights 0 :direction])]
+        (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+        (is (< (scene/mabs (- (nth dir 0) 0.0)) 1.0e-6))
+        (is (< (scene/mabs (- (nth dir 1) 0.0)) 1.0e-6))
+        (is (< (scene/mabs (- (nth dir 2) -1.0)) 1.0e-6) "local -Z stays [0 0 -1] despite position [0 0 1]")))
+    (testing "directional light and camera inherit accumulated ancestor group transforms"
+      (let [scene {:dao.postgraphics/world :t/xf
+                   :nodes {:root {:id :root :op/kind :scene/group
+                                  :children [[:t/xf :cam-grp] [:t/xf :light-grp] [:t/xf :a]]}
+                           :cam-grp {:id :cam-grp :op/kind :scene/group
+                                     :transform [:translate 10.0 2.0 5.0]
+                                     :children [[:t/xf :cam]]}
+                           :cam {:id :cam :op/kind :scene/camera :projection :perspective
+                                 :vertical-fov-deg 90.0 :near 0.1 :far 100.0
+                                 :pose {:position [1.0 0.0 2.0] :orientation [0.0 0.0 0.0 1.0]}}
+                           :light-grp {:id :light-grp :op/kind :scene/group
+                                       :transform [:compose [:translate 50.0 0.0 0.0]
+                                                   [:rotate-y (/ scene/PI 2.0)]]
+                                       :children [[:t/xf :light]]}
+                           :light {:id :light :op/kind :light/directional
+                                   :pose {:position [0.0 0.0 1.0] :orientation [0.0 0.0 0.0 1.0]}
+                                   :illuminance 1.0 :color [1.0 1.0 1.0]}
+                           :a base-tri}
+                   :roots [:root]}
+            res (sw/lower-scene-world scene :root {:extent [8 8] :scope [1 0 :xf]})
+            dir (get-in res [:scene :lights 0 :direction])
+            cam-pos (get-in res [:scene :camera-pos])]
+        (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+        ;; rotate-y(+pi/2) maps [0 0 -1] -> [-1 0 0]; translation [50 0 0] does not affect direction
+        (is (< (scene/mabs (- (nth dir 0) -1.0)) 1.0e-5) (str "got dir " dir))
+        (is (< (scene/mabs (nth dir 1)) 1.0e-5))
+        (is (< (scene/mabs (nth dir 2)) 1.0e-5))
+        ;; camera world position = [10 2 5] + [1 0 2] = [11 2 7]
+        (is (< (scene/mabs (- (nth cam-pos 0) 11.0)) 1.0e-5) (str "got cam-pos " cam-pos))
+        (is (< (scene/mabs (- (nth cam-pos 1) 2.0)) 1.0e-5))
+        (is (< (scene/mabs (- (nth cam-pos 2) 7.0)) 1.0e-5))))))
+
+
+(deftest fail-closed-geometry-indices-colors-and-sidedness
+  (let [mk-scene (fn [geom]
+                   {:dao.postgraphics/world :t/geom
+                    :nodes {:root {:id :root :op/kind :scene/group :children [[:t/geom :cam] [:t/geom :g]]}
+                            :cam {:id :cam :op/kind :scene/camera :projection :perspective
+                                  :vertical-fov-deg 90.0 :near 0.1 :far 100.0}
+                            :g (assoc geom :id :g :op/kind :scene/geometry :topology :triangles)}
+                    :roots [:root]})
+        base {:vertices [[-1.0 -1.0 -5.0] [1.0 -1.0 -5.0] [0.0 1.0 -5.0]]
+              :normals [[0.0 0.0 1.0] [0.0 0.0 1.0] [0.0 0.0 1.0]]
+              :color [1.0 0.0 0.0 1.0]}]
+    (testing "absent :indices with multiple-of-3 vertices generates sequential triangles"
+      (let [res (sw/lower-scene-world (mk-scene base) :root {:extent [8 8] :scope [1 0 :seq]})]
+        (is (= :ok (:status res)) (pr-str (:diagnostics res)))
+        (is (= 3 (get-in res [:step :ops 0 :draw :count])))
+        (is (= [[0 1 2]] (get-in res [:scene :draws 0 :triangles])))
+        (is (= 1 (count (:triangles (sw/scene-world-cpu-draws res)))))))
+    (testing "absent :indices with non-multiple-of-3 vertices refuses fail-closed"
+      (let [bad (-> base
+                    (update :vertices conj [0.5 0.5 -5.0])
+                    (update :normals conj [0.0 0.0 1.0]))]
+        (is (refused? (sw/lower-scene-world (mk-scene bad) :root {:extent [8 8] :scope [1 0 :n3]})
+                      :unsupported-scene-node))))
+    (testing "explicit empty :indices refuses fail-closed instead of emitting a 0-count draw"
+      (is (refused? (sw/lower-scene-world (mk-scene (assoc base :indices []))
+                                          :root {:extent [8 8] :scope [1 0 :empty]})
+                    :unsupported-scene-node)))
+    (testing "per-vertex :colors refuses fail-closed instead of silently ignoring colors"
+      (is (refused? (sw/lower-scene-world (mk-scene (assoc base :indices [[0 1 2]]
+                                                           :colors [[1 0 0 1] [0 1 0 1] [0 0 1 1]]))
+                                          :root {:extent [8 8] :scope [1 0 :vcol]})
+                    :unsupported-scene-node)))
+    (testing "explicit :double-sided? false refuses fail-closed instead of emitting :cull :none"
+      (is (refused? (sw/lower-scene-world (mk-scene (assoc base :indices [[0 1 2]] :double-sided? false))
+                                          :root {:extent [8 8] :scope [1 0 :ds]})
+                    :unsupported-scene-node))
+      (let [mat-ds (assoc-in fixture/scene-world [:nodes :earth :material :double-sided?] false)]
+        (is (refused? (sw/lower-scene-world mat-ds :root opts) :unsupported-material-model))))))
+
+
+(deftest cpu-oracle-matches-hardware-srgb-filtering-and-post-interp-normals
+  (testing "contrasting black/white sRGB texture decodes each texel BEFORE bilinear filtering"
+    (let [w (fixture/contrast-nonuniform-ui-world)
+          lowered (sw/lower-scene-world w :scene-3d
+                                        {:camera-id :camera :extent [32 32] :scope [1 0 :srgb]
+                                         :textures fixture/contrast-textures})
+          cpu (sw/scene-world-cpu-draws lowered)
+          tex-draw (first (:draws cpu))
+          ;; Midpoint UV 0.5 between black (0) and white (255) in sRGB:
+          ;; hardware linear midpoint is 0.5 -> sRGB ~0.735357 (~188/255), NOT 0.214 (~128/255).
+          shaded ((:shade-fn tex-draw) [0.5 0.5] [1.0 0.0 0.0] [0.0 0.0 -5.0] [1.0 1.0 1.0 1.0])
+          expected-srgb (first (scene/linear->srgb [0.5 0.5 0.5 1.0]))]
+      (is (= :ok (:status lowered)) (pr-str (:diagnostics lowered)))
+      (is (< (scene/mabs (- (nth shaded 0) expected-srgb)) 1.0e-5)
+          (str "expected hardware sRGB midpoint " expected-srgb " got " (nth shaded 0)))
+      (is (> (nth shaded 0) 0.7) "must NOT match pre-filter encoded interpolation (~0.5)")))
+  (testing "nonuniform-scale mesh keeps transformed normals unnormalized until fragment shading"
+    (let [w (fixture/contrast-nonuniform-ui-world)
+          lowered (sw/lower-scene-world w :scene-3d
+                                        {:camera-id :camera :extent [32 32] :scope [1 0 :nu]
+                                         :textures fixture/contrast-textures})
+          cpu (sw/scene-world-cpu-draws lowered)
+          ;; Draw 1 is :scale-quad with [:scale 4 1 1] and vertex normals [1 0 0] and [0 1 0].
+          scale-tris (filter #(= 1 (:draw %)) (:triangles cpu))
+          normals (mapcat (fn [{:keys [v0 v1 v2]}] [(:normal v0) (:normal v1) (:normal v2)]) scale-tris)]
+      (is (= :ok (:status lowered)))
+      (is (seq scale-tris))
+      (is (some (fn [[nx ny nz]]
+                  (and (< (scene/mabs (- nx 0.25)) 1.0e-5)
+                       (< (scene/mabs ny) 1.0e-5)
+                       (< (scene/mabs nz) 1.0e-5)))
+                normals)
+          "inverse-transpose normal [0.25 0 0] must stay unnormalized before interpolation"))))
 
 
 ;; ---------------------------------------------------------------------------

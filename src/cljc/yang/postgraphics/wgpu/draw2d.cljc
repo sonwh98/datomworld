@@ -4935,7 +4935,7 @@
    (paragraph-vertices node model opacity nil nil))
   ([{:keys [runs fill align] :as node} model opacity dpi-scale placement]
    (let [unsupported-run (some (fn [{:keys [text font weight italic?] :as run}]
-                                 (when-not (and (#{:font/monospace :font/system-monospace} font)
+                                 (when-not (and (#{:font/default :font/monospace :font/system-monospace} font)
                                                 (or (nil? weight) (= 400 weight)) (not italic?)
                                                 (every? #{:text :font :size :weight :italic? :color} (keys run))
                                                 (string? text) (re-matches #"[ -~]*" text))

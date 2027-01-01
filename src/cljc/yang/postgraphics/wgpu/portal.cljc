@@ -165,15 +165,17 @@
 
 (defn- physical-target-extent
   "draw2d's `physical-target-extent`: explicit integer `target-extent`, else
-   logical extent times dpi-scale rounded half to even. nil when unsafe."
+   logical extent times dpi-scale rounded half to even, preserved as exact
+   integers `[pw ph]` so draw2d's integer? check agrees with portal quads.
+   nil when unsafe."
   [width height s target-extent]
   (if (and (vector? target-extent) (= 2 (count target-extent))
            (every? #(and (integer? %) (pos? %) (<= % max-target-extent)) target-extent))
-    [(double (nth target-extent 0)) (double (nth target-extent 1))]
+    [(long (nth target-extent 0)) (long (nth target-extent 1))]
     (let [sw (* (double width) (double s))
           sh (* (double height) (double s))]
       (when (and (<= sw max-target-extent) (<= sh max-target-extent))
-        [(double (max 1 (round-even-px sw))) (double (max 1 (round-even-px sh)))]))))
+        [(long (max 1 (round-even-px sw))) (long (max 1 (round-even-px sh)))]))))
 
 
 (defn- resolve-space
@@ -181,6 +183,9 @@
    the same rule `draw2d/lower-ui-fragment` applies to HUD draws: a valid
    `:physical-placements` snaps at its dpi-scale onto the integer physical
    target extent; otherwise logical coordinates and the logical extent.
+   Preserves the exact integer `:physical-target-extent` alongside the double
+   `:target-extent` so portal quads and draw2d HUD runs always agree even
+   when an explicit target extent differs from `logical * dpi-scale`.
    When `:target-extent` is supplied without `:physical-placements`, it is
    still recorded as `:surface-bounds` so Rule B3 catches portals exceeding a
    smaller configured surface."
@@ -197,8 +202,14 @@
                                       (every? #(and (integer? %) (pos? %) (<= % max-target-extent)) target-extent))
                              [0.0 0.0 (double (nth target-extent 0)) (double (nth target-extent 1))])]
       (if phys
-        {:dpi-scale s :target-extent phys :surface-bounds nil}
-        {:dpi-scale 1.0 :target-extent [(double width) (double height)] :surface-bounds explicit-surface}))))
+        {:dpi-scale s
+         :target-extent [(double (nth phys 0)) (double (nth phys 1))]
+         :physical-target-extent phys
+         :surface-bounds nil}
+        {:dpi-scale 1.0
+         :target-extent [(double width) (double height)]
+         :physical-target-extent nil
+         :surface-bounds explicit-surface}))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -281,12 +292,59 @@
     (apply refuse! v)))
 
 
-(defn- translate-part?
+(defn- translation-part
+  "Returns `[tx ty]` if `part` is an identity or pure 2D translation transform
+   form, or nil otherwise."
   [part]
-  (and (vector? part) (= :translate (first part))
-       (#{2 3} (count (rest part)))
-       (every? scene/finite-number? (rest part))
-       (or (= 2 (count (rest part))) (zero? (nth part 3)))))
+  (when (and (vector? part) (keyword? (first part)))
+    (let [op (first part)
+          args (rest part)]
+      (when (every? scene/finite-number? args)
+        (case op
+          :translate
+          (when (and (#{2 3} (count args))
+                     (or (= 2 (count args)) (== 0.0 (double (nth args 2)))))
+            [(double (nth args 0)) (double (nth args 1))])
+
+          :scale
+          (when (and (#{2 3} (count args))
+                     (every? #(== 1.0 (double %)) args))
+            [0.0 0.0])
+
+          (:rotate-x :rotate-y :rotate-z)
+          (when (and (= 1 (count args)) (== 0.0 (double (first args))))
+            [0.0 0.0])
+
+          :quaternion
+          (when (= 4 (count args))
+            (let [[qx qy qz qw] (mapv double args)]
+              (when (and (== 0.0 qx) (== 0.0 qy) (== 0.0 qz) (not (zero? qw)))
+                [0.0 0.0])))
+
+          :affine
+          (when (= 6 (count args))
+            (let [[a b c d tx ty] (mapv double args)]
+              (when (and (== 1.0 a) (== 0.0 b) (== 0.0 c) (== 1.0 d))
+                [tx ty])))
+
+          :matrix9
+          (when (= 9 (count args))
+            (let [[m00 m01 m02 m10 m11 m12 m20 m21 m22] (mapv double args)]
+              (when (and (== 1.0 m00) (== 0.0 m01)
+                         (== 0.0 m10) (== 1.0 m11)
+                         (== 0.0 m20) (== 0.0 m21) (== 1.0 m22))
+                [m02 m12])))
+
+          :matrix16
+          (when (= 16 (count args))
+            (let [[m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15] (mapv double args)]
+              (when (and (== 1.0 m0) (== 0.0 m1) (== 0.0 m2) (== 0.0 m3)
+                         (== 0.0 m4) (== 1.0 m5) (== 0.0 m6) (== 0.0 m7)
+                         (== 0.0 m8) (== 0.0 m9) (== 1.0 m10) (== 0.0 m11)
+                         (== 0.0 m14) (== 1.0 m15))
+                [m12 m13])))
+
+          nil)))))
 
 
 (defn- translation-result
@@ -296,12 +354,17 @@
   (let [t (:transform node)]
     (cond
       (nil? t) {:translation [0.0 0.0]}
-      (translate-part? t) {:translation [(double (nth t 1)) (double (nth t 2))]}
-      (and (vector? t) (= :compose (first t)) (seq (rest t)) (every? translate-part? (rest t)))
-      {:translation (reduce (fn [[ax ay] part] [(+ ax (double (nth part 1))) (+ ay (double (nth part 2)))])
-                            [0.0 0.0] (rest t))}
-      :else {:violation [:unsupported-portal-transform (conj path :transform) :transform
-                         {:node-id (:id node) :transform t}]})))
+      (and (vector? t) (= :compose (first t)))
+      (let [parts (mapv translation-part (rest t))]
+        (if (every? some? parts)
+          {:translation (reduce (fn [[ax ay] [tx ty]] [(+ ax tx) (+ ay ty)]) [0.0 0.0] parts)}
+          {:violation [:unsupported-portal-transform (conj path :transform) :transform
+                       {:node-id (:id node) :transform t}]}))
+      :else
+      (if-let [xy (translation-part t)]
+        {:translation xy}
+        {:violation [:unsupported-portal-transform (conj path :transform) :transform
+                     {:node-id (:id node) :transform t}]}))))
 
 
 (defn- translation-of
@@ -378,31 +441,96 @@
 
 
 (defn- check-children
-  "Rule A5: an external portal carries no children; an in-world portal's
-   children are exactly `[root]`, the gui emitter's inline shape."
+  "Rule A5: an external portal must omit :children; an in-world portal's
+   :children must be present and equal to `[(:root node)]`, the gui
+   emitter's inline shape."
   [node path external?]
-  (let [children (:children node)]
-    (when (and (some? children) (not (and (not external?) (= [(:root node)] children))))
-      (refuse! :unsupported-portal-children (conj path :children) :children {:children children}))))
+  (let [present? (contains? node :children)
+        children (:children node)]
+    (if external?
+      (when present?
+        (refuse! :unsupported-portal-children (conj path :children) :children {:children children}))
+      (when-not (and present? (= [(:root node)] children))
+        (refuse! :unsupported-portal-children (conj path :children) :children {:children children})))))
+
+
+(defn- world-contains-portal-or-ui?
+  [w roots]
+  (when (and (map? w) (map? (:nodes w)))
+    (or (= :top-left (get-in w [:space :origin]))
+        (boolean
+          (some (fn [root-id]
+                  (some (fn [id]
+                          (let [k (get-in w [:nodes id :op/kind])]
+                            (or (= :view/portal k) (ui-kind? k))))
+                        (reachable w root-id)))
+                roots)))))
+
+
+(defn- panel-embeds-portal-or-ui?
+  "True when a `:scene/panel`'s `:content` resolves to a World or node
+   subgraph containing a `:view/portal` or 2D UI (Rule A1), rather than an
+   ordinary non-UI/non-portal panel (Rule A6)."
+  [panel-node ui-world scene-world worlds]
+  (let [content (:content panel-node)
+        lookup-world (fn [addr]
+                       (cond
+                         (= addr (get ui-world world/world-key)) ui-world
+                         (= addr (get scene-world world/world-key)) scene-world
+                         :else (get worlds addr)))]
+    (cond
+      (qualified-keyword? content)
+      (when-let [w (lookup-world content)]
+        (world-contains-portal-or-ui? w (:roots w)))
+
+      (and (vector? content) (= 2 (count content))
+           (qualified-keyword? (first content)) (world/node-id? (second content)))
+      (when-let [w (lookup-world (first content))]
+        (let [nid (second content)]
+          (when (contains? (:nodes w) nid)
+            (boolean
+              (some (fn [id]
+                      (let [k (get-in w [:nodes id :op/kind])]
+                        (or (= :view/portal k) (ui-kind? k))))
+                    (reachable w nid))))))
+
+      (world/node-id? content)
+      (when (contains? (:nodes scene-world) content)
+        (boolean
+          (some (fn [id]
+                  (let [k (get-in scene-world [:nodes id :op/kind])]
+                    (or (= :view/portal k) (ui-kind? k))))
+                (reachable scene-world content))))
+
+      :else false)))
 
 
 (defn- check-nested
-  "Rule A1: the resolved scene must not contain another portal. A panel
-   embedding UI or portals is Rule A6's `:unsupported-scene-node`; a 2D UI
-   node inside the scene is Rule A6's `:unsupported-ui-node`."
-  [scene-world root-id path]
-  (let [hits (into {} (keep (fn [id]
-                              (let [node (get-in scene-world [:nodes id])
-                                    kind (:op/kind node)]
-                                (cond
-                                  (#{:view/portal :scene/panel} kind) [kind id]
-                                  (ui-kind? kind) [:ui/ui id])))
-                            (reachable scene-world root-id)))]
-    (when-let [inner (get hits :view/portal)]
+  "Rule A1: the resolved scene must not contain another portal or a
+   `:scene/panel` embedding UI/portals. An ordinary `:scene/panel` is Rule
+   A6's `:unsupported-scene-node`; a 2D UI node inside the scene is Rule A6's
+   `:unsupported-ui-node`."
+  [ui-world worlds scene-world root-id path]
+  (let [hits (reduce (fn [acc id]
+                       (let [node (get-in scene-world [:nodes id])
+                             kind (:op/kind node)]
+                         (cond
+                           (= :view/portal kind) (update acc :portal #(or % id))
+                           (= :scene/panel kind)
+                           (if (panel-embeds-portal-or-ui? node ui-world scene-world worlds)
+                             (update acc :embedded-panel #(or % id))
+                             (update acc :panel #(or % id)))
+                           (ui-kind? kind) (update acc :ui #(or % id))
+                           :else acc)))
+                     {}
+                     (reachable scene-world root-id))]
+    (when-let [inner (:portal hits)]
       (refuse! :nested-portal-unsupported (conj path :root) :root {:nested [:view/portal inner]}))
-    (when-let [panel (get hits :scene/panel)]
+    (when-let [panel (:embedded-panel hits)]
+      (refuse! :nested-portal-unsupported (conj path :root) :root {:nested [:scene/panel panel]}))
+    (when-let [panel (:panel hits)]
       (refuse! :unsupported-scene-node (conj path :root) :root {:nested [:scene/panel panel]}))
-    (when-let [ui (get hits :ui/ui)]
+    (when-let [ui (:ui hits)]
       (refuse! :unsupported-ui-node (conj path :root) :root
                {:reason :ui-inside-scene :node-id ui :op/kind (get-in scene-world [:nodes ui :op/kind])}))))
 
@@ -506,7 +634,7 @@
               external? (qualified-keyword? (:root node))
               [scene-world root-id] (resolve-root ui-world {:worlds worlds} node path)
               _ (check-children node path external?)
-              _ (check-nested scene-world root-id path)
+              _ (check-nested ui-world worlds scene-world root-id path)
               camera (check-camera scene-world root-id node path)
               portal {:index index
                       :id id
@@ -584,6 +712,7 @@
                                    :roots (mapv #(get path-occ [%]) roots)
                                    :nodes occ-nodes)
           :target-extent (:target-extent space)
+          :physical-target-extent (:physical-target-extent space)
           :dpi-scale (:dpi-scale space)}))
      (catch #?(:cljd Object :cljs :default :default Exception) e
        (refused ui-world e)))))
@@ -714,10 +843,11 @@
 (defn- quad-setup-and-op
   "The Parameters and vertex buffer puts plus the `fs_image` op compositing
    portal `index`'s offscreen color `color-id` (sampled at the revision its
-   render step wrote). The op is scissored to the clipped destination rect so
-   nothing outside the portal rect is touched; the in-shader clip is disabled
-   because an integer scissor is exact and carries no coverage fringe."
-  [scope index {:keys [dest-rect clip-rect]} color-id format [tw th]]
+   render step wrote). Because offscreen attachments are allocated to the
+   clipped destination extent `clip-rect` (with camera frustum cropped to the
+   clipped sub-rect when partially clipped), the quad covers `clip-rect` with
+   full [0,0]->[1,1] UVs and an exact integer scissor over `clip-rect`."
+  [scope index {:keys [clip-rect]} color-id format [tw th]]
   (let [v-id (into scope [:portal index :quad])
         p-id (into scope [:portal index :parameters])
         transform (scene/mat4 (/ 2.0 tw) 0.0 0.0 0.0
@@ -730,7 +860,7 @@
         [sx sy sw sh] clip-rect
         scissor [(scene/mfloor sx) (scene/mfloor sy)
                  (scene/mfloor sw) (scene/mfloor sh)]]
-    {:setup [(buffer-put v-id #{:vertex} (scene/pack-f32-bytes (mapcat identity (quad-vertices dest-rect))))
+    {:setup [(buffer-put v-id #{:vertex} (scene/pack-f32-bytes (mapcat identity (quad-vertices clip-rect))))
              (buffer-put p-id #{:uniform} params)]
      :op {:program image-program-id
           :entry {:vertex "vs_main" :fragment "fs_image"}
@@ -809,29 +939,39 @@
                                                 :depth-compare depth-compare})]
       (if (= :refused (:status validated))
         validated
-        (let [{:keys [portals order occurrence-world target-extent]} validated
+        (let [{:keys [portals order occurrence-world target-extent physical-target-extent]} validated
               scope (into (vec attempt-id) [(jing/segment-key segment)])
               ;; One isolated offscreen step per portal, in painter order.
-              scenes (mapv (fn [{:keys [index camera root-id scene-world] :as portal}]
-                             (let [res (scene-world/lower-scene-world
+              ;; Offscreen attachments are allocated to the clipped destination
+              ;; extent (`:clip-rect`); when partially clipped, a frustum crop
+              ;; preserves the exact unclipped camera projection inside the clip.
+              scenes (mapv (fn [{:keys [index camera root-id scene-world dest-rect clip-rect] :as portal}]
+                             (let [[dx dy dw dh] dest-rect
+                                   [cx cy cw ch] clip-rect
+                                   clipped? (not= dest-rect clip-rect)
+                                   res (scene-world/lower-scene-world
                                          scene-world root-id
-                                         {:camera-id camera
-                                          :extent [(long (nth (:dest-rect portal) 2))
-                                                   (long (nth (:dest-rect portal) 3))]
-                                          :scope (into scope [:portal index])
-                                          :textures textures
-                                          :closure closure
-                                          :depth-compare depth-compare
-                                          :programs []})]
+                                         (cond-> {:camera-id camera
+                                                  :extent [(long cw) (long ch)]
+                                                  :scope (into scope [:portal index])
+                                                  :textures textures
+                                                  :closure closure
+                                                  :depth-compare depth-compare
+                                                  :programs []}
+                                           clipped? (assoc :frustum-rect
+                                                           {:dest [dw dh]
+                                                            :offset [(- cx dx) (- cy dy)]})))]
                                {:portal portal :scene res}))
                            portals)
               scene-refusal (first (filter #(= :refused (:status (:scene %))) scenes))
-              ;; HUD runs through draw2d, each its own fragment scope.
+              ;; HUD runs through draw2d, each its own fragment scope, receiving
+              ;; the exact integer physical target extent so projection agrees
+              ;; with portal quads.
               hud (map-indexed (fn [run-index leaf-ids]
                                  (lower-hud-run occurrence-world programs
                                                 {:attempt-id attempt-id :segment segment :format format
                                                  :physical-placements physical-placements
-                                                 :target-extent target-extent}
+                                                 :target-extent physical-target-extent}
                                                 run-index leaf-ids))
                                (hud-runs order))
               hud-refusal (first (filter #(= :refused (:status %)) hud))]

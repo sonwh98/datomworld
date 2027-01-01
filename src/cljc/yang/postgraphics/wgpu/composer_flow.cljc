@@ -1173,6 +1173,378 @@
           (escaped! arbiter reserved request e))))))
 
 
+(defn- preflight-fail!
+  [reason detail]
+  (throw (ex-info (str "Display batch preflight refused: " (name reason))
+                  (assoc detail :reason reason))))
+
+
+(defn- preflight-rev
+  [v]
+  (cond
+    (nil? v) nil
+    (word/pair? v) v
+    (integer? v) (word/from-number v)
+    :else v))
+
+
+(defn- preflight-subresources-overlap?
+  [a b]
+  (and (map? a) (map? b) (= (:resource a) (:resource b))
+       (every? (fn [[k span]]
+                 (let [x (get a k 0) y (get b k 0)]
+                   (and (< x (+ y (get b span 1))) (< y (+ x (get a span 1))))))
+               [[:mip :mips] [:layer :layers]])))
+
+
+(defn- preflight-mip-extent
+  [extent mip]
+  (when (and (vector? extent) (<= 2 (count extent)))
+    (let [m (long (or mip 0))
+          w (long (nth extent 0))
+          h (long (nth extent 1))]
+      [(max 1 (unsigned-bit-shift-right w m))
+       (max 1 (unsigned-bit-shift-right h m))])))
+
+
+(defn- preflight-bounds-ok?
+  [rect [sw sh]]
+  (and (vector? rect) (<= 4 (count rect))
+       (let [x (double (nth rect 0))
+             y (double (nth rect 1))
+             w (double (nth rect 2))
+             h (double (nth rect 3))]
+         (and (<= 0.0 x) (<= 0.0 y)
+              (> w 0.0) (> h 0.0)
+              (<= (+ x w) (double sw))
+              (<= (+ y h) (double sh))))))
+
+
+(defn- preflight-check-write-rev!
+  [desc ref]
+  (let [cur (preflight-rev (:revision desc))
+        exp (preflight-rev (:dao.nao.wgpu/expected-revision ref))
+        nxt (preflight-rev (:dao.nao.wgpu/next-revision ref))]
+    (when (nil? nxt)
+      (preflight-fail! :validation {:resource (:resource ref) :reason-detail :missing-next-revision}))
+    (when-not (and (some? exp) (= exp cur))
+      (preflight-fail! :stale {:resource (:resource ref) :expected exp :current cur}))
+    (when-not (= nxt (word/add exp word/one))
+      (preflight-fail! :stale {:resource (:resource ref) :expected exp :next nxt}))
+    nxt))
+
+
+(defn- preflight-check-read-rev!
+  [desc ref]
+  (when (contains? ref :revision)
+    (let [cur (preflight-rev (:revision desc))
+          rev (preflight-rev (:revision ref))]
+      (when-not (= rev cur)
+        (preflight-fail! :stale {:resource (:resource ref) :revision rev :current cur})))))
+
+
+(defn- preflight-target
+  [vstate surface-config target write?]
+  (if (= :surface target)
+    (do
+      (when-not (and surface-config write?)
+        (preflight-fail! :validation {:target :surface :surface surface-config :write? write?}))
+      {:format (:format surface-config)
+       :extent (:extent surface-config)
+       :write nil})
+    (let [id (:resource target)
+          desc (get-in vstate [:resources id])]
+      (when-not desc
+        (preflight-fail! :missing-dependency {:resource id}))
+      (when-not (contains? (:usage desc) :render-attachment)
+        (preflight-fail! :validation {:resource id :usage (:usage desc) :required :render-attachment}))
+      (let [nxt (if write?
+                  (preflight-check-write-rev! desc target)
+                  (do (when (contains? target :dao.nao.wgpu/next-revision)
+                        (preflight-fail! :validation {:resource id :reason-detail :unexpected-next-revision}))
+                      (preflight-check-read-rev! desc target)
+                      nil))]
+        {:format (get target :format (:format desc))
+         :extent (preflight-mip-extent (:extent desc) (:mip target))
+         :write (when write? [id nxt])}))))
+
+
+(defn- preflight-render-step
+  [vstate surface-config {:keys [colors depth-stencil ops]}]
+  (let [all-targets (cond-> (into [] (mapcat #(keep % [:target :resolve])) colors)
+                      depth-stencil (conj (:target depth-stencil)))
+        depth-writes? (boolean (and depth-stencil
+                                    (or (not (:depth-read-only? depth-stencil))
+                                        (and (:stencil-store depth-stencil)
+                                             (not (:stencil-read-only? depth-stencil))))))
+        writable-targets (cond-> (into [] (mapcat #(keep % [:target :resolve])) colors)
+                           depth-writes? (conj (:target depth-stencil)))]
+    ;; B2: target aliasing (surface twice, overlapping texture subresources, depth alias)
+    (doseq [[i target] (map-indexed vector all-targets)
+            other (drop (inc i) all-targets)]
+      (when (or (and (= :surface target) (= :surface other))
+                (preflight-subresources-overlap? target other))
+        (preflight-fail! :validation {:reason-detail :aliased-target :target target :other other})))
+    ;; Validate targets, gather formats, extent and revision writes
+    (let [[color-formats extents writes]
+          (reduce (fn [[fmts exts ws] {:keys [target resolve]}]
+                    (let [t-info (preflight-target vstate surface-config target true)
+                          r-info (when resolve (preflight-target vstate surface-config resolve true))]
+                      (when (and r-info (:format t-info) (:format r-info)
+                                 (not= (:format t-info) (:format r-info)))
+                        (preflight-fail! :validation {:reason-detail :resolve-format-mismatch
+                                                      :target (:format t-info) :resolve (:format r-info)}))
+                      [(conj fmts (:format t-info))
+                       (cond-> exts
+                         (:extent t-info) (conj (:extent t-info))
+                         (and r-info (:extent r-info)) (conj (:extent r-info)))
+                       (cond-> ws
+                         (:write t-info) (conj (:write t-info))
+                         (and r-info (:write r-info)) (conj (:write r-info)))]))
+                  [[] [] []]
+                  colors)
+          depth-info (when depth-stencil
+                       (preflight-target vstate surface-config (:target depth-stencil) depth-writes?))
+          depth-format (:format depth-info)
+          extents (cond-> extents (and depth-info (:extent depth-info)) (conj (:extent depth-info)))
+          writes (cond-> writes (and depth-info (:write depth-info)) (conj (:write depth-info)))
+          step-extent (first extents)]
+      (when (and (seq extents) (some #(not= step-extent %) extents))
+        (preflight-fail! :validation {:reason-detail :attachment-extent-mismatch :extents extents}))
+      ;; Per-op B2 + B3 checks
+      (let [op-writes
+            (reduce
+              (fn [ows {:keys [program state bind vertices index scissor viewport]}]
+                ;; B2: intra-step write+sample hazard
+                (doseq [[slot binding] bind
+                        :when (and (map? binding) (:resource binding))
+                        target writable-targets]
+                  (when (preflight-subresources-overlap? target binding)
+                    (preflight-fail! :validation {:reason-detail :write-sample-hazard
+                                                  :slot slot :resource (:resource binding)})))
+                ;; B2: program binding declarations & sampler-kind mismatches
+                (when (some? program)
+                  (let [prog (get-in vstate [:programs program])]
+                    (when-not prog
+                      (preflight-fail! :stale {:program program}))
+                    (when-let [decls (:bindings prog)]
+                      (when-not (= (set (map first decls)) (set (keys bind)))
+                        (preflight-fail! :validation {:reason-detail :binding-slots-mismatch
+                                                      :program program
+                                                      :expected (mapv first decls)
+                                                      :actual (vec (keys bind))}))
+                      (doseq [[slot kind _stages _params] decls
+                              :let [binding (get bind slot)]]
+                        (if (= :sampler kind)
+                          (when-not (and (map? binding) (:sampler binding) (not (contains? binding :resource)))
+                            (preflight-fail! :validation {:reason-detail :sampler-binding-mismatch
+                                                          :slot slot :binding binding}))
+                          (when-not (and (map? binding) (:resource binding) (not (contains? binding :sampler)))
+                            (preflight-fail! :validation {:reason-detail :resource-binding-mismatch
+                                                          :slot slot :kind kind :binding binding})))))))
+                ;; B2: bound/vertex/index resource existence & revision checks
+                (let [ows (reduce (fn [ows [slot binding]]
+                                    (if (and (map? binding) (:resource binding))
+                                      (let [id (:resource binding)
+                                            desc (get-in vstate [:resources id])]
+                                        (when-not desc
+                                          (preflight-fail! :missing-dependency {:resource id :slot slot}))
+                                        (if (contains? binding :dao.nao.wgpu/next-revision)
+                                          (conj ows [id (preflight-check-write-rev! desc binding)])
+                                          (do (preflight-check-read-rev! desc binding)
+                                              ows)))
+                                      ows))
+                                  ows bind)]
+                  (doseq [[_ v] vertices
+                          :when (map? v)
+                          :let [id (:resource v)
+                                desc (get-in vstate [:resources id])]]
+                    (when-not desc
+                      (preflight-fail! :missing-dependency {:resource id}))
+                    (preflight-check-read-rev! desc v))
+                  (when (map? index)
+                    (let [id (:resource index)
+                          desc (get-in vstate [:resources id])]
+                      (when-not desc
+                        (preflight-fail! :missing-dependency {:resource id}))
+                      (preflight-check-read-rev! desc index)))
+                  ;; B3: target format consistency (when known)
+                  (when-let [targets (:targets state)]
+                    (when-not (= (count targets) (count color-formats))
+                      (preflight-fail! :validation {:reason-detail :target-count-mismatch
+                                                    :expected (count color-formats) :actual (count targets)}))
+                    (doseq [[expected target-state] (map vector color-formats targets)]
+                      (when (and (some? expected) (not= expected (:format target-state)))
+                        (preflight-fail! :validation {:reason-detail :target-format-mismatch
+                                                      :expected expected :actual (:format target-state)}))))
+                  (when-let [ds (:depth-stencil state)]
+                    (when-not depth-stencil
+                      (preflight-fail! :validation {:reason-detail :depth-stencil-missing}))
+                    (when (and (some? depth-format) (not= depth-format (:format ds)))
+                      (preflight-fail! :validation {:reason-detail :depth-format-mismatch
+                                                    :expected depth-format :actual (:format ds)}))
+                    (when (and (:write? ds) (not depth-writes?))
+                      (preflight-fail! :validation {:reason-detail :depth-read-only-write})))
+                  ;; B3: scissor & viewport extent bounds (when known)
+                  (when step-extent
+                    (when (some? scissor)
+                      (when-not (preflight-bounds-ok? scissor step-extent)
+                        (preflight-fail! :extent-out-of-bounds {:scissor scissor :extent step-extent})))
+                    (when (some? viewport)
+                      (when-not (preflight-bounds-ok? viewport step-extent)
+                        (preflight-fail! :extent-out-of-bounds {:viewport viewport :extent step-extent}))))
+                  ows))
+              []
+              ops)]
+        ;; Advance virtual revisions for written targets & writable bindings
+        (reduce (fn [vs [id nxt]]
+                  (assoc-in vs [:resources id :revision] nxt))
+                vstate
+                (into writes op-writes))))))
+
+
+(defn- preflight-copy-step
+  [vstate {:keys [source destination]}]
+  (let [src-id (:resource source)
+        dst-id (:resource destination)
+        src-desc (get-in vstate [:resources src-id])
+        dst-desc (get-in vstate [:resources dst-id])]
+    (when-not src-desc (preflight-fail! :missing-dependency {:resource src-id}))
+    (when-not dst-desc (preflight-fail! :missing-dependency {:resource dst-id}))
+    (preflight-check-read-rev! src-desc source)
+    (let [nxt (preflight-check-write-rev! dst-desc destination)]
+      (assoc-in vstate [:resources dst-id :revision] nxt))))
+
+
+(defn- preflight-compute-step
+  [vstate {:keys [ops]}]
+  (reduce (fn [vs {:keys [program bind]}]
+            (when (and (some? program) (nil? (get-in vs [:programs program])))
+              (preflight-fail! :stale {:program program}))
+            (let [writes (reduce (fn [ws [slot binding]]
+                                   (if (and (map? binding) (:resource binding))
+                                     (let [id (:resource binding)
+                                           desc (get-in vs [:resources id])]
+                                       (when-not desc
+                                         (preflight-fail! :missing-dependency {:resource id :slot slot}))
+                                       (if (contains? binding :dao.nao.wgpu/next-revision)
+                                         (conj ws [id (preflight-check-write-rev! desc binding)])
+                                         (do (preflight-check-read-rev! desc binding) ws)))
+                                     ws))
+                                 [] bind)]
+              (reduce (fn [s [id nxt]] (assoc-in s [:resources id :revision] nxt)) vs writes)))
+          vstate ops))
+
+
+(defn- preflight-pass
+  [vstate {surface :dao.nao.wgpu/surface uploads :dao.nao.wgpu/uploads steps :dao.nao.wgpu/steps}]
+  (let [surface-config (when surface
+                         (let [cfg (get-in vstate [:surfaces (:slot surface)])]
+                           (when-not (and cfg (= (:generation surface) (:generation cfg)))
+                             (preflight-fail! :stale {:surface surface :config cfg}))
+                           cfg))
+        vstate (reduce (fn [vs ref]
+                         (let [id (:resource ref)
+                               desc (get-in vs [:resources id])]
+                           (when-not desc
+                             (preflight-fail! :missing-dependency {:resource id}))
+                           (let [nxt (preflight-check-write-rev! desc ref)]
+                             (assoc-in vs [:resources id :revision] nxt))))
+                       vstate uploads)]
+    (reduce (fn [vs step]
+              (case (:kind step)
+                :render (preflight-render-step vs surface-config step)
+                :copy (preflight-copy-step vs step)
+                :compute (preflight-compute-step vs step)
+                vs))
+            vstate steps)))
+
+
+(defn- preflight-display-batch!
+  "Pure virtual projection preflight over `(:commands numbered)` seeded from
+   `device`'s committed `:surfaces`, `:resources`/`:backings`, and `:programs`.
+   Enforces submission-time B1/B2/B3 invariants before a single command
+   reaches `hand-off`, without mutating `device`, calling `boundary/append!`,
+   or rejecting live `:pending` backpressure."
+  [device numbered]
+  (let [seed {:surfaces (or (:surfaces device) {})
+              :resources (into {}
+                               (keep (fn [[id backing]]
+                                       (when-let [desc (get-in device [:backings backing])]
+                                         [id (assoc (select-keys desc [:id :kind :format :extent :usage
+                                                                       :mips :samples :generation :revision])
+                                                    :layers (if (vector? (:extent desc))
+                                                              (nth (:extent desc) 2 1)
+                                                              1))])))
+                               (:resources device))
+              :programs (or (:programs device) {})}]
+    (reduce
+      (fn [vstate {op :dao.nao.wgpu/op :as c}]
+        (case op
+          :dao.nao.wgpu/resource
+          (let [id (:dao.nao.wgpu/id c)
+                action (:dao.nao.wgpu/action c)
+                old (get-in vstate [:resources id])]
+            (case action
+              :put
+              (let [extent (:dao.nao.wgpu/extent c)
+                    exp (preflight-rev (:dao.nao.wgpu/expected-revision c))
+                    nxt (or (preflight-rev (:dao.nao.wgpu/next-revision c)) word/one)]
+                (when (and old exp (not= exp (preflight-rev (:revision old))))
+                  (preflight-fail! :stale {:resource id :expected exp :current (:revision old)}))
+                (assoc-in vstate [:resources id]
+                          {:id id
+                           :kind (:dao.nao.wgpu/kind c)
+                           :format (:dao.nao.wgpu/format c)
+                           :extent extent
+                           :usage (:dao.nao.wgpu/usage c)
+                           :mips (or (:dao.nao.wgpu/mips c) 1)
+                           :layers (if (vector? extent) (nth extent 2 1) 1)
+                           :samples (or (:dao.nao.wgpu/samples c) 1)
+                           :generation (or (:dao.nao.wgpu/generation c) (:generation old))
+                           :revision nxt}))
+
+              :patch
+              (do
+                (when-not old (preflight-fail! :stale {:resource id}))
+                (let [nxt (preflight-check-write-rev! old
+                                                      {:resource id
+                                                       :dao.nao.wgpu/expected-revision (:dao.nao.wgpu/expected-revision c)
+                                                       :dao.nao.wgpu/next-revision (:dao.nao.wgpu/next-revision c)})]
+                  (assoc-in vstate [:resources id :revision] nxt)))
+
+              :release
+              (do
+                (when-not old (preflight-fail! :stale {:resource id}))
+                (update vstate :resources dissoc id))
+
+              vstate))
+
+          :dao.nao.wgpu/program
+          (assoc-in vstate [:programs (:dao.nao.wgpu/id c)]
+                    {:digest (:dao.nao.wgpu/digest c)
+                     :bindings (vec (sort-by first (:dao.nao.wgpu/bindings c)))
+                     :vertex (:dao.nao.wgpu/vertex c)})
+
+          :dao.nao.wgpu/surface
+          (let [slot (:dao.nao.wgpu/slot c)]
+            (if (= :detach (:dao.nao.wgpu/action c))
+              (update vstate :surfaces dissoc slot)
+              (assoc-in vstate [:surfaces slot]
+                        {:slot slot
+                         :generation (:dao.nao.wgpu/generation c)
+                         :format (:dao.nao.wgpu/format c)
+                         :extent (:dao.nao.wgpu/extent c)})))
+
+          :dao.nao.wgpu/pass
+          (preflight-pass vstate c)
+
+          vstate))
+      seed
+      (:commands numbered))
+    nil))
+
+
 (defn submit-display!
   "Submit one display plan through the single-writer arbiter.
 
@@ -1197,9 +1569,11 @@
               :bound (get-in plan [:selection :attempt-id])
               :command-mismatch mismatch}
              (fn [{:keys [device]}]
-               (if (:commands plan)
-                 (composer/finalize-plan plan epoch (:last-request device))
-                 (composer/link device plan)))
+               (let [numbered (if (:commands plan)
+                                (composer/finalize-plan plan epoch (:last-request device))
+                                (composer/link device plan))]
+                 (preflight-display-batch! device numbered)
+                 numbered))
              (fn [numbered results evidence]
                (let [address (:address numbered)]
                  {:receipt {:kind :display :epoch epoch :attempt-id attempt-id

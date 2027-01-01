@@ -138,11 +138,15 @@
                   expected (fixture/tier4-expected frame)]]
       (testing label
         (doseq [probe (:probes frame)
-                :let [captured (get-in frozen [:frames label probe])]]
+                :let [exp (get expected probe)
+                      captured (get-in frozen [:frames label probe])]]
           (is (some? captured) (pr-str probe))
-          (is (within? (get expected probe) captured)
-              (str probe " golden " captured " cpu " (get expected probe)
-                   " diff " (channel-diffs (get expected probe) captured))))))))
+          (if (= fixture/sentinel exp)
+            (is (= fixture/sentinel captured)
+                (str probe " sentinel must match exactly (±0), got " captured))
+            (is (within? exp captured)
+                (str probe " golden " captured " cpu " exp
+                     " diff " (channel-diffs exp captured)))))))))
 
 
 (deftest goldens-encode-the-criteria
@@ -158,11 +162,26 @@
     (is (= [255 255 255 255] (golden "c-hud-over-portal" [44 12])) "the opaque HUD outside")
     (is (not= (golden "a-sentinel" [19 23]) (golden "c-hud-over-portal" [20 16]))
         "a HUD-blended Earth pixel differs from an unblended one"))
-  (testing "(d) the second portal wins the overlap with its own camera's pixels"
+  (testing "(d) the second portal wins the overlap (uncovered & HUD-covered) and owns its exclusive region"
     (is (not= (golden "d-two-portals" [17 23]) (golden "d-two-portals" [34 27]))
         "portal 1's Earth and portal 2's Earth under the HUD differ")
     (is (= fixture/background-bytes (golden "d-two-portals" [16 30]))
-        "portal 2's clear leaves portal 1's exclusive region untouched")))
+        "portal 2's clear leaves portal 1's exclusive region untouched")
+    (is (not= fixture/background-bytes (golden "d-two-portals" [31 33]))
+        "uncovered portal-2-over-portal-1 probe [31 33] (outside HUD [30 24 8 8]) shows portal 2's lit Earth")
+    (is (= fixture/background-bytes (golden "d-two-portals" [44 20]))
+        "portal-2-exclusive probe [44 20] (outside portal 1 and HUD) shows portal 2's clear, not sentinel")
+    (is (and (not= fixture/sentinel (golden "d-two-portals" [38 35]))
+             (not= fixture/background-bytes (golden "d-two-portals" [38 35])))
+        "portal-2-exclusive probe [38 35] shows portal 2's mesh outside portal 1"))
+  (testing "(e) zero-light 96-byte minimum lighting binding renders cleanly on real WebGPU"
+    (is (= [0 0 0 255] (golden "e-zero-light" [8 10])) "unlit triangle with 0 lights renders black")
+    (is (within? [26 51 102 255] (golden "e-zero-light" [1 1])) "environment background clear visible"))
+  (testing "(f) contrasting sRGB texture and nonuniform-scale post-interpolation normal match hardware"
+    (is (within? [188 188 188 255] (golden "f-contrast-nonuniform" [8 16]))
+        "hardware decodes sRGB texels before bilinear filtering (midpoint ~188, not ~128)")
+    (is (within? [128 128 128 255] (golden "f-contrast-nonuniform" [24 16]))
+        "nonuniform-scale mesh normalizes transformed normals after interpolation")))
 
 
 (deftest goldens-lock-the-offscreen-format-decision
@@ -236,11 +255,20 @@
                        expected (fixture/tier4-expected frame)]]
            (is (some? sample) label)
            (is (= (count (:probes frame)) (count (:pixels sample))) label)
-           (doseq [[probe pixel] (map vector (:probes frame) (:pixels sample))]
-             (is (within? (get expected probe) pixel)
-                 (str label " " (pr-str probe) " gpu " pixel " cpu " (get expected probe)))
-             (is (within? (get-in frozen [label probe]) pixel)
-                 (str label " " (pr-str probe) " gpu " pixel " golden")))))
+           (doseq [[probe pixel] (map vector (:probes frame) (:pixels sample))
+                   :let [exp (get expected probe)
+                         gold (get-in frozen [label probe])]]
+             (if (= fixture/sentinel exp)
+               (do
+                 (is (= fixture/sentinel pixel)
+                     (str label " " (pr-str probe) " live sentinel must match exactly (±0), got " pixel))
+                 (is (= gold pixel)
+                     (str label " " (pr-str probe) " live sentinel must match golden exactly (±0)")))
+               (do
+                 (is (within? exp pixel)
+                     (str label " " (pr-str probe) " gpu " pixel " cpu " exp))
+                 (is (within? gold pixel)
+                     (str label " " (pr-str probe) " gpu " pixel " golden " gold)))))))
        (is true "Gate 4 live browser readback skipped (set POSTGRAPHICS_GATE4_LIVE=1 to run)"))
      :default
      (is true "Gate 4 live browser readback runs on JVM with POSTGRAPHICS_GATE4_LIVE=1")))

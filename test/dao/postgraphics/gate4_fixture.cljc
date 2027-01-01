@@ -186,7 +186,7 @@
    (ui-world portals hud-shapes [0 0]))
   ([portals hud-shapes hud-origin]
    (let [ref (fn [id] [:gate4/ui id])
-         viewport-id (fn [p] (keyword (name (:id p)) "viewport"))
+         viewport-id (fn [p] (keyword (str (name (:id p)) "-viewport")))
          portal-node (fn [{:keys [id extent camera]}]
                        {:id id :op/kind :view/portal :root :gate4/scene :camera camera
                         :extent (mapv double extent) :clip [:rect (into [0 0] extent)]})
@@ -273,13 +273,103 @@
      :source :gate4/test}))
 
 
+(def contrast-textures
+  "2x1 contrasting black/white sRGB texture for verifying per-texel sRGB
+   decoding prior to bilinear filtering (midpoint linear = 0.5, sRGB ~ 188,
+   NOT pre-decoded midpoint 0.214 / sRGB ~ 128)."
+  (assoc textures
+         :gate4/bw-contrast {:rgba [0 0 0 255 255 255 255 255] :width 2 :height 1}))
+
+
+(defn zero-light-ui-world
+  "An in-world portal whose scene has ZERO lights (no ambient, no directional
+   lights), exercising the 96-byte minimum Lighting storage binding with one
+   zeroed dummy Light per docs/design/dao.postgraphics.v10.md §6."
+  []
+  (let [pose {:position [0.0 0.0 0.0] :orientation [0.0 0.0 0.0 1.0]}]
+    {:dao.postgraphics/world :gate4/zero-light
+     :frame 1
+     :dao.postgraphics/profile :profile/earth-moon
+     :clocks {:master :display :anchor-us 0 :display {:tick 0 :hz 60}}
+     :space {:id :space/ui :units :px :origin :top-left :extent [16.0 16.0]}
+     :roots [:root]
+     :nodes {:root {:id :root :op/kind :ui/group :children [[:gate4/zero-light :viewport]]}
+             :viewport {:id :viewport :op/kind :ui/group
+                        :children [[:gate4/zero-light :portal]]}
+             :portal {:id :portal :op/kind :view/portal :root [:gate4/zero-light :scene-3d]
+                      :camera :camera :extent [16.0 16.0] :children [[:gate4/zero-light :scene-3d]]}
+             :scene-3d {:id :scene-3d :op/kind :scene/group :units :metres
+                        :children [[:gate4/zero-light :camera] [:gate4/zero-light :env]
+                                   [:gate4/zero-light :tri]]}
+             :camera {:id :camera :op/kind :scene/camera :projection :perspective
+                      :vertical-fov-deg 90.0 :near 0.1 :far 100.0 :pose pose}
+             :env {:id :env :op/kind :scene/environment :background [0.1 0.2 0.4 1.0]}
+             :tri {:id :tri :op/kind :scene/geometry :topology :triangles
+                   :vertices [[-3.5 -3.5 -5.0] [3.5 -3.5 -5.0] [0.0 3.5 -5.0]]
+                   :normals [[0.0 0.0 1.0] [0.0 0.0 1.0] [0.0 0.0 1.0]]
+                   :indices [[0 1 2]] :color [1.0 1.0 1.0 1.0]}}
+     :definitions []
+     :source :gate4/test}))
+
+
+(defn contrast-nonuniform-ui-world
+  "An in-world portal with (1) a quad sampling the 2x1 black/white contrasting
+   sRGB texture at exact UV midpoint (0.5, 0.5) under unit white ambient, and
+   (2) a nonuniform-scaled lit quad (`[:scale 4.0 1.0 1.0]`) with distinct
+   vertex normals so post-interpolation normalization differs cleanly from
+   pre-normalized interpolation."
+  []
+  (let [pose {:position [0.0 0.0 0.0] :orientation [0.0 0.0 0.0 1.0]}]
+    {:dao.postgraphics/world :gate4/contrast
+     :frame 1
+     :dao.postgraphics/profile :profile/earth-moon
+     :clocks {:master :display :anchor-us 0 :display {:tick 0 :hz 60}}
+     :space {:id :space/ui :units :px :origin :top-left :extent [32.0 32.0]}
+     :roots [:root]
+     :nodes {:root {:id :root :op/kind :ui/group :children [[:gate4/contrast :viewport]]}
+             :viewport {:id :viewport :op/kind :ui/group
+                        :children [[:gate4/contrast :portal]]}
+             :portal {:id :portal :op/kind :view/portal :root [:gate4/contrast :scene-3d]
+                      :camera :camera :extent [32.0 32.0] :children [[:gate4/contrast :scene-3d]]}
+             :scene-3d {:id :scene-3d :op/kind :scene/group :units :metres
+                        :children [[:gate4/contrast :camera] [:gate4/contrast :env]
+                                   [:gate4/contrast :light] [:gate4/contrast :tex-quad]
+                                   [:gate4/contrast :scale-quad]]}
+             :camera {:id :camera :op/kind :scene/camera :projection :perspective
+                      :vertical-fov-deg 90.0 :near 0.1 :far 100.0 :pose pose}
+             :env {:id :env :op/kind :scene/environment
+                   :ambient [0.0 0.0 0.0] :background [0.05 0.05 0.05 1.0]}
+             :light {:id :light :op/kind :light/directional
+                     :pose {:position [0.0 0.0 0.0] :orientation (light-orientation [1.0 0.0 0.0])}
+                     :illuminance 1.0 :color [1.0 1.0 1.0]}
+             ;; Left half of portal: constant UV 0.5 samples exact 50/50 blend of black & white texels,
+             ;; normal +X faces the light directly (n.l = 1.0) so output = linear_to_srgb(0.5) ≈ 188.
+             :tex-quad {:id :tex-quad :op/kind :scene/geometry :topology :triangles
+                        :vertices [[-5.0 -5.0 -5.0] [0.0 -5.0 -5.0] [0.0 5.0 -5.0] [-5.0 5.0 -5.0]]
+                        :normals [[1.0 0.0 0.0] [1.0 0.0 0.0] [1.0 0.0 0.0] [1.0 0.0 0.0]]
+                        :uvs [[0.5 0.5] [0.5 0.5] [0.5 0.5] [0.5 0.5]]
+                        :indices [[0 1 2] [0 2 3]]
+                        :texture :gate4/bw-contrast
+                        :color [1.0 1.0 1.0 1.0]}
+             ;; Right half of portal: nonuniform scale [4 1 1] shrinks X normal component by 1/4,
+             ;; interpolating [0.25 0 0] and [0 1 0] before fragment normalization!
+             :scale-quad {:id :scale-quad :op/kind :scene/geometry :topology :triangles
+                          :transform [:scale 4.0 1.0 1.0]
+                          :vertices [[0.0 -5.0 -5.0] [1.25 -5.0 -5.0] [1.25 5.0 -5.0] [0.0 5.0 -5.0]]
+                          :normals [[1.0 0.0 0.0] [0.0 1.0 0.0] [0.0 1.0 0.0] [1.0 0.0 0.0]]
+                          :indices [[0 1 2] [0 2 3]]
+                          :color [1.0 1.0 1.0 1.0]}}
+     :definitions [:gate4/bw-contrast]
+     :source :gate4/test}))
+
+
 (def lower-opts
   "Default lowering options for the fixture worlds."
   {:attempt-id [9 0]
    :segment :gate4
    :format :rgba8unorm-srgb
    :worlds worlds
-   :textures textures
+   :textures contrast-textures
    :closure closure})
 
 
@@ -369,11 +459,11 @@
     (doseq [entry order]
       (cond
         (= :portal (:kind entry))
-        (let [{[dx dy] :dest-rect, [cx cy cw ch] :clip-rect} (nth portals (:index entry))
+        (let [{[cx cy cw ch] :clip-rect} (nth portals (:index entry))
               img (images (:index entry))]
           (doseq [y (range (long cy) (long (+ cy ch)))
                   x (range (long cx) (long (+ cx cw)))]
-            (swap! root assoc [x y] (cpu-over (cpu-decode-bytes ((:get img) (- x (long dx)) (- y (long dy))))
+            (swap! root assoc [x y] (cpu-over (cpu-decode-bytes ((:get img) (- x (long cx)) (- y (long cy))))
                                               (get @root [x y])))))
 
         :else
@@ -445,7 +535,18 @@
    {:label :d-two-portals
     :ui-world (ui-world two-portals hud-over-all) :hud hud-over-all
     :depth-compare scene-world/default-depth-compare
-    :probes [[17 23] [8 8] [16 30] [34 27] [33 29] [31 29] [8 42] [60 46] [19 40]]}])
+    ;; [17 23] portal-1 Earth; [8 8] [16 30] portal-1 exclusive clear;
+    ;; [31 33] uncovered portal-2-over-portal-1 lit Earth (outside HUD [30 24 8 8]);
+    ;; [34 27] [33 29] [31 29] HUD over overlap;
+    ;; [44 20] [38 35] portal-2 exclusive (outside portal-1 & HUD);
+    ;; [8 42] opaque HUD outside; [60 46] [19 40] sentinel.
+    :probes [[17 23] [8 8] [16 30] [31 33] [34 27] [33 29] [31 29] [44 20] [38 35] [8 42] [60 46] [19 40]]}
+   {:label :e-zero-light
+    :ui-world (zero-light-ui-world) :hud [] :depth-compare scene-world/default-depth-compare
+    :probes [[1 1] [8 10] [14 1]]}
+   {:label :f-contrast-nonuniform
+    :ui-world (contrast-nonuniform-ui-world) :hud [] :depth-compare scene-world/default-depth-compare
+    :probes [[8 16] [24 16]]}])
 
 
 (defn tier4-lowered

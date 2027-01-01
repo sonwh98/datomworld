@@ -17,14 +17,21 @@
    `yang.postgraphics.wgpu.portal`.
 
    Refusals are fail closed, `{:status :refused :reason kw :diagnostics [...]}`,
-   with nothing emitted: unresolved texture refs, unsupported depth compare,
-   material models other than `:material/blinn-phong`, nested portals, 2D UI
-   inside a scene group, and every scene node Slice 0D cannot honor exactly
-   (panels, bulk instances, skinning, shadows, point or spot lights, line
-   topology, non-perspective cameras, tonemapping, depth of field, image-based
-   lighting, fog, bloom, grading). Nothing is silently approximated. Back
-   faces are not culled (`:cull :none`), matching the CPU rasterizer, which
-   has no culling; a closed mesh renders identically either way."
+   with nothing emitted: unresolved texture refs (including prototype refs
+   shadowed by a material `:base-color`), unsupported depth compare, material
+   models other than `:material/blinn-phong`, nested portals, 2D UI inside a
+   scene group, and every scene node Slice 0D cannot honor exactly (panels,
+   bulk `:scene/instances` — explicitly deferred past Slice 0D per Architect
+   disposition 1798844000000 Q2 while retaining `:scene/geometry` and single
+   `:scene/instance` without `:skin`/`:morphs`/`:attributes` — skinning,
+   shadows, point or spot lights, line topology, non-perspective cameras,
+   tonemapping, depth of field, image-based lighting, fog, bloom, grading,
+   per-vertex `:colors`, explicit `:double-sided? false`, and empty or
+   non-multiple-of-3 non-indexed vertex lists). Nothing is silently
+   approximated. Absent `:indices` on triangle geometry with a positive
+   multiple-of-3 vertex count generates sequential `[0 1 2] ...` triangles.
+   Omitted or `:double-sided? true` draws emit `:cull :none`, matching the
+   CPU rasterizer; explicit `:double-sided? false` is refused fail-closed."
   (:require [dao.host.bytes :as bytes]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
@@ -147,12 +154,30 @@
                   (quaternion->mat4 orientation)))
 
 
-(defn- pose-direction
+(defn- mat4-transform-dir
+  "Transform a 3D direction vector by column-major 4x4 matrix `m` with
+   homogeneous w=0 so translation never contaminates directions."
+  [m [x y z]]
+  (let [x (double x) y (double y) z (double z)]
+    [(+ (* (nth m 0) x) (* (nth m 4) y) (* (nth m 8) z))
+     (+ (* (nth m 1) x) (* (nth m 5) y) (* (nth m 9) z))
+     (+ (* (nth m 2) x) (* (nth m 6) y) (* (nth m 10) z))]))
+
+
+(defn- world-direction
   "Unit vector a directional emitter's local -Z axis points along under
-   pose. `yang.gui/light-node` builds that pose from the legacy direction,
-   which points from surface to light (v11 §3), so this recovers it."
-  [pose]
-  (scene/vec3-normalize (vec (scene/pose-point pose [0.0 0.0 -1.0]))))
+   `own-model * pose->mat4(pose)`, transformed with homogeneous w=0 so
+   position/translation never contaminates direction. `yang.gui/light-node`
+   builds that pose from the legacy direction pointing from surface to light
+   (v11 §3), so this recovers it."
+  [own-model pose path]
+  (let [world-mat (scene/mat4-mul own-model (pose->mat4 pose))
+        raw (mat4-transform-dir world-mat [0.0 0.0 -1.0])
+        len (scene/msqrt (reduce + (map #(* (double %) (double %)) raw)))]
+    (when-not (and (scene/finite-number? len) (> len 0.0))
+      (refuse! :unsupported-scene-node (conj path :pose) :pose
+               {:reason :light-direction-degenerate :raw raw}))
+    (scene/vec3-normalize raw)))
 
 
 (defn- transform->mat4
@@ -219,6 +244,9 @@
 
 
 (defn- positive-u32?
+  "Portable mathematical-integer check in [1, 2^32-1]. Fractional values such
+   as 32.5 are refused across CLJ, CLJS, and CLJD; note that in JS/CLJS an
+   integral double (e.g. 32.0) is indistinguishable from 32."
   [x]
   (and (integer? x) (<= 1 x 4294967295)))
 
@@ -263,6 +291,11 @@
                                :keys (vec (filter #(contains? m %) pbr-only-keys))}))
             _ (when (and (contains? m :alpha-mode) (not= :opaque (:alpha-mode m)))
                 (unsupported! {:reason :alpha-mode-unsupported :alpha-mode (:alpha-mode m)}))
+            _ (when (and (contains? m :double-sided?) (not (true? (:double-sided? m))))
+                (unsupported! {:reason (if (false? (:double-sided? m))
+                                         :single-sided-culling-unsupported
+                                         :double-sided-invalid)
+                               :double-sided? (:double-sided? m)}))
             base (:base-color m)
             _ (when (and (some? base) (not (qualified-keyword? base)))
                 (unsupported! {:reason :base-color-invalid :base-color base}))
@@ -314,14 +347,25 @@
 
 
 (defn- pack-geometry
-  "Pack an indexed triangle geometry into the shaders/mesh vertex layout
-   (color is the material's sRGB base-color factor), plus 4-byte-aligned
-   u16 or u32 indices. Normals are required: the shader normalizes whatever
-   it is given and a missing normal set has no faithful substitute; so are
-   UVs on a textured geometry."
-  [{:keys [topology vertices indices normals uvs]} factor textured? path]
+  "Pack a triangle geometry into the shaders/mesh vertex layout (color is
+   the material's sRGB base-color factor), plus 4-byte-aligned u16 or u32
+   indices. Normals are required: the shader normalizes whatever it is given
+   and a missing normal set has no faithful substitute; so are UVs on a
+   textured geometry. Absent `:indices` generates sequential triangles when
+   the vertex count is a positive multiple of 3; empty `:indices`, per-vertex
+   `:colors`, and explicit `:double-sided? false` are refused fail-closed."
+  [{:keys [topology vertices indices normals uvs] :as geometry} factor textured? path]
   (when-not (= :triangles topology)
     (refuse! :unsupported-scene-node (conj path :topology) :topology {:topology topology}))
+  (when (contains? geometry :colors)
+    (refuse! :unsupported-scene-node (conj path :colors) :colors
+             {:reason :vertex-colors-unsupported}))
+  (when (and (contains? geometry :double-sided?) (not (true? (:double-sided? geometry))))
+    (refuse! :unsupported-scene-node (conj path :double-sided?) :double-sided?
+             {:reason (if (false? (:double-sided? geometry))
+                        :single-sided-culling-unsupported
+                        :double-sided-invalid)
+              :double-sided? (:double-sided? geometry)}))
   (when-not (and (vector? vertices) (vec3-vector? vertices (count vertices)))
     (refuse! :unsupported-scene-node (conj path :vertices) :vertices
              {:reason :vertices-invalid :vertices vertices}))
@@ -336,13 +380,22 @@
                          (every? #(and (vector? %) (= 2 (count %)) (every? scene/finite-number? %)) uvs))))
       (refuse! :unsupported-scene-node (conj path :uvs) :uvs
                {:reason :uvs-required :textured? textured?}))
-    (let [tris (or indices [])
-          _ (when-not (and (vector? tris)
-                           (every? #(and (vector? %) (= 3 (count %))
-                                         (every? (fn [i] (and (integer? i) (<= 0 i (dec n)))) %))
-                                   tris))
-              (refuse! :unsupported-scene-node (conj path :indices) :indices
-                       {:reason :indices-invalid :triangles (count tris)}))
+    (let [tris (if (contains? geometry :indices)
+                 (do
+                   (when-not (and (vector? indices) (pos? (count indices))
+                                  (every? #(and (vector? %) (= 3 (count %))
+                                                (every? (fn [i] (and (integer? i) (<= 0 i (dec n)))) %))
+                                          indices))
+                     (refuse! :unsupported-scene-node (conj path :indices) :indices
+                              {:reason (if (and (vector? indices) (empty? indices))
+                                         :indices-empty
+                                         :indices-invalid)
+                               :triangles (when (vector? indices) (count indices))}))
+                   indices)
+                 (if (zero? (mod n 3))
+                   (mapv vec (partition 3 (range n)))
+                   (refuse! :unsupported-scene-node (conj path :indices) :indices
+                            {:reason :indices-required :vertex-count n})))
           uv (fn [i] (if (and (vector? uvs) (< i (count uvs))) (nth uvs i) [0.0 0.0]))
           floats (mapcat (fn [i]
                            (let [[px py pz] (nth vertices i)
@@ -360,7 +413,8 @@
       {:vertex-bytes (scene/pack-f32-bytes floats)
        :index-bytes (bytes/from-vector (into raw (repeat pad 0)))
        :index-format (if short? :uint16 :uint32)
-       :index-count (count flat)})))
+       :index-count (count flat)
+       :triangles tris})))
 
 
 (defn- texture-put
@@ -425,8 +479,10 @@
 
 (defn- camera-of
   "Projection and world pose of the `:scene/camera` node camera-id views
-   through, at the offscreen extent's aspect ratio."
-  [world camera-id extent path]
+   through, composed with its accumulated ancestor+own transform `camera-model`,
+   at the offscreen extent's aspect ratio (or full portal destination aspect
+   with NDC sub-frustum crop when `frustum-rect` is supplied)."
+  [world camera-id camera-model extent frustum-rect path]
   (let [{:keys [op/kind projection near far] :as cam} (get-in world [:nodes camera-id])]
     (when-not (= :scene/camera kind)
       (refuse! :portal-camera-unresolved (conj path :camera) :camera
@@ -446,29 +502,52 @@
                  {:reason :camera-invalid :vertical-fov-deg fov :near near :far far}))
       (let [[width height] extent
             pose (pose-of cam (conj path :camera) :camera false)
-            view (scene/mat4-invert (pose->mat4 pose))
-            view-proj (scene/build-camera {:camera3d/projection :perspective
-                                           :camera3d/fov fov
-                                           :camera3d/near near
-                                           :camera3d/far far
-                                           :camera3d/aspect (/ (double width) (double height))
-                                           :camera3d/view-matrix view}
-                                          width height)]
-        (when-not (every? scene/finite-number? view-proj)
+            world-mat (scene/mat4-mul camera-model (pose->mat4 pose))
+            view (scene/mat4-invert world-mat)
+            aspect (if-let [[dw dh] (:dest frustum-rect)]
+                     (/ (double dw) (double dh))
+                     (/ (double width) (double height)))
+            raw-vp (scene/build-camera {:camera3d/projection :perspective
+                                        :camera3d/fov fov
+                                        :camera3d/near near
+                                        :camera3d/far far
+                                        :camera3d/aspect aspect
+                                        :camera3d/view-matrix view}
+                                       width height)
+            view-proj (if-let [{[dw dh] :dest [ox oy] :offset} frustum-rect]
+                        (let [dw (double dw) dh (double dh)
+                              cw (double width) ch (double height)
+                              ox (double ox) oy (double oy)
+                              sx (/ dw cw)
+                              sy (/ dh ch)
+                              tx (/ (- dw cw (* 2.0 ox)) cw)
+                              ty (/ (+ (- ch dh) (* 2.0 oy)) ch)
+                              crop (scene/mat4 sx 0.0 0.0 0.0
+                                               0.0 sy 0.0 0.0
+                                               0.0 0.0 1.0 0.0
+                                               tx ty 0.0 1.0)]
+                          (scene/mat4-mul crop raw-vp))
+                        raw-vp)
+            cam-pos [(double (nth world-mat 12))
+                     (double (nth world-mat 13))
+                     (double (nth world-mat 14))]]
+        (when-not (and (every? scene/finite-number? view)
+                       (every? scene/finite-number? view-proj)
+                       (every? scene/finite-number? cam-pos))
           (refuse! :unsupported-scene-node (conj path :camera) :camera
                    {:reason :camera-matrix-invalid :near near :far far}))
-        {:view-proj view-proj :position (mapv double (:position pose))}))))
+        {:view-proj view-proj :position cam-pos}))))
 
 
 (defn- light-of
-  [{:keys [illuminance color] :as node} path]
+  [{:keys [illuminance color] :as node} own-model path]
   (when (or (contains? node :shadows)
             (not (and (scene/finite-number? illuminance) (pos? (double illuminance)))))
     (refuse! :unsupported-scene-node path :illuminance
              {:reason :light-unsupported :illuminance illuminance :shadows (:shadows node)}))
   {:color (vec (take 3 (rgba-of (or color [1.0 1.0 1.0]) (conj path :color) :color)))
    :illuminance (double illuminance)
-   :direction (pose-direction (pose-of node path :pose true))})
+   :direction (world-direction own-model (pose-of node path :pose true) path)})
 
 
 (defn- environment-of
@@ -553,19 +632,21 @@
                          {:reason :instancing-unsupported
                           :keys (vec (filter #(contains? node %) instance-only-keys))}))
             proto (if instance? (instance-geometry node closure path) node)
-            material (material-of node path)]
+            material (material-of node path)
+            declared-textures (vec (distinct (remove nil? [(:texture proto) (:texture material)])))]
         (update acc :draws conj
                 {:node-id id
                  :path path
                  :model own-model
                  :geometry proto
+                 :declared-textures declared-textures
                  :material (cond-> material (nil? (:texture material)) (assoc :texture (:texture proto)))}))
 
       :light/directional
-      (update acc :lights conj (light-of node path))
+      (update acc :lights conj (light-of node own-model path))
 
       :scene/camera
-      (update acc :cameras conj id)
+      (update acc :cameras conj {:id id :model own-model})
 
       :scene/environment
       (do (when (:environment acc)
@@ -594,22 +675,27 @@
 
 (defn- lighting-bytes
   "The shaders/mesh Lighting storage block: camera_count, specular,
-   emissive_enabled, then one 48-byte Light record per light. Colors are
-   authored sRGB with intensity in w; specular is linear; vectors are unit
-   directions from surface to light. `emissive_enabled.w` of 1 enables
-   lighting; emissive RGB is zero. `camera_count.w` is the number of Light
-   records the shader loops over, the ambient record first, as the p1
-   fixture's block does; a count of directional lights alone would leave
-   the loop at the ambient record and never reach the sun."
+   emissive_enabled, then one 48-byte Light record per light (minimum one
+   zeroed dummy Light when logical count is 0, giving a 96-byte minimum
+   binding per docs/design/dao.postgraphics.v10.md §6). Colors are authored
+   sRGB with intensity in w; specular is linear; vectors are unit directions
+   from surface to light. `emissive_enabled.w` of 1 enables lighting;
+   emissive RGB is zero. `camera_count.w` is the logical number of Light
+   records the shader loops over, the ambient record first."
   [camera-position {:keys [specular shininess]} ambient lights]
-  (scene/pack-f32-bytes
-    (concat camera-position [(double (+ (count lights) (if ambient 1 0)))]
-            specular [shininess]
-            [0.0 0.0 0.0 1.0]
-            (when ambient (concat ambient [1.0] [0.0 0.0 0.0 0.0] [-1.0 0.0 0.0 0.0]))
-            (mapcat (fn [{:keys [color illuminance direction]}]
-                      (concat (conj color illuminance) (conj direction 0.0) [1.0 0.0 0.0 0.0]))
-                    lights))))
+  (let [logical-count (+ (count lights) (if ambient 1 0))
+        records (if (zero? logical-count)
+                  (repeat 12 0.0)
+                  (concat
+                    (when ambient (concat ambient [1.0] [0.0 0.0 0.0 0.0] [-1.0 0.0 0.0 0.0]))
+                    (mapcat (fn [{:keys [color illuminance direction]}]
+                              (concat (conj color illuminance) (conj direction 0.0) [1.0 0.0 0.0 0.0]))
+                            lights)))]
+    (scene/pack-f32-bytes
+      (concat camera-position [(double logical-count)]
+              specular [shininess]
+              [0.0 0.0 0.0 1.0]
+              records))))
 
 
 (defn- mesh-buffer-id
@@ -637,7 +723,7 @@
       :dao.nao.wgpu/bindings [[[0 0] :uniform #{:vertex} {:min-size 192}]
                               [[1 0] :texture #{:fragment} {:sample :float :dim :2d}]
                               [[1 1] :sampler #{:fragment} {:kind :filtering}]
-                              [[2 0] :read-only-storage #{:fragment} {}]]
+                              [[2 0] :read-only-storage #{:fragment} {:min-size 96}]]
       :dao.nao.wgpu/vertex [vertex-layout]}]))
 
 
@@ -669,7 +755,7 @@
    `{:status :refused :reason kw :diagnostics [...]}` with nothing emitted."
   [world root-id opts]
   (try
-    (let [{:keys [camera-id extent scope textures closure depth-compare depth-clear programs]
+    (let [{:keys [camera-id extent scope textures closure depth-compare depth-clear programs frustum-rect]
            :or {depth-compare default-depth-compare depth-clear 1.0 textures {} closure {}}}
           opts
           root-address (get world world/world-key)
@@ -690,21 +776,25 @@
               (refuse! :invalid-portal-extent [] :scope {:scope scope}))
           walked (walk world root-address closure (scene/identity-mat4) [root-address root-id] #{}
                        {:draws [] :lights [] :cameras []} [root-address root-id])
-          camera-id (let [reachable-cams (set (:cameras walked))]
+          cam-entry (let [cams (:cameras walked)]
                       (cond
                         (some? camera-id)
-                        (if (contains? reachable-cams camera-id)
-                          camera-id
-                          (refuse! :portal-camera-unresolved [:nodes root-id] :camera
-                                   {:reason :camera-unreachable :camera camera-id :cameras (:cameras walked)}))
-                        (= 1 (count (:cameras walked))) (first (:cameras walked))
+                        (or (first (filter #(= camera-id (:id %)) cams))
+                            (refuse! :portal-camera-unresolved [:nodes root-id] :camera
+                                     {:reason :camera-unreachable :camera camera-id :cameras (mapv :id cams)}))
+                        (= 1 (count cams)) (first cams)
                         :else (refuse! :portal-camera-unresolved [:nodes root-id] :camera
-                                       {:reason :camera-ambiguous-or-missing :cameras (:cameras walked)})))
-          camera (camera-of world camera-id extent [root-address root-id])
+                                       {:reason :camera-ambiguous-or-missing :cameras (mapv :id cams)})))
+          camera (camera-of world (:id cam-entry) (:model cam-entry) extent frustum-rect [root-address root-id])
           ambient (get-in walked [:environment :ambient])
           lights (vec (:lights walked))
           draws (vec (map-indexed
-                       (fn [i {:keys [node-id path model geometry material]}]
+                       (fn [i {:keys [node-id path model geometry material declared-textures]}]
+                         ;; Rule A7: validate every declared texture reference (prototype and
+                         ;; material) before choosing the effective draw texture so a shadowed
+                         ;; unresolved prototype reference can never escape validation.
+                         (doseq [addr declared-textures]
+                           (texture-of textures addr path))
                          (let [texture (when (:texture material)
                                          (texture-of textures (:texture material) path))
                                packed (pack-geometry geometry (:factor material) (some? texture) path)]
@@ -721,7 +811,7 @@
                                   :vertices (:vertices geometry)
                                   :uvs (:uvs geometry)
                                   :normals (:normals geometry)
-                                  :triangles (:indices geometry))))
+                                  :triangles (:triangles packed))))
                        (:draws walked)))
           [width height] extent
           untextured? (boolean (some #(nil? (:texture %)) draws))
@@ -814,13 +904,50 @@
   (fn [c] (max 0.0 (min 1.0 (double c)))))
 
 
+(defn- texel-byte-at
+  [rgba idx]
+  (if (bytes/bytes? rgba)
+    (bytes/get rgba idx)
+    (nth rgba idx)))
+
+
 (defn- sample-linear
   "The texel `shaders/mesh` samples from an `:rgba8unorm-srgb` base-color
-   view: WebGPU bilinear clamp-to-edge sampling, decoded to linear RGB."
+   view: WebGPU normalized bilinear CLAMP_TO_EDGE with per-texel sRGB->linear
+   decoding BEFORE filtering interpolation, matching hardware sRGB sampling."
   [{:keys [rgba width height]} u v]
-  (let [texel (scene/sample-texture-2d {:rgba rgba :width width :height height} u v)
-        linear (scene/srgb->linear (vec texel))]
-    [(nth linear 0) (nth linear 1) (nth linear 2) (double (nth texel 3))]))
+  (let [w (int width)
+        h (int height)
+        u' (max 0.0 (min 1.0 (double u)))
+        v' (max 0.0 (min 1.0 (double v)))
+        tx (- (* u' (double w)) 0.5)
+        ty (- (* v' (double h)) 0.5)
+        x0 (int (scene/mfloor tx))
+        y0 (int (scene/mfloor ty))
+        fx (- tx (double x0))
+        fy (- ty (double y0))
+        texel (fn [x y]
+                (let [cx (max 0 (min (dec w) x))
+                      cy (max 0 (min (dec h) y))
+                      off (* 4 (+ cx (* w cy)))
+                      srgb [(/ (double (texel-byte-at rgba off)) 255.0)
+                            (/ (double (texel-byte-at rgba (+ off 1))) 255.0)
+                            (/ (double (texel-byte-at rgba (+ off 2))) 255.0)
+                            (/ (double (texel-byte-at rgba (+ off 3))) 255.0)]
+                      lin (scene/srgb->linear srgb)]
+                  [(nth lin 0) (nth lin 1) (nth lin 2) (nth srgb 3)]))
+        a (texel x0 y0)
+        b (texel (inc x0) y0)
+        c (texel x0 (inc y0))
+        d (texel (inc x0) (inc y0))
+        w00 (* (- 1.0 fx) (- 1.0 fy))
+        w10 (* fx (- 1.0 fy))
+        w01 (* (- 1.0 fx) fy)
+        w11 (* fx fy)]
+    (mapv (fn [i]
+            (+ (* (nth a i) w00) (* (nth b i) w10)
+               (* (nth c i) w01) (* (nth d i) w11)))
+          [0 1 2 3])))
 
 
 (defn- mesh-shader-shade
@@ -866,6 +993,29 @@
      :uv uv :normal normal :world-pos world-pos :color color}))
 
 
+(defn- prepare-mesh-vertex
+  "Transform an object-space vertex into clip space plus its world-space
+   lighting bundle `[uv normal world-pos color]`, keeping the transformed
+   normal UNNORMALIZED until fragment shading to match `mesh.wgsl:125,133`."
+  [mvp model-m normal-m vert [uv obj-normal _obj-pos color]]
+  (let [[vx vy vz] vert
+        world-pos [(+ (* (nth model-m 0) vx)
+                      (* (nth model-m 4) vy)
+                      (* (nth model-m 8) vz)
+                      (nth model-m 12))
+                   (+ (* (nth model-m 1) vx)
+                      (* (nth model-m 5) vy)
+                      (* (nth model-m 9) vz)
+                      (nth model-m 13))
+                   (+ (* (nth model-m 2) vx)
+                      (* (nth model-m 6) vy)
+                      (* (nth model-m 10) vz)
+                      (nth model-m 14))]
+        normal (scene/apply-normal-matrix normal-m obj-normal)]
+    {:clip (scene/clip-coords mvp vert)
+     :bundle [uv normal world-pos color]}))
+
+
 (defn scene-world-cpu-draws
   "CPU-rasterizer descriptors from a successful `lower-scene-world` result,
    derived from the same lowered state the GPU commands carry.
@@ -895,8 +1045,8 @@
                                           (nth (:vertices d) i)
                                           (:factor d)])
                                  vertex (fn [i]
-                                          (scene/prepare-vertex (:mvp d) (:model d) normal-m
-                                                                (nth (:vertices d) i) (attrs i)))]
+                                          (prepare-mesh-vertex (:mvp d) (:model d) normal-m
+                                                               (nth (:vertices d) i) (attrs i)))]
                              (keep (fn [tri]
                                      (let [p0 (vertex (nth tri 0))
                                            p1 (vertex (nth tri 1))
