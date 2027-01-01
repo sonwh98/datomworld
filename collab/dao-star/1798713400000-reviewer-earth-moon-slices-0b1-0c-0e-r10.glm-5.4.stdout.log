@@ -1,0 +1,143 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Auto mode works for now, and its classifier requests are billed as before. These classifier requests will end by February 16, 2027. After that, in sessions like this one, actions that need a check ask you first or don't run. Auto mode will need a Claude model. Otherwise, use another permission mode. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"auto_mode"}
+# R10 Implementation Review — Earth/Moon → Unified `dao.star` v3 (Slices 0B1, 0C, 0E)
+
+**Verdict — `REQUEST_CHANGES`**
+
+M2a and M2b hold under every probe I ran. B3 does not: a parked semantic machine that also carries a live `:control` is admitted and, under a `:step-budget`, replays the already-consumed input exactly as in the R9 reproduction (model 15 instead of 11). The same admission gate lets untrusted code throw past or hang `driver-step!`.
+
+Reviewed tree: `src/cljc/dao/star/driver.cljc` sha256 `8348a49a53e1…` and `test/dao/star/driver_mode2_test.cljc` `2ab983ef9c02…`, unchanged from 01:16 to 02:11 ICT.
+
+## 1. Verification
+
+| Check | Result |
+|---|---|
+| 11-namespace JVM battery (`clojure -M:test -n …`) | **PASS** — 163 tests, 3,117 assertions, 0 failures, 0 errors |
+| `bb -f src/dev/check_no_cart_dep.clj` | **PASS** — exit 0, clj=1060ns/212protected, cljs=858/200, cljd=844/191, jolt=1089/223 |
+| Adversarial JVM probes (in-memory, `-Sdeps {:aliases {:probe {:extra-paths ["test"]}}} -M:probe -e`) | **FAIL** — findings 3 and 4 below |
+| cljs / cljd lanes | Not run by me. `target/profile/sub-cljs.log` and `sub-cljd.log` were written 01:13–01:14, after the last source edit (01:09): cljs 62 tests / 1,359 assertions / 0 failures, cljd 57 tests passed (R9: 59 / 54) |
+| Jolt lane for `dao.star` | Not reported in any round |
+| clj-kondo v2026.08.04, `--no-cache` | 1 unused private var, 3 unused bindings/imports (§5.4) |
+
+I edited no repository file and committed nothing.
+
+## 2. R10 closure assessment
+
+| Finding | Status | Assessment |
+|---|---|---|
+| B3 | **OPEN** | Ready-queue, `:parked`, duplicate wait-set, `:installs` and gate-mode are rejected. A live `:control` is not. |
+| M2a | **CLOSED** | Direct, deferred and hand-back settlements suppress terminals and lapses mid-delivery. One observation-order regression (§5.1). |
+| M2b | **CLOSED** | Halt settles the winner, staged-superseded and ingress-waiting exchanges, bounded, no leaks. Policy questions in §5.2. |
+
+## 3. BLOCKER — B3: a blocked machine carrying a live `:control` is admitted and replays the consumed input
+
+**Evidence**
+- `src/cljc/dao/star/driver.cljc:1216-1233` (`idle-parked-vm?`), `:1279-1313`, `:1316-1344`
+- `src/cljc/yin/vm/engine.cljc:262-265`
+- `src/cljc/yin/vm/semantic.cljc:286-299` (`run-fuel`, dispatch at `:293`), `:142-150` (`vm-hot*`)
+- `src/cljc/yin/vm/ucf/holder/kernel.cljc:61-78`
+- `test/dao/star/driver_mode2_test.cljc:2331-2384`
+
+The "not active" clause at `driver.cljc:1228` cannot reject anything: `engine/active-continuation?` is `(and (not (:blocked? vm)) (not (:halted? vm)))`, which lines 1225–1226 already require. Nothing in `parked-ucf-machine?` or `validate-handoff-continuation` requires `:control` or `:k` to be nil.
+
+That matters only for the semantic kernel under a step budget: `run-fuel` dispatches on `(some? (:control machine))`, so `vm-hot*` executes the carried continuation regardless of `:blocked?`. `dao.star.standalone` defaults to `:step-budget 10000` (`src/cljc/dao/star/standalone.cljc:59`).
+
+**Reproduction** (after the R10 test's own setup: consume `+4`, export, mark remote). The construction is `with-stale-ready-entry` (`driver_mode2_test.cljc:2316-2328`) with the delivered value moved from `:ready-queue` into the control state:
+
+```clojure
+(let [m  (make-parked-ucf-machine :semantic (:vm-in sess) (:vm-out sess) 0)
+      e  (first (:wait-set m))
+      rd (get-in e [:deliver :rd])]          ; old = the already-consumed +4 invocation
+  (assoc m :control {:segment (:segment e) :pc (:pc e)}
+           :window  (assoc (:window e) rd old)
+           :env     (:env e) :k (:k e)))
+```
+
+Admit with `:model 4`, then feed `+7`:
+
+| `:step-budget` | forged `:control` | admitted | `:invalid-continuation` diagnostics | emissions for `+7` | model |
+|---|---|---|---|---|---|
+| nil | no | yes | 0 | `[11]` | 11 |
+| nil | yes | yes | 0 | `[11]` | 11 |
+| 300 | no | yes | 0 | `[11]` | 11 |
+| 300 | yes | **yes** | **0** | **`[8 15]`** | **15** |
+
+All four rows show 3 consumption facts, so this is the R9 result: one fact, two VM effects, a model that double-counts the consumed input.
+
+Stack, register and await machines with analogous forged `pc`, `:registers`, `:stack` and walker `:control` are also admitted with 0 rejections but stay inert (11) in both budget modes.
+
+**Required fix**
+- In `idle-parked-vm?`, require `(nil? (:control vm-state))` and `(nil? (:k vm-state))`, for both `:machine` and `(:vm result)`.
+- Add a regression across all four modes with and without `:step-budget`, asserting rejection, unchanged `driver/latest` and folded head, and one emission per input.
+
+## 4. MAJOR — an admitted hand-back can throw past or hang `driver-step!`
+
+**Evidence**
+- `src/cljc/dao/star/driver.cljc:1587-1633` (`consume!`), `:1890-1910`, `:1993-1999`, `:2258-2366`
+- `docs/design/dao.star.md:145` (admit "under a size bound and a step budget the composition declares"), `:149` ("a returned continuation can do nothing its principal could not do directly through the gated streams it was given")
+
+`consume!` has no containment around `holder-kernel/run` (`:1600`) or `await/resume` (`:1617`). An exception escapes after the input is appended to `vm-in` and before `handle!` answers `:consumed`, so `read-messages!` never advances `:cursor` and the same message is re-read on every pass. `admit-successor!` does not require a declared step budget.
+
+This is not an R10 regression; R7–R9 did not scope it. It sits on the same admission surface and is exposed by the §3 carrier. `admit-successor!` has no production caller in `src` yet, so it gates Slice 1 wiring.
+
+| Admitted semantic machine | Config | Result |
+|---|---|---|
+| `:control {:segment s :pc 1000000}` | budget 300 | `driver-step!` throws `IndexOutOfBoundsException` on every pass; `:cursor` stays at position 1; the innocent second lineage was still at model 0 with 0 consumption facts after 5 passes |
+| Idle-parked and valid, code `(+ n req)` | nil and 300 | `ClassCastException` out of `driver-step!` on every pass |
+| Idle-parked and valid, code `(loop [n 0] (recur (+ n 1)))` | nil | `driver-step!` had not returned after 8 s |
+| Same | 300 | Step returns; `:running-request` still true after 201 passes, model never advances |
+
+**Required fix**
+- Contain VM failures in `consume!`: record a diagnostic and fail closed as a halting transition (`facts/ended s :vm-failed`, settle the request through `settle-exchange!`, release the lease). This keeps facts and `latest` consistent and lets later in-flight requests settle through the halted branch. Consider per-session isolation in `driver-step!`.
+- Refuse hand-back admission when the composition declares no `:step-budget`. Consider a cumulative fuel cap per request.
+- Add regression tests for the three rows plus innocent-lineage isolation.
+
+## 5. MINOR
+
+**5.1 `publish!` lost R9's unconditional post-append ingress observation** — `driver.cljc:1560-1584`. Only a winner with `:exchange` triggers `settle-exchange!`. With a stream-peer or bare winner, `deliver-stream-peers!`, `patch!` and `holder/renew!` run unobserved. Injecting during the facts append:
+
+| Winner | Session after pass | Renewals | GPU snapshots | Subscription patch |
+|---|---|---|---|---|
+| HTTP `:web` | gapped, subs dropped | 0 | 0 | none |
+| stream peer `:gpu` | gapped, subs dropped | 1 | 1 | 1 chunk |
+
+The same holds for a subscription whose `:terminal` is already in the ingress. Fix: restore one `observe-ingress-terminals!` after the successful facts append, keeping the per-settle observation.
+
+**5.2 Halted-lineage reply policy** — `driver.cljc:1567-1578`, `:1833-1835`; `docs/design/dao.star.md:74,76`. R9 asked for "the appropriate ended-lineage behavior from dao.star.md". R10 answers in-flight `/k/<token>` with an empty `409 text/event-stream` frame, where the table says "answered as `/`". Nil-peer compositions still get head + chunk (final model) + end (`test/dao/star/driver_test.clj:417-439`); peer'd winners get head + end only, now pinned by `r10-m2b` (`:2519-2521`). The halting step's final model reaches no HTTP peer, stream peer or subscription. This needs an Architect ruling and a doc line.
+
+**5.3 Test gaps**
+- No regression for the `:installs` and gate-mode guards (both do reject, per probe), for `:control`/`:k`, or for exceptions and non-termination.
+- `make-parked-ucf-machine` and `make-parked-await-result` read the already-consumed entry from the live `vm-in` and emit into the live `vm-out` at construction. The emission-count assertion in `r10-b3` therefore depends on last-value-wins.
+
+**5.4 Lint** (none introduced by R10 itself)
+- `driver.cljc:415` unused private var `emit!`
+- `driver.cljc:147` unused binding `authorized-holder`
+- `driver.cljc:1732` redundant `boolean`
+- `src/dev/check_no_cart_dep.clj:15` unused import `PushbackReader`; `:303` unused binding `target`
+
+**5.5 Process notes**
+- The prompt lists `test/dao/star/driver_test.cljc`; the file is `driver_test.clj`. `yin/vm/engine.cljc`, `ucf/holder/kernel.cljc`, `dao/await.cljc`, `test/yang/gui/world_test.cljc` and `test/dao/nao/wgpu/dependency_test.clj` are byte-identical to HEAD.
+- A parallel `…r10.gpt-6.3-astra.stdout.log` (same dispatch id) was growing during this review, so two reviewers were dispatched to one tree. I did not read it.
+- Unprobed observation: only the wait-set's cursor cell is pinned to the frontier; other `vm-in` cursor cells in `:resources` are not validated. By reading it seems equivalent to hostile code, since every advancement still needs a newly delivered input.
+
+## 6. Hard architectural constraints
+
+1. **Gate 16** — intact. CLI and test green; no dynamic `require` of `dao.star.cart*` in protected trees.
+2. **`dao.nao.wgpu` closure** — intact. `device-source-import-closure` green; the driver's new `yin.vm.*` requires are not reachable from `dao.nao.wgpu`.
+3. **`yang.html` / `dao.html.router` injectable** — intact. The driver requires neither; within `dao.star*` only `dual_peer.cljc` (integration reference) does.
+4. **Sole `:facts` publisher, fold equals `driver/latest`** — intact for the driver. Only it calls `facts/root|consumption|ended` in `src`. Hand-back appends before installing `:latest`. Halt leaves `:latest` unchanged and `index-step :ended` keeps `current`. The legacy router path `stage-ui-snapshot` (`dao.html.router.cljc:2129-2174`) can still build compatible facts; `observe-committed-snapshot` is Slice 1 and not yet present.
+
+Slices 0B1 and 0C are unchanged since the R8 review (last edits Dec 31, 19:17–21:48).
+
+## 7. Probed and sound
+
+- **Rejections:** ready-queue, `:parked`, duplicate wait-set, `:installs`, `:yin.k/gate` `:exporting` and `:running`.
+- **Halt with three held HTTP inputs:** terminal or lapse for the third exchange injected during the second's `:http/head`. The winner gets 200, the second 409, the third zero effects, with deferred, pending-egress and staged all at 0.
+- **R10's three direct-settlement cases** pass in the battery.
+
+## Final verdict
+
+**`REQUEST_CHANGES`**
+
+Slice 0E is not ready for sign-off: B3 remains open through the `:control` carrier, and the admission path needs failure containment and a mandatory step budget before Slice 1 wires it into a production composition.
