@@ -89,6 +89,7 @@
               {:facts facts :egress egress :begin begin :tick (:driver ticks)
                :lineage-lease lineage-lease :exchange-lease exchange-lease
                :program program :step-budget (or step-budget 10000) :project-fn project-fn :begin-fn begin-fn
+               :subscribe-expired-fn subscribe-expired-fn
                :units units :lineage-renewal-interval lin-interval
                :exchange-renewal-interval ex-interval
                :session-capacity 256 :lease-capacity 1024 :facts-declaration decl})

@@ -18,7 +18,7 @@
           :mode2-cart {:target :browser
                        :output-dir "target/mode2-cart/js"
                        :asset-path "/js/mode2"
-                       :modules {:main {:init-fn dao.star.mode2-browser/init}}}
+                       :modules {:main {:init-fn dao.star.cart.mode2-browser/init}}}
 
           :p2-chrome {:target :browser
                       :output-dir "build/p2-chrome/js"

@@ -1,4 +1,4 @@
-(ns dao.star.mode2-browser-e2e-test
+(ns dao.star.cart.mode2-browser-e2e-test
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]

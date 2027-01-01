@@ -1809,28 +1809,51 @@
                m)))
 
 
+(defn- finite-unitv?
+  [x]
+  (and (finite-semantic-number? x) (<= 0 x 1)))
+
+
+(defn- finite-nonneg?
+  [x]
+  (and (finite-semantic-number? x) (<= 0 x)))
+
+
+(defn- finite-shininess?
+  [x]
+  (and (finite-semantic-number? x) (<= 1 x)))
+
+
 (def material-keys
   "The closed key set of a material closure."
-  #{:model :base-color :alpha-mode :alpha-cutoff :double-sided? :metallic
+  #{:model :base-color :base-color-factor :specular :shininess
+    :alpha-mode :alpha-cutoff :double-sided? :metallic
     :roughness :normal :occlusion :clearcoat :transmission :sheen :emissive})
 
 
 (defn- material?
   [m]
-  (and (map? m) (qualified-keyword? (:model m))
-       (every? material-keys (keys m))
-       (or (not (contains? m :alpha-mode))
-           (contains? #{:opaque :mask :blend} (:alpha-mode m)))
-       (or (not (contains? m :alpha-cutoff)) (unitv? (:alpha-cutoff m)))
-       (or (not (contains? m :double-sided?)) (boolean? (:double-sided? m)))
-       (every? (fn [k] (or (not (contains? m k)) (unitv? (get m k))))
-               [:metallic :roughness :clearcoat :transmission :sheen])
-       (every? (fn [k] (or (not (contains? m k)) (qualified-keyword? (get m k))))
-               [:base-color :normal :occlusion])
-       (or (not (contains? m :emissive))
-           (and (map? (:emissive m)) (qualified-keyword? (:definition (:emissive m)))
-                (map? (:inputs (:emissive m)))
-                (every? qualified-keyword? (vals (:inputs (:emissive m))))))))
+  (let [blinn-phong? (= :material/blinn-phong (:model m))]
+    (and (map? m) (qualified-keyword? (:model m))
+         (every? material-keys (keys m))
+         (or (not (contains? m :alpha-mode))
+             (contains? #{:opaque :mask :blend} (:alpha-mode m)))
+         (or (not (contains? m :alpha-cutoff)) (unitv? (:alpha-cutoff m)))
+         (or (not (contains? m :double-sided?)) (boolean? (:double-sided? m)))
+         (every? (fn [k] (or (not (contains? m k)) (unitv? (get m k))))
+                 [:metallic :roughness :clearcoat :transmission :sheen])
+         (every? (fn [k] (or (not (contains? m k)) (qualified-keyword? (get m k))))
+                 [:base-color :normal :occlusion])
+         (or (not (contains? m :base-color-factor))
+             (and blinn-phong? ((vecn 4 finite-unitv?) (:base-color-factor m))))
+         (or (not (contains? m :specular))
+             (and blinn-phong? ((vecn 3 finite-unitv?) (:specular m))))
+         (or (not (contains? m :shininess))
+             (and blinn-phong? (finite-shininess? (:shininess m))))
+         (or (not (contains? m :emissive))
+             (and (map? (:emissive m)) (qualified-keyword? (:definition (:emissive m)))
+                  (map? (:inputs (:emissive m)))
+                  (every? qualified-keyword? (vals (:inputs (:emissive m)))))))))
 
 
 (defn- shadows?
@@ -1903,6 +1926,8 @@
    :bloom [(fn [x] (and (number? x) (<= 0 x))) :bloom-invalid]
    :ambient-occlusion [unitv? :ambient-occlusion-invalid]
    :grade [qualified-keyword? :address-required]
+   :ambient [(vecn 3 finite-nonneg?) :ambient-invalid]
+   :background [color? :background-invalid]
    :content [qualified-keyword? :address-required]
    :anchor [keyword? :anchor-required]
    :radius-m [posv? :radius-required]
@@ -1947,7 +1972,7 @@
    :light/directional #{:pose :illuminance :color :shadows}
    :scene/camera #{:pose :projection :vertical-fov-deg :near :far :exposure-ev
                    :focus-m :aperture-f :tone :extent}
-   :scene/environment #{:probe :fog :bloom :ambient-occlusion :grade}
+   :scene/environment #{:probe :fog :bloom :ambient-occlusion :grade :ambient :background}
    :scene/panel #{:content :anchor :pose :shape :radius-m :arc-rad :height-m
                   :quad3d :local-size}
    :media/picture #{:stream :generation :mode :pts :duration :timescale :clock
@@ -2048,8 +2073,11 @@
            (when (and (= :scene/environment kind) (:ambient-occlusion node)) [:scene/ambient-occlusion])
            (when (and (= :scene/environment kind) (:grade node)) [:scene/grading])
            (when (and (= :scene/environment kind) (:probe node)) [:scene/image-based-lighting])
+           (when (and (= :scene/environment kind) (:ambient node)) [:scene/ambient])
+           (when (and (= :scene/environment kind) (:background node)) [:scene/background])
            (when (and (= :scene/camera kind) (= :orthographic (:projection node)))
              [:camera/orthographic])
+           (when (= :material/blinn-phong (:model material)) [:material/blinn-phong])
            (keep (fn [[k feature]] (when (contains? material k) feature)) material-features)))))
 
 
@@ -2444,7 +2472,7 @@
                [:prototype :root :content :probe :stream :pose :grade :texture])
          (mapcat (fn [k]
                    (collect-addresses (if (= k :material)
-                                        (dissoc (get node k) :emissive)
+                                        (dissoc (get node k) :emissive :base-color-factor :specular :shininess)
                                         (get node k))
                                       #{}))
                  [:attributes :placements :prior :skin :morphs :material :runs])

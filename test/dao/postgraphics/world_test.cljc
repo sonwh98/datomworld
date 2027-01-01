@@ -1697,3 +1697,121 @@
     (is (= (full-address moved) (:address rebuilt)))
     (is (= (:address warm)
            (full-address (assoc-in inline-world [:nodes :line :vertices 1 0] 1.0))))))
+
+
+(deftest blinn-phong-material-and-scene-environment-ambient-background-admission
+  (let [em-profile {:dao.postgraphics/profile
+                    {:version 1
+                     :requires []
+                     :default-color-space :linear-srgb
+                     :capabilities #{}
+                     :limits {:nodes 256 :children 32 :depth 16}
+                     :features {:material/blinn-phong :required
+                                :scene/ambient :required
+                                :scene/background :required}
+                     :models {:material/blinn-phong :hash/blinn-phong}
+                     :contributors []
+                     :fallback {:default :refuse}}}
+        em-world {:dao.postgraphics/world :datomworld.earth-moon/scene
+                  :frame 0
+                  :dao.postgraphics/profile :profile/earth-moon
+                  :clocks {:master :c :anchor-us 0 :c {:tick 0 :hz 60}}
+                  :space {:id :space/earth-moon :units :metres :origin :center :extent [800 600]}
+                  :roots [:scene]
+                  :nodes {:scene {:id :scene
+                                  :op/kind :scene/group
+                                  :units :metres
+                                  :children [[:datomworld.earth-moon/scene :env]
+                                             [:datomworld.earth-moon/scene :sun]
+                                             [:datomworld.earth-moon/scene :camera]
+                                             [:datomworld.earth-moon/scene :earth]]}
+                          :env {:id :env
+                                :op/kind :scene/environment
+                                :ambient [0.08 0.1 0.14]
+                                :background [0.015 0.018 0.04 1.0]}
+                          :sun {:id :sun
+                                :op/kind :light/directional
+                                :pose {:position [0 0 0]
+                                       :orientation [0.868243 0.496139 0.0 0.0]}
+                                :color [1.0 0.96 0.86]
+                                :illuminance 1.55}
+                          :camera {:id :camera
+                                   :op/kind :scene/camera
+                                   :pose {:position [0.0 2.8 11.0]
+                                          :orientation [-0.119712 0.0 0.0 0.992809]}
+                                   :projection :perspective
+                                   :vertical-fov-deg 48.0
+                                   :near 0.1
+                                   :far 80.0}
+                          :earth {:id :earth
+                                  :op/kind :scene/instance
+                                  :prototype :em/mesh-unit-sphere
+                                  :transform [:compose
+                                              [:translate 0.0 0.0 0.0]
+                                              [:rotate-z 0.0]
+                                              [:rotate-y 0.0]
+                                              [:rotate-x 0.0]
+                                              [:scale 2.0 2.0 2.0]]
+                                  :material {:model :material/blinn-phong
+                                             :base-color :earth-moon/earth
+                                             :base-color-factor [1.0 1.0 1.0 1.0]
+                                             :specular [0.35 0.35 0.35]
+                                             :shininess 32.0}}}
+                  :definitions [:em/mesh-unit-sphere :earth-moon/earth]
+                  :source :src/earth-moon}
+        em-ctx {:profile em-profile}
+        em-sink {:sink :display/wgpu
+                 :features #{:material/blinn-phong :scene/ambient :scene/background}
+                 :capabilities #{}
+                 :resolved #{:em/mesh-unit-sphere :earth-moon/earth :hash/blinn-phong}}
+        admitted (admission-for em-world em-ctx em-sink)]
+    (is (= :admitted (:status admitted)) (pr-str (:diagnostics admitted)))
+    (is (= :covered (:sink-coverage admitted)))
+    (is (= #{:material/blinn-phong :scene/ambient :scene/background}
+           (set (keys (get-in admitted [:projection :features])))))
+    (is (= #{:em/mesh-unit-sphere :earth-moon/earth :material/blinn-phong}
+           (w/node-references (get-in em-world [:nodes :earth])))
+        "numeric :base-color-factor, :specular, and :shininess are excluded from node-references")
+    (testing "Stage 2 rejects malformed Blinn-Phong material and environment fields"
+      (are [reason mutate] (some-reason (admission-for (mutate em-world) em-ctx) reason)
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :base-color-factor] [1.0 1.0 1.0]))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :base-color-factor] [1.5 0.0 0.0 1.0]))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :base-color-factor] [-0.1 0.0 0.0 1.0]))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :specular] [0.5 0.5]))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :specular] [1.2 0.0 0.0]))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :shininess] 0.5))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :shininess] :shiny))
+        :material-invalid (fn [x] (assoc-in x [:nodes :earth :material :base-color] [1.0 1.0 1.0 1.0]))
+        :ambient-invalid  (fn [x] (assoc-in x [:nodes :env :ambient] [-0.01 0.1 0.1]))
+        :ambient-invalid  (fn [x] (assoc-in x [:nodes :env :ambient] [0.1 0.1]))
+        :background-invalid (fn [x] (assoc-in x [:nodes :env :background] [0.1 0.1 0.1]))
+        :background-invalid (fn [x] (assoc-in x [:nodes :env :background] [1.5 0.0 0.0 1.0]))))
+    (testing "Stage 3 refuses sinks missing required Blinn-Phong or environment features"
+      (doseq [feat [:material/blinn-phong :scene/ambient :scene/background]]
+        (let [refused (admission-for em-world em-ctx (update em-sink :features disj feat))]
+          (is (= :refused (:status refused)))
+          (is (= :sink-coverage (:stage refused))))))
+    (testing "Cross-model negative checks: Blinn-Phong fields are refused on non-Blinn-Phong models"
+      (doseq [[field val] [[:base-color-factor [1.0 1.0 1.0 1.0]]
+                           [:specular [0.35 0.35 0.35]]
+                           [:shininess 32.0]]]
+        (let [bad-pbr (assoc-in (hangar) [:roots 0 :children 0 :material field] val)
+              res (admission-for bad-pbr hangar-context)]
+          (is (= :refused (:status res)) (str "expected refusal for PBR + " field))
+          (is (some-reason res :material-invalid) (str "expected :material-invalid for PBR + " field)))))
+    (testing "Changing numeric appearance fields changes canonical World/Merkle address without generating resource references"
+      (let [base-addr (full-address em-world)
+            tweaked-factor (assoc-in em-world [:nodes :earth :material :base-color-factor] [0.8 0.9 1.0 1.0])
+            tweaked-spec (assoc-in em-world [:nodes :earth :material :specular] [0.5 0.5 0.5])
+            tweaked-shine (assoc-in em-world [:nodes :earth :material :shininess] 64.0)
+            tweaked-amb (assoc-in em-world [:nodes :env :ambient] [0.12 0.12 0.16])
+            tweaked-bg (assoc-in em-world [:nodes :env :background] [0.02 0.03 0.05 1.0])]
+        (doseq [w' [tweaked-factor tweaked-spec tweaked-shine tweaked-amb tweaked-bg]]
+          (is (not= base-addr (full-address w')))
+          (is (= #{:em/mesh-unit-sphere :earth-moon/earth :material/blinn-phong}
+                 (w/node-references (get-in w' [:nodes :earth])))))))
+    (testing "Existing :material/pbr hangar World admission remains unaffected"
+      (let [pbr (admission-for (hangar) hangar-context (hangar-sink))]
+        (is (= :admitted (:status pbr)))
+        (is (= :covered (:sink-coverage pbr)))
+        (is (not (contains? (get-in pbr [:projection :features]) :material/blinn-phong)))))))

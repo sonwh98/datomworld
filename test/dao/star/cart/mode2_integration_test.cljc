@@ -1,4 +1,4 @@
-(ns dao.star.mode2-integration-test
+(ns dao.star.cart.mode2-integration-test
   (:require #?(:cljd [cljd.test :refer [deftest is testing]]
                :clj [clojure.test :refer [deftest is testing]]
                :cljs [cljs.test :refer-macros [deftest is testing]])

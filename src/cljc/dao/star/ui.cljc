@@ -25,7 +25,10 @@
   (or (keyword? value) (and (string? value) (not (str/blank? value)))))
 
 (def ^:private target-namespaces
-  #{"gpu" "wgpu" "dao.nao.wgpu" "html" "css" "dom" "atlas" "glyph" "layout.pixel"})
+  #{"gpu" "wgpu" "dao.nao.wgpu" "html" "css" "dom" "atlas" "glyph" "layout.pixel" "state"})
+
+(def ^:private excluded-op-kinds
+  #{:frame/clear})
 
 (defn- target-key? [key]
   (and (keyword? key)
@@ -50,6 +53,7 @@
 
     (or (and (keyword? value)
              (or (contains? profile/excluded-values value)
+                 (contains? excluded-op-kinds value)
                  (contains? target-namespaces (namespace value))))
         (and (vector? value) (contains? profile/excluded-tags (first value))))
     (diagnostic :target-leakage path)

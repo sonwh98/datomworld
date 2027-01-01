@@ -2,18 +2,25 @@
   (:require #?(:cljd [cljd.test :refer [deftest is testing]]
                :clj [clojure.test :refer [deftest is testing]]
                :cljs [cljs.test :refer-macros [deftest is testing]])
+            [clojure.walk :as walk]
             [dao.datom :as datom]
             [dao.jing :as jing]
             [dao.jing.cbor :as cbor]
             [dao.lease :as dl]
-            [dao.star.cart :as cart]
             [dao.star.custody :as custody]
             [dao.star.facts :as facts]
             [dao.star.lease :as star-lease]
             [dao.star.lease.holder :as holder]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as ring]
+            [yang.clojure :as clj]
+            [yin.vm :as vm]
             [yin.vm.debruijn.register :as register]
+            [yin.vm.engine :as engine]
+            [yin.vm.semantic :as semantic]
+            [yin.vm.semantic.code :as code]
+            [yin.vm.semantic.layout :as layout]
+            [yin.vm.semantic.linearize :as linearize]
             [yin.vm.ucf.holder.kernel :as holder-kernel]
             [yin.vm.ucf.ledger :as ledger]))
 
@@ -225,12 +232,47 @@
                                                 ring/capacity-key 4}))
           out (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
                                                  ring/capacity-key 4}))
-          {:keys [machine kernel-space semantic-template source-index]} (cart/make-cart-vm {:kernel :register :in in :out out})
+          lower-ops (fn [ast]
+                      (walk/postwalk
+                        (fn [node]
+                          (if (and (map? node)
+                                   (= :application (:type node))
+                                   (= :variable (get-in node [:operator :type])))
+                            (case (get-in node [:operator :name])
+                              stream/cursor {:type :stream/cursor :source (first (:operands node))}
+                              stream/next! {:type :stream/next :source (first (:operands node))}
+                              stream/put! {:type :stream/put :target (first (:operands node))
+                                           :val (second (:operands node))}
+                              node)
+                            node))
+                        ast))
+          ast (lower-ops (clj/compile '(let [ic (stream/cursor in)]
+                                         (loop [n 0]
+                                           (let [v (stream/next! ic)
+                                                 n2 (+ n (or (get v :delta) 1))]
+                                             (stream/put! out {:n n2})
+                                             (recur n2))))))
+          prog-vec (:vector (linearize/project ast))
+          source-index {(jing/segment-key prog-vec) #{(jing/segment-key [:yin/tree ast])}}
+          vm0 (assoc (semantic/create-vm {:primitives vm/primitives})
+                     :capability-secret (str (random-uuid)))
+          in-ref (engine/issue-ref vm0 :stream-ref :test/in)
+          out-ref (engine/issue-ref vm0 :stream-ref :test/out)
+          vm1 (-> vm0
+                  (assoc-in [:resources :test/in] in)
+                  (assoc-in [:resources :test/out] out)
+                  (assoc :env {'in in-ref 'out out-ref}
+                         :free-env {'in in-ref 'out out-ref}))
+          semantic-template (vm/run (semantic/load-vector vm1 prog-vec code/contract))
+          [kernel-space] (layout/machine-space semantic-template)
+          machine (layout/kernel-task semantic-template
+                                      (register/create-vm {:bodies [] :instructions []}
+                                                          {:primitives vm/primitives}))
           configured (holder-kernel/configure machine {:kernel :register
                                                        :kernel-space kernel-space
                                                        :semantic-template semantic-template})
-          serve! (custody/make-delegated-serve {in {:dao.stream/type :dao.stream/remote :dao.stream/identity :cart/in}
-                                                out {:dao.stream/type :dao.stream/remote :dao.stream/identity :cart/out}})
+          serve! (custody/make-delegated-serve {in {:dao.stream/type :dao.stream/remote :dao.stream/identity :test/in}
+                                                out {:dao.stream/type :dao.stream/remote :dao.stream/identity :test/out}})
           pack-bytes (cbor/encode (holder-kernel/lift-task configured serve! {:source-index source-index}))
           receiver (holder-kernel/configure (register/create-vm {:bodies [] :instructions []})
                                             {:kernel :register :semantic-template semantic-template})
@@ -241,12 +283,12 @@
                                            :max-bytes 65536
                                            :max-steps 256
                                            :receiver receiver
-                                           :server-identities #{:cart/in :cart/out}
+                                           :server-identities #{:test/in :test/out}
                                            :attach! (fn [d]
                                                       {:dao.stream/outcome :dao.stream/ok
                                                        :dao.stream/handle (case (:dao.stream/identity d)
-                                                                            :cart/in in
-                                                                            :cart/out out)})})]
+                                                                            :test/in in
+                                                                            :test/out out)})})]
       (is (true? (:ok? admitted)) (pr-str admitted))
       (is (true? (get-in admitted [:machine :blocked?]))))
     (let [delegated-h (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type

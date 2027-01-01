@@ -96,6 +96,11 @@
    :prefixes ["yang.html" "dao.html"]
    :layer 3}
 
+  ;; Unified dao.star application runtime & UI contract
+  {:name "dao.star"
+   :prefixes ["dao.star"]
+   :layer 3}
+
   ;; Layer 4: Demos & World Applications
   {:name "demo"
    :prefixes ["datomworld" "yin.demo"]
