@@ -212,16 +212,20 @@ The analysis obligation — "find stream edges with exactly one producer
 region, one cursor, no escapes" — is a query over `:yin/*` AST datoms,
 because the program is datoms. A `stream/make` node whose target/source
 references form a closed put→cursor→next chain, with no other operand
-referencing them, is a `q` over the canonical program; the compile step
-already builds the program index (`build-program-index`,
-`yin/vm/engine.cljc`).
+referencing them, is a `q` over the canonical program. (Historical note:
+the former `build-program-index` helper in `yin/vm/engine.cljc` was deleted
+with the unused compiled-cache machinery, yin.vm slice 0A, 2027-01; a
+fusion landing would build its own index.)
 
-The landing zone is the existing compile boundary:
+The landing zone is the historical compile boundary:
 `ensure-compiled-version` / `maybe-recompile-at-boundary` /
-`compiled-by-version` (versioned, pinned, trimmed). Fusion is another thing
-`compile-fn` does. The canonical datom program still says `:stream/put` and
-`:stream/next` — the semantic layer is unchanged and inspectable — but the
-compiled artifact emits, for a fused edge:
+`compiled-by-version` (versioned, pinned, trimmed). **Historical note
+(retired 2027-01, yin.vm slice 0A):** no VM in this repository ever used the
+compiled cache, and those helpers were deleted from `yin/vm/engine.cljc`.
+If fusion lands, it must designate a fresh landing zone; it cannot revive
+the retired cache machinery. The canonical datom program still says
+`:stream/put` and `:stream/next` — the semantic layer is unchanged and
+inspectable — but the compiled artifact emits, for a fused edge:
 
 ```
 before:  :stream-put   (append! → swap! → persistent assoc)

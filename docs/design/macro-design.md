@@ -54,9 +54,10 @@ This spec assumes register/stack already follow
 - Runtime flow
   - Semantic VM consumes appended macro datoms directly because it executes
     datoms without bytecode projection.
-  - Register/stack consume appended macro datoms via
-    `maybe-recompile-at-boundary` (call/tailcall and scheduler resume
-    boundaries only, never mid-instruction).
+  - Register/stack consume appended macro datoms directly. (Historical
+    note: they previously consumed them via `maybe-recompile-at-boundary`,
+    which was retired with the unused compiled-cache machinery, yin.vm
+    slice 0A, 2027-01 — see `yin.vm.engine.md` §1.)
 
 ## Provenance, Causality, and Hygiene
 
