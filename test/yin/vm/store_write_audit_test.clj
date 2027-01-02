@@ -358,6 +358,13 @@
    "src/cljc/yang/postgraphics/wgpu/scene.cljc"
    {["lower-prototype-draw" :map] 1
     ["lower-gltf-scene" :map] 1}
+   ;; Earth/Moon Slice 0D Gate-4 CLJD wire parity (d1c775a9f): portal and
+   ;; scene-world lowering construct their per-frame record/option maps as
+   ;; pure values (no VM store); detector treats the :map literals as sites
+   "src/cljc/yang/postgraphics/wgpu/portal.cljc"
+   {["lower-portal-fragment" :map] 1}
+   "src/cljc/yang/postgraphics/wgpu/scene_world.cljc"
+   {["lower-scene-world" :map] 1}
    ;; v11 Wave A landing: the World intern store is the content-addressing
    ;; Merkle table (`{address {::bytes ...}}`) threaded as a pure value —
    ;; not a VM program store. The detector conservatively treats any symbol
