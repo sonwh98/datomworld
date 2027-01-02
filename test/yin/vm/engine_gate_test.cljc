@@ -25,6 +25,14 @@
        (catch #?(:clj Exception :cljs js/Error :cljd Object) _ true)))
 
 
+(defn- thrown-data
+  [thunk]
+  (try (thunk)
+       ::no-throw
+       (catch #?(:clj Exception :cljs js/Error :cljd Object) e
+         (ex-data e))))
+
+
 (defn- counting-handle
   "A handle answering `read-outcome` to every `next`, with one counter for
    every call that reaches it."
@@ -70,14 +78,22 @@
 (def ^:private opts {:park-entry-fns park-entry-fns})
 
 
+(defn- counting-make-stream
+  "`tu/make-stream` whose constructor invocations are counted into `makes`."
+  [makes]
+  (fn [capacity]
+    (swap! makes inc)
+    (tu/make-stream capacity)))
+
+
 (defn- setup
-  "[state stream-ref cursor-ref calls] over a counting handle; the cursor
-   is minted before the counter is zeroed, so `calls` counts only what
-   the test does."
+  "[state stream-ref cursor-ref calls] over a counting handle and counting
+   stream constructor; the cursor is minted before the counter is zeroed,
+   so `calls` counts only what the test does."
   [read-outcome]
   (let [calls (atom 0)
         [sref s0] (engine/attach-resource
-                    (vm/empty-state {:make-stream tu/make-stream,
+                    (vm/empty-state {:make-stream (counting-make-stream calls),
                                      :capability-secret tu/secret})
                     (counting-handle calls read-outcome))
         [cref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)]
@@ -92,7 +108,8 @@
 
 (defn- effects
   [sref cref]
-  {:put (effect :stream/put {:stream sref, :val 1}),
+  {:make (effect :stream/make {:capacity 4}),
+   :put (effect :stream/put {:stream sref, :val 1}),
    :next (effect :stream/next {:cursor cref}),
    :poll (effect :stream/poll {:cursor cref}),
    :close (effect :stream/close {:stream sref}),
@@ -143,7 +160,12 @@
           s (assoc s :yin.k/gate mode)]
       (doseq [[kind eff] (effects sref cref)]
         (is (throws? #(engine/handle-effect s eff opts))
-            (str kind " is refused in " mode)))
+            (str kind " is refused in " mode))
+        (is (= {:rule :gate-closed,
+                :yin.k/gate mode,
+                :effect (:effect eff)}
+               (thrown-data #(engine/handle-effect s eff opts)))
+            (str kind " carries closed-gate refusal data in " mode)))
       (is (zero? @calls) (str "no stream call in " mode)))))
 
 
@@ -415,31 +437,129 @@
                         vm/ast-contract))
 
 
+(defn- build-kernel
+  "Build a loaded VM of `kind` from `opts` with optional `gate`, before `vm/run`."
+  [kind opts gate ast]
+  (let [vm (case kind
+             :ast-walker (ast-walker/vm-load-program
+                           (ast-walker/create-vm opts)
+                           (vm/ast->datoms ast)
+                           vm/ast-contract)
+             :semantic (load-semantic (semantic/create-vm opts)
+                                      (vm/ast->datoms ast))
+             :debruijn-stack
+             (dvm/create-vm (:image (derive/stack-image
+                                      (:vector (sr-linearize/project ast))))
+                            (assoc opts
+                                   :contract vm/stack-contract
+                                   :primitives vm/primitives))
+             :debruijn-register
+             (rvm/create-vm (derive/register-image
+                              (:vector (sr-linearize/project ast)))
+                            (assoc opts
+                                   :contract vm/register-contract)))]
+    (cond-> vm
+      gate (assoc :yin.k/gate gate))))
+
+
 (def ^:private kernels
   "Each kernel's run of `ast` on a fresh VM from `opts`, gated with `gate`."
   {:ast-walker (fn [opts gate ast]
-                 (vm/run (cond-> (ast-walker/vm-load-program
-                                   (ast-walker/create-vm opts)
-                                   (vm/ast->datoms ast)
-                                   vm/ast-contract)
-                           gate (assoc :yin.k/gate gate)))),
+                 (vm/run (build-kernel :ast-walker opts gate ast))),
    :semantic (fn [opts gate ast]
-               (vm/run (cond-> (load-semantic (semantic/create-vm opts)
-                                              (vm/ast->datoms ast))
-                         gate (assoc :yin.k/gate gate)))),
-   :debruijn-stack
-   (fn [opts gate ast]
-     (vm/run (cond-> (dvm/create-vm (:image (derive/stack-image (:vector (sr-linearize/project ast))))
-                                    (assoc opts
-                                           :contract vm/stack-contract
-                                           :primitives vm/primitives))
-               gate (assoc :yin.k/gate gate)))),
-   :debruijn-register
-   (fn [opts gate ast]
-     (vm/run (cond-> (rvm/create-vm (derive/register-image (:vector (sr-linearize/project ast)))
-                                    (assoc opts
-                                           :contract vm/register-contract))
-               gate (assoc :yin.k/gate gate))))})
+               (vm/run (build-kernel :semantic opts gate ast))),
+   :debruijn-stack (fn [opts gate ast]
+                     (vm/run (build-kernel :debruijn-stack opts gate ast))),
+   :debruijn-register (fn [opts gate ast]
+                        (vm/run (build-kernel :debruijn-register opts gate ast)))})
+
+
+(deftest stream-make-gate-matrix-test
+  (let [make-eff (effect :stream/make {:capacity 4})
+        make-ast {:type :stream/make, :buffer 4}]
+    (testing "engine handle-effect"
+      (doseq [mode [nil :running]]
+        (let [makes (atom 0)
+              base (vm/empty-state {:make-stream (counting-make-stream makes),
+                                    :capability-secret tu/secret})
+              _ (reset! makes 0)
+              s (cond-> base mode (assoc :yin.k/gate mode))
+              r (engine/handle-effect s make-eff opts)]
+          (is (= 1 @makes) (str "constructor called once in " (or mode :ungated)))
+          (is (false? (:blocked? r)))
+          (is (= :stream-ref (:type (:value r))))
+          (is (engine/authentic-ref? (:state r) :stream-ref (:value r)))))
+      (doseq [mode [:exporting :ended]]
+        (let [makes (atom 0)
+              base (vm/empty-state {:make-stream (counting-make-stream makes),
+                                    :capability-secret tu/secret})
+              _ (reset! makes 0)
+              s (assoc base :yin.k/gate mode)
+              data (thrown-data #(engine/handle-effect s make-eff opts))]
+          (is (= {:rule :gate-closed,
+                  :yin.k/gate mode,
+                  :effect :stream/make}
+                 data)
+              (str "closed-gate refusal in " mode))
+          (is (zero? @makes) (str "zero constructor calls in " mode))))
+      (testing "no-secret-before-allocation behavior preserved"
+        (doseq [mode [nil :running]]
+          (let [makes (atom 0)
+                base (vm/empty-state {:make-stream (counting-make-stream makes)})
+                _ (reset! makes 0)
+                s (cond-> base mode (assoc :yin.k/gate mode))
+                data (thrown-data #(engine/handle-effect s make-eff opts))]
+            (is (= :no-capability-secret (:reason data))
+                (str "missing secret refused before allocation in " (or mode :ungated)))
+            (is (zero? @makes)
+                (str "zero constructor calls without secret in " (or mode :ungated)))))
+        (doseq [mode [:exporting :ended]]
+          (let [makes (atom 0)
+                base (vm/empty-state {:make-stream (counting-make-stream makes)})
+                _ (reset! makes 0)
+                s (assoc base :yin.k/gate mode)
+                data (thrown-data #(engine/handle-effect s make-eff opts))]
+            (is (= {:rule :gate-closed,
+                    :yin.k/gate mode,
+                    :effect :stream/make}
+                   data)
+                (str "closed gate refused before secret check in " mode))
+            (is (zero? @makes)
+                (str "zero constructor calls in closed gate without secret in " mode))))))
+    (doseq [kind (keys kernels)]
+      (testing (str kind)
+        (doseq [mode [nil :running]]
+          (let [makes (atom 0)
+                vm (build-kernel kind
+                                 {:make-stream (counting-make-stream makes),
+                                  :capability-secret tu/secret}
+                                 mode
+                                 make-ast)
+                _ (reset! makes 0)
+                result (vm/run vm)]
+            (is (= 1 @makes)
+                (str kind " calls constructor once in " (or mode :ungated)))
+            (is (vm/halted? result))
+            (is (= :stream-ref (:type (vm/value result))))
+            (is (engine/authentic-ref? result :stream-ref (vm/value result)))))
+        (doseq [mode [:exporting :ended]]
+          (let [makes (atom 0)
+                vm (build-kernel kind
+                                 {:make-stream (counting-make-stream makes),
+                                  :capability-secret tu/secret}
+                                 mode
+                                 make-ast)
+                _ (reset! makes 0)
+                data (thrown-data #(vm/run vm))]
+            (is (= :gate-closed (:rule data))
+                (str kind " closed-gate refusal in " mode))
+            (is (= mode (:yin.k/gate data))
+                (str kind " names closed gate mode in " mode))
+            (when-not (= :semantic kind)
+              (is (= :stream/make (:effect data))
+                  (str kind " names :stream/make effect in " mode)))
+            (is (zero? @makes)
+                (str kind " zero constructor calls in " mode))))))))
 
 
 (defn- lit
@@ -857,6 +977,10 @@
       (is (throws? #(engine/resume-continuation
                       (assoc base :yin.k/gate mode)
                       :parked-0 1 restore)))
+      (is (= {:rule :gate-closed, :yin.k/gate mode, :effect :resume}
+             (thrown-data #(engine/resume-continuation
+                             (assoc base :yin.k/gate mode)
+                             :parked-0 1 restore))))
       (is (zero? @restored) (str "refused in " mode)))))
 
 

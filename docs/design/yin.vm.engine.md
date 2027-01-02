@@ -41,11 +41,24 @@ maintains these gets `run-loop`, `active-continuation?`,
     :blocked?  :halted?  :wait-set  :ready-queue  :parked
     :id-counter  :store  :value  :make-stream  :modules
 
-Known vocabulary leak: `ready-for-ingress?` also reads `:k`, `:control`, and
-`:bytecode`, the named VMs' register names. It is the observer's idle gate,
-not scheduler machinery, and a VM without those keys that is ever placed
-under `dao.stream.observer` must supply its own idle predicate. B4 does not
-consume it.
+Known vocabulary leaks (documented; no protocol change):
+
+- `ready-for-ingress?` reads `:k`, `:control`, and `:bytecode`, the named
+  VMs' register names. It is the observer's idle gate, not scheduler
+  machinery, and a VM without those keys that is ever placed under
+  `dao.stream.observer` must supply its own idle predicate. B4 does not
+  consume it.
+- `provenance-image` branches on backend format (`:semantic` vs `:register`
+  vs stack) and reads backend-specific state layout directly: `:code` and
+  `[:control :segment]` for `:semantic`, `:images` as shared
+  positional-backend vocabulary for both stack and register projections,
+  `[:segment :instructions]` for `:register`, and `:segment` for stack.
+- `check-bundled-provenance!` branches on `(= format :walker)` to evaluate
+  `provenance/ast-door?` directly instead of resolving executable-site
+  grants through `provenance-image` and `provenance/code-grants`.
+- The store-key fallback path inside `check-bundled-provenance!` consults
+  frontend runtime vocabulary directly (`(= :clj/ready (get (:store state) 'clj.rt/state))`)
+  alongside `:bundled-provenance?` to detect bundled-provenance mode.
 
 Historical note (retired): the former program-cache helpers
 (`pinned-compiled-versions` and friends) walked `:parked`, `:ready-queue`,
@@ -350,6 +363,135 @@ and the inline round from `ast_walker.cljc`) and is the owner's call.
 - `ready-for-ingress?` speaks the named register vocabulary (section 1).
 - The semantic VM's private `response-wait-entry` becomes redundant with
   edit 3 above.
+
+## 9. Custody gate and driver applies
+
+When a task runs under custody, `:yin.k/gate` (read via `yin.vm/gate-mode`)
+holds `nil` (ungated), `:running` (active custody; driver owns external
+observation), `:exporting` (closed for export), or `:ended` (closed
+permanently). This section documents the current behavior in
+`src/cljc/yin/vm/engine.cljc` (and the immediate fencing helpers it calls).
+
+### 9.1 Fence rule: allocation vs observation
+
+- **Closed gates (`:exporting`, `:ended`) — scoped fence guarantee:** for
+  fenced stream effects with valid operands (`:stream/make`,
+  `:stream/cursor`, `:stream/put`, `:stream/next`, `:stream/poll`,
+  `:stream/close`) and direct `resume-continuation`, closed gates refuse
+  via `gate-refuse!` with `{:rule :gate-closed, :yin.k/gate mode, :effect e}`,
+  preventing any externally observable stream allocation (`:make-stream`)
+  or stream-handle observation. This is not a universal machine freeze or
+  an unconditional error-precedence rule:
+  - `:stream/make` and `:stream/close` invoke `gate-refuse!` first
+    (`:stream/make` before `gensym`, `issue-ref`, and `:make-stream`,
+    preserving the no-secret-before-allocation check for ungated and
+    `:running` tasks while guaranteeing zero constructor calls under closed
+    gates).
+  - `:stream/cursor` computes `[id s']` via `gensym` before calling
+    `gate-refuse!` (discarded when `gate-refuse!` throws; no handle call or
+    returned state change occurs).
+  - `:stream/put`, `:stream/next`, and `:stream/poll` validate references
+    first (`check-ref!` / `next-target`), so an invalid/forged reference or
+    missing stream fails before `gate-refuse!` runs.
+  - Non-stream effects (`:vm/store-put`, `:cell/new`, `:cell/new-provenance`,
+    other `:cell/*` effects, and custom module handlers) are not fenced by
+    `gate-refuse!` in `handle-effect` (heap cell allocation remains
+    possible).
+  - `resume-from-run-queue` has no independent gate check; only direct
+    `resume-continuation` checks `gate-refuse!`.
+  - Separately, the semantic VM refuses `step` and `run` upfront via
+    `check-gate!` with `{:rule :gate-closed, :yin.k/gate mode}` (no
+    `:effect`, since no effect has been dispatched).
+- **`:running` may allocate, but observes nothing:** creation is allocation,
+  not observation, so `:stream/make` proceeds under `:running` (invoking
+  `:make-stream` and issuing a sealed `:stream-ref`). Every observation or
+  close operation defers to the driver with zero stream-handle calls:
+  - `:stream/cursor` installs an unminted cursor cell
+    `{:stream-id id, :yin.k/unminted {:origin :dao.stream/oldest, :seq n}}`
+    (`handle-cursor-unminted`), returning a sealed `:cursor-ref` without
+    blocking.
+  - `:stream/put` parks as a `:put` wait entry stamped with a monotonic
+    `:yin.k/issue` (from `:yin.k/issued`, independent of `:id-counter`).
+  - `:stream/next` parks as a `:next` wait entry.
+  - `:stream/poll` parks as a machine-only `{:reason :observe, :op :poll}`
+    wait entry.
+  - `:stream/close` appends `{:stream-id id, :yin.k/issue n}` to
+    `:yin.k/closes` and returns `nil` without blocking.
+  - FFI request sends (`ffi/put-request`) return `{:dao.stream/outcome :dao.stream/full}`
+    under any gate (`:running`, `:exporting`, `:ended`), retaining the
+    request as a `:put` writer with `:request-sent true`.
+  - Link misses (`module/append-link-request`) return the `:link-request`
+    entry unchanged under any gate without minting a response cursor or
+    appending.
+
+### 9.2 Gate admission per operation
+
+Driver `apply-*` functions currently have **asymmetric** gate admission
+(retained verbatim; do not silently change during packaging refactors):
+
+| Operation | Absent gate (`nil`) | `:running` | `:exporting` / `:ended` |
+|---|---|---|---|
+| `handle-effect` (`:stream/make`) | Proceeds (`:make-stream`) | Proceeds (`:make-stream`) | Refuses before `gensym`/`:make-stream` (`gate-refuse!`, `{:rule :gate-closed, :yin.k/gate mode, :effect :stream/make}`) |
+| `handle-effect` (`:stream/cursor`, `:stream/put`, `:stream/next`, `:stream/poll`, `:stream/close`) | Immediate handle I/O | Deferred / parked / queued (0 handle calls) | Refuses with valid operands (`gate-refuse!`, `{:rule :gate-closed, :yin.k/gate mode, :effect e}`; `put`/`next`/`poll` validate refs first) |
+| `handle-effect` (non-stream: `:vm/store-put`, `:cell/*`, custom module handlers) | Proceeds | Proceeds | Not fenced by `gate-refuse!` (semantic VM `step`/`run` refuses upfront via `check-gate!`) |
+| `resume-continuation` | Proceeds | Proceeds | Refuses (`gate-refuse!`, `{:rule :gate-closed, :yin.k/gate mode, :effect :resume}`) |
+| `resume-from-run-queue` | Proceeds | Proceeds | No independent gate check (resumes queued entry if called directly) |
+| `apply-mint`, `apply-close`, `apply-observation` | **Permitted** | Permitted | Refuses (`{:yin.k/gate mode}`) |
+| `apply-link-cursor`, `apply-link-sent`, `apply-link-read`, `apply-put`, `apply-next`, `apply-ffi-sent`, `apply-ffi-outcome`, `apply-ffi-read` | **Refused** (`require-running!`, `{... :yin.k/gate nil}`) | Permitted | Refuses (`require-running!`, `{... :yin.k/gate mode}`) |
+
+### 9.3 Driver apply surface, addressing, and duplicate/stale semantics
+
+The current driver surface consists of **11** public `apply-*` functions
+in `yin.vm.engine` (dropping to **10** when slice 0C retires the redundant
+`apply-ffi-sent`, whose transition is `apply-ffi-outcome` with
+`{:dao.stream/outcome :dao.stream/ok}`). None of them calls a stream
+handle (telemetry carve-out below).
+
+| Function | Gate check | Addressing convention | Duplicate / stale behavior |
+|---|---|---|---|
+| `apply-mint` | Refuses closed; permits `nil` | `cell-id` in `:resources` | Refuses unless cell holds `:yin.k/unminted`; minting strips `:yin.k/unminted`, so a duplicate/stale call throws `"Not an unminted cursor cell"`. |
+| `apply-close` | Refuses closed; permits `nil` | `(stream-id, issue)` in `:yin.k/closes` | Filters matching `{:stream-id stream-id, :yin.k/issue issue}` records without requiring a prior match; duplicate/stale calls are a no-op. |
+| `apply-observation` | Refuses closed; permits `nil` | Whole-entry structural `=` on `:wait-set` | Validates `:reason :observe`/`:op :poll`, `refuse-unminted!`, and `next-target`, but does **not** check prior `:wait-set` membership via `wait-slot`: error read outcomes (`:dao.stream/cursor-mismatch`, `:dao.stream/invalid-cursor`, `:dao.stream/transport-error`) throw in `apply-next-outcome` before mutating `:wait-set` or `:ready-queue`; for all other (successfully applied) outcomes, filters structurally equal entries out of `:wait-set`, advances the cursor (on `ok`/`gap`), and unconditionally enqueues a ready entry. |
+| `apply-link-cursor` | `require-running!` | `link-id` via `link-entry-slot` (`:link-request`) | Refuses missing/non-request `link-id` and refuses if `:cursor` is already installed; duplicate/stale calls throw. |
+| `apply-link-sent` | `require-running!` | `link-id` via `link-entry-slot` (`:link-request`) | Refuses if `:cursor` is absent; transitions entry to `:link-response` and drops `:envelope`, so duplicate/stale calls throw `"No such link entry"`. |
+| `apply-link-read` | `require-running!` | `link-id` via `link-entry-slot` (`:link-response`) | `blocked` keeps waiting; foreign `ok` advances `:cursor`, passing over silently (no `:link-diagnostics` or `:link-skip` telemetry) when another live `:wait-set` entry awaits that `:yin.link/id`, and recording `:duplicate`/`:late`/`:unknown` skip diagnostics otherwise; own `ok` or terminal outcome settles/removes entry, after which duplicate/stale calls throw `"No such link entry"`. |
+| `apply-put` | `require-running!` | First-match whole-entry structural `=` via `wait-slot` (`:put`, non-FFI; no independent operation identity) | `full` keeps waiting; any other outcome (or invalid answer) removes that single matched slot and wakes it. Because addressing has no independent operation identity, if another structurally equal eligible entry remains in `:wait-set`, replaying `entry` consumes that next slot; replay refuses with `"No such wait entry"` only when no matching eligible entry remains. |
+| `apply-next` | `require-running!` | First-match whole-entry structural `=` via `wait-slot` (`:next`, non-FFI; no independent operation identity) | Also runs `refuse-unminted!`. `blocked` keeps waiting; any other outcome (or invalid answer) removes that single matched slot and wakes it (advancing cursor on `ok`/`gap`). If another structurally equal eligible entry remains in `:wait-set`, replaying `entry` consumes that next slot; replay refuses with `"No such wait entry"` only when no matching eligible entry remains. |
+| `apply-ffi-sent` *(retires in 0C)* | `require-running!` | `call-id` via `ffi-request-slot` (`:put` with `request-call-id`) | Wakes request writer with `:ok` and removes it; duplicate/stale calls throw `"No retained FFI request"`. |
+| `apply-ffi-outcome` | `require-running!` | `call-id` via `ffi-request-slot` (`:put` with `request-call-id`) | `full` keeps waiting; `ok` or any terminal/invalid outcome removes and wakes entry, so duplicate/stale calls throw `"No retained FFI request"`. |
+| `apply-ffi-read` | `require-running!` | `call-id` matching FFI response reader in `:wait-set` (acts on all readers sharing its cursor cell) | Refuses unknown `call-id` (`"No FFI response reader"`) or missing cell (`"No response cell"`). `blocked` keeps waiting. On `ok`, three transitions apply: (1) if the response names a live reader on the shared cell (`owner`), the cursor advances and `owner` is removed and woken (when another reader owns the response, the addressed `call-id` reader stays waiting); (2) if the response names a pending woken request writer in `:ready-queue`, the step stops without consuming the response or advancing the cursor; (3) an unmatched or malformed response advances the cursor and records an `:ffi-diagnostics`/`:ffi-skip` entry without removing any reader. `end`/`gap`/other (or invalid answer) removes and wakes every reader on the cell (advancing cursor on `gap`). Replay for a `call-id` throws `"No FFI response reader"` once its reader is gone. |
+
+### 9.4 Sweep, child gate propagation, and closed-gate inaction
+
+- **`check-wait-set` under any gate (`:running`, `:exporting`, `:ended`):**
+  suppresses autonomous link retries and response scans (`poll-link-entry`),
+  skips FFI response routing (`poll-ffi-responses`), and excludes `:put`,
+  `:next`, and `:observe` entries from `dao.stream.waitset/check`.
+- **Child gate propagation (`stamp-gate`):** `spawn-child` and
+  `advance-install` copy only `:yin.k/gate` onto install children (never
+  `:yin.k/closes`, `:yin.k/issued`, lease, or other root custody keys); an
+  ungated root leaves the child's existing gate unchanged (it does not
+  clear a pre-existing `:yin.k/gate`).
+- **Closed gates skip installs and refuse direct resumptions/applies:** in
+  `:exporting` and `:ended`, `advance-install` does not run the install
+  child (returning `state` unchanged), direct `resume-continuation` refuses
+  via `gate-refuse!` (`resume-from-run-queue` has no independent gate
+  check), and the 8 `require-running!` driver applies refuse via
+  `require-running!` (while `apply-mint`/`apply-close`/`apply-observation`
+  refuse closed gates directly).
+
+### 9.5 Telemetry carve-out
+
+`telemetry/emit-snapshot` writes snapshot datoms directly via
+`dao.stream/append!` to `(get-in state [:telemetry :stream])` whenever
+telemetry is enabled. Engine call sites — `handle-effect` (`:effect`),
+`park-continuation` (`:park`), `resume-continuation` (`:resume`),
+`run-loop` (`:blocked`, `:halt`), `skip` (`:link-skip`), and `ffi-skip`
+(`:ffi-skip`), alongside VM-level `:step`/`:init`/`:bridge` snapshots — are
+**not** fenced by `:yin.k/gate`. Consequently, the "zero stream calls"
+custody guarantee governs application/runtime stream handles (program
+streams, FFI call pair, link streams) and holds across all stream handles
+only when telemetry is unconfigured.
 
 ---
 

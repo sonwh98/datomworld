@@ -497,7 +497,7 @@
   (let [mode (vm/gate-mode state)]
     (when (contains? #{:exporting :ended} mode)
       (fail "Gate is closed: no observation"
-            {:yin.k/gate mode, :effect (:effect effect)}))
+            {:rule :gate-closed, :yin.k/gate mode, :effect (:effect effect)}))
     mode))
 
 
@@ -2749,7 +2749,8 @@
                          :value (:val effect),
                          :blocked? false}
           :stream/make
-          (let [[id s'] (gensym state "stream")
+          (let [_ (gate-refuse! state effect)
+                [id s'] (gensym state "stream")
                 [stream-ref new-state] (handle-make s' effect id)]
             {:state new-state, :value stream-ref, :blocked? false})
           :stream/cursor
