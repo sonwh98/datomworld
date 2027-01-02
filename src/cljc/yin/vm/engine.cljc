@@ -472,7 +472,7 @@
         woken))
 
 
-(defn handle-make
+(defn- handle-make
   "Handle :stream/make. Creates a stream through the composition's
    `:make-stream`, holds the handle in the private `:resources` table, and
    answers a sealed reference; the reference is issued first, so a task
@@ -522,7 +522,7 @@
        :value {:status :refused, :outcome o, :stream-id stream-id}})))
 
 
-(defn handle-put
+(defn- handle-put
   "Handle :stream/put. Total over the six append outcomes, once the
    reference verifies.
    Returns {:value v :state s} on success, {:park true :stream-id id :state s}
@@ -544,7 +544,7 @@
                          (observe-put state stream-id val)))))
 
 
-(defn handle-cursor
+(defn- handle-cursor
   "Handle :stream/cursor. Mints an opaque cursor at `:dao.stream/oldest`
    into a cursor cell in `:resources`, and answers a sealed reference.
 
@@ -663,7 +663,7 @@
                :cursor-id cursor-id}})))
 
 
-(defn handle-next
+(defn- handle-next
   "Handle :stream/next. Total over the eight read outcomes, once the
    reference verifies.
 
@@ -1982,7 +1982,7 @@
    under its own status, raised when the entry resumes. Performs no
    stream call. Refused for an ungated task, in the `:exporting` and
    `:ended` gates, for an entry the wait set does not hold, and for a
-   retained FFI request (`apply-ffi-sent`)."
+   retained FFI request (`apply-ffi-outcome`)."
   [state entry outcome]
   (require-running! state {})
   (let [i (wait-slot state entry
@@ -2054,27 +2054,16 @@
       (fail "No retained FFI request" {:call-id call-id})))
 
 
-(defn apply-ffi-sent
-  "Apply the driver's send of the retained FFI request of call `call-id`:
-   the request writer leaves the wait set and is queued woken by `ok`,
-   so the kernel restores it as the call's response reader, exactly as
-   the ungated sweep's successful retry does. Performs no stream call.
-   Refused as `apply-put` is, and for an id no retained request holds: a
-   second transition finds none."
-  [state call-id]
-  (let [i (ffi-request-slot state call-id)
-        entry (get-in state [:wait-set i])]
-    (wake-slot state i [(woken-answer entry :ok (:datom entry) nil)])))
-
-
 (defn apply-ffi-outcome
   "Apply the driver's whole append `outcome` for the retained FFI request
-   of call `call-id`, as `apply-put` applies a program put's: `ok` is the
-   sent transition (`apply-ffi-sent`), `full` keeps the request waiting
-   for a retry, and every terminal outcome -- and any answer the append
-   contract cannot vouch for -- wakes the writer under its own status,
-   the ungated sweep's disposition for a put whose append answered
-   terminally. Performs no stream call. Refused as `apply-ffi-sent` is."
+   of call `call-id`, as `apply-put` applies a program put's: `ok` wakes
+   the request writer so the kernel restores it as the call's response
+   reader, `full` keeps the request waiting for a retry, and every
+   terminal outcome -- and any answer the append contract cannot vouch
+   for -- wakes the writer under its own status, the ungated sweep's
+   disposition for a put whose append answered terminally. Performs no
+   stream call. Refused as `apply-put` is, and for an id no retained
+   request holds: a second transition finds none."
   [state call-id outcome]
   (let [i (ffi-request-slot state call-id)
         entry (get-in state [:wait-set i])

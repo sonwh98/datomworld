@@ -31,6 +31,7 @@
             [dao.stream.memory-log :as memory-log]
             [yin.vm :as vm]
             [yin.vm.engine :as engine]
+            [yin.vm.module :as module]
             [yin.vm.ucf.authority :as authority]
             [yin.vm.ucf.authority.front :as front]
             [yin.vm.ucf.authority.grant :as grant]
@@ -162,7 +163,9 @@
                        (s/let1 'v (s/next-of (s/v 'c))
                                {:type :stream/put, :target (s/v 'w), :val (s/v 'v)}))
         [sref m1] (engine/attach-resource m0 source)
-        [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)
+        cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m2 (:state cr)
         [wref m3] (engine/attach-resource m2 target)]
     (vm/run (assoc m3 :store {'c cref, 'w wref} :yin.k/gate :running))))
 

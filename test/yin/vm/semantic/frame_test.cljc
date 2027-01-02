@@ -93,8 +93,8 @@
 (defn- attach-reader
   [m ring]
   (let [[ref m] (engine/attach-resource m ring)
-        [id m] (engine/gensym m "cursor")]
-    (engine/handle-cursor m {:stream ref} id)))
+        r (engine/handle-effect m (module/make-effect :stream/cursor {:stream ref}) {})]
+    [(:value r) (:state r)]))
 
 
 (defn reference-machines

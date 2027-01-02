@@ -171,7 +171,9 @@
                     (vm/empty-state {:make-stream tu/make-stream,
                                      :capability-secret tu/secret})
                     (counting-handle calls))
-        [cref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)]
+        cr (engine/handle-effect s0 (module/make-effect :stream/cursor {:stream sref}) opts)
+        cref (:value cr)
+        s1 (:state cr)]
     (reset! calls 0)
     [(assoc s1 :yin.k/gate :running) sref cref calls]))
 

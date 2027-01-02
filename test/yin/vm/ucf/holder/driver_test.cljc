@@ -315,7 +315,9 @@
                        (s/then {:type :stream/next, :source (s/v 'c)}
                                (s/lit :done)))
         [sref m1] (engine/attach-resource m0 source)
-        [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)]
+        cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m2 (:state cr)]
     (vm/run (assoc m2 :store {'c cref} :yin.k/gate :running))))
 
 
@@ -2852,7 +2854,9 @@
                                    (s/then {:type :stream/put :target (s/v 'w) :val (s/lit "effect")}
                                            (s/lit :done))))
           [source-ref base] (engine/attach-resource base source)
-          [cursor-ref base] (engine/handle-cursor base {:stream source-ref} :k1)
+          cr (engine/handle-effect base (module/make-effect :stream/cursor {:stream source-ref}) {})
+          cursor-ref (:value cr)
+          base (:state cr)
           [target-ref base] (engine/attach-resource base sink)
           machine (vm/run (assoc base :store {'c cursor-ref 'w target-ref} :yin.k/gate :running))
           served (fn [handle]
@@ -3822,7 +3826,9 @@
                          (s/then {:type :stream/next :source (s/v 'c)}
                                  {:type :stream/put :target (s/v 'w) :val (s/lit "v")}))
         [source-ref base] (engine/attach-resource base source)
-        [cursor-ref base] (engine/handle-cursor base {:stream source-ref} :k1)
+        cr (engine/handle-effect base (module/make-effect :stream/cursor {:stream source-ref}) {})
+        cursor-ref (:value cr)
+        base (:state cr)
         [target-ref base] (engine/attach-resource base target-stream)
         machine (vm/run (assoc base :store {'c cursor-ref 'w target-ref} :yin.k/gate :running))
         lifted (lift-under machine

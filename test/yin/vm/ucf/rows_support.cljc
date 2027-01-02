@@ -323,8 +323,12 @@
   (let [w (one-slot-stream "k1") x (one-slot-stream "k2")
         [wa m1] (engine/attach-resource machine w)
         [xa m2] (engine/attach-resource m1 x)
-        [c1 m3] (engine/handle-cursor m2 {:stream wa} :k1)
-        [c2 m4] (engine/handle-cursor m3 {:stream xa} :k2)]
+        r1 (engine/handle-effect m2 (module/make-effect :stream/cursor {:stream wa}) {})
+        c1 (:value r1)
+        m3 (:state r1)
+        r2 (engine/handle-effect m3 (module/make-effect :stream/cursor {:stream xa}) {})
+        c2 (:value r2)
+        m4 (assoc (:state r2) :value (:value machine))]
     {:c1 c1 :c2 c2 :machine m4}))
 
 
