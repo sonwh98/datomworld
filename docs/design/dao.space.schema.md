@@ -252,9 +252,10 @@ Datomic's schema is enforced by its transactor. Here the schema interpreter
 is a library duty wrapping `dao.space.transactor`'s value — the transactor
 created by `transactor/create!`, over which the wrapper is the single
 writer — the same layering `yin.vm` already demonstrates with its own
-Datomic-style schema map and `datoms->tx-data`
-(`src/cljc/yin/vm.cljc`, `schema`): a client above the space declaring and
-enforcing a vocabulary at its own write boundary.
+Datomic-style schema map (`src/cljc/yin/vm.cljc`, `schema`): a client above
+the space declaring and enforcing a vocabulary at its own write boundary.
+(The former `datoms->tx-data` projection cited here as precedent was
+removed from `yin.vm.cljc` as dead code, yin.vm slice 0A, 2027-01.)
 
 The wrapper validates **before emission** — the only sane order in an
 append-only world, because there is no rollback after an append. A rejected
@@ -282,7 +283,8 @@ transaction throws with nothing appended; the stream stays clean.
   emits no fact and creates nothing.
 - **Card-many collection expansion.** A collection value on a card-many
   attribute (`{:person/friends #{8 9}}`) expands to one datom per element —
-  the `yin.vm` precedent (`datoms->tx-data`).
+  following the historical `yin.vm` precedent (`datoms->tx-data`, removed
+  from `yin.vm.cljc` as dead code, yin.vm slice 0A, 2027-01).
 - **No dedup.** The wrapper does not detect no-ops: retracting an absent
   fact, or re-asserting the live value, appends as told. The log is history;
   interpretation decides visibility.
