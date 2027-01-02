@@ -96,7 +96,11 @@
                     (vm/empty-state {:make-stream (counting-make-stream calls),
                                      :capability-secret tu/secret})
                     (counting-handle calls read-outcome))
-        [cref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)]
+        cr (engine/handle-effect s0
+                                 (module/make-effect :stream/cursor {:stream sref})
+                                 opts)
+        cref (:value cr)
+        s1 (:state cr)]
     (reset! calls 0)
     [s1 sref cref calls]))
 
@@ -1144,7 +1148,11 @@
                     (vm/empty-state {:make-stream tu/make-stream,
                                      :capability-secret tu/secret})
                     (scripted-handle calls put-outcome read-outcome))
-        [cref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
+        cr (engine/handle-effect s0
+                                 (module/make-effect :stream/cursor {:stream sref})
+                                 opts)
+        cref (:value cr)
+        s1 (:state cr)
         e (effects sref cref)
         parked (-> (assoc s1 :yin.k/gate :running)
                    (run-effect (:put e))
@@ -1254,15 +1262,16 @@
         (let [attempts (atom [])
               gated (run (ffi-opts attempts :dao.stream/ok) :running program)
               cid (ffi/request-call-id (first (:wait-set gated)))
-              sent (engine/apply-ffi-sent gated cid)]
+              sent (engine/apply-ffi-outcome gated cid ok-put)]
           (is (some? cid))
           (doseq [mode [nil :exporting :ended]]
-            (is (throws? #(engine/apply-ffi-sent (with-mode gated mode)
-                                                 cid))))
-          (is (throws? #(engine/apply-ffi-sent gated :nope)))
+            (is (throws? #(engine/apply-ffi-outcome (with-mode gated mode)
+                                                    cid
+                                                    ok-put))))
+          (is (throws? #(engine/apply-ffi-outcome gated :nope ok-put)))
           (is (empty? (:wait-set sent)))
           (is (= 1 (count (:ready-queue sent))))
-          (is (throws? #(engine/apply-ffi-sent sent cid))
+          (is (throws? #(engine/apply-ffi-outcome sent cid ok-put))
               "a second transition is refused")
           (let [waiting (vm/run sent)]
             (is (vm/blocked? waiting))
@@ -1281,7 +1290,7 @@
         (let [attempts (atom [])
               gated (run (ffi-opts attempts :dao.stream/ok) :running program)
               cid (ffi/request-call-id (first (:wait-set gated)))
-              waiting (vm/run (engine/apply-ffi-sent gated cid))
+              waiting (vm/run (engine/apply-ffi-outcome gated cid ok-put))
               reader (first (:wait-set waiting))
               other (assoc reader :call-id :other)
               shared (update waiting :wait-set conj other)]

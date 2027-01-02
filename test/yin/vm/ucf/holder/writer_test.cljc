@@ -921,11 +921,17 @@ every append, counting the calls that reach it."
     (is (zero? (count (read-all call-in)))
         "the gate made no append; the slot is free")
     (testing "ok is the sent transition"
-      (let [sent (engine/apply-ffi-sent m call)
-            via-outcome (engine/apply-ffi-outcome m call
+      (let [via-outcome (engine/apply-ffi-outcome m call
                                                   {:dao.stream/outcome
                                                    :dao.stream/ok})]
-        (is (= sent via-outcome))
+        (is (= call (ffi/response-call-id (first (:wait-set (vm/run via-outcome))))))
+        (is (= [(-> entry
+                    (assoc :value (:datom entry)
+                           :status :ok
+                           :cursor nil
+                           :resource-updates nil)
+                    (dissoc :stream))]
+               (:ready-queue via-outcome)))
         (is (empty? (:wait-set via-outcome)))
         (is (= [:ok] (mapv :status (:ready-queue via-outcome)))
             "woken as the sent request the kernel restores as the reader")))
@@ -939,7 +945,7 @@ every append, counting the calls that reach it."
                                                :dao.stream/closed})]
         (is (empty? (:wait-set refused)))
         (is (= [:dao.stream/closed] (mapv :status (:ready-queue refused))))))
-    (testing "refused as apply-ffi-sent is"
+    (testing "refused as apply-put is"
       (is (throws? #(engine/apply-ffi-outcome
                       (dissoc m :yin.k/gate) call
                       {:dao.stream/outcome :dao.stream/ok})))

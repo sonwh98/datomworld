@@ -15,6 +15,7 @@
             [yin.vm.debruijn-register-code :as rcode]
             [yin.vm.debruijn.stack :as dvm]
             [yin.vm.engine :as engine]
+            [yin.vm.module :as module]
             [yin.vm.values :as values]
             [yin.vm.semantic.analysis :as analysis]
             [yin.vm.semantic.code :as code]
@@ -176,7 +177,9 @@
       (fn []
         (let [m0 (h/on-lane :register h/machine)
               [sref m1] (engine/attach-resource m0 (s/ring 4))
-              [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)
+              cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+              cref (:value cr)
+              m2 (:state cr)
               next! (engine/resolve-var {} {} vm/primitives h/stream-modules 'stream/next!)
               m (vm/run (h/load-program (assoc m2 :free-env {'f (get vm/primitives 'conj) 'g next! 'x cref 'y 2})
                                         worked-ast))
@@ -676,7 +679,9 @@
    [:cursor (fn [m]
               (let [ring (s/ring 4)
                     [sref m] (engine/attach-resource m ring)
-                    [cref m] (engine/handle-cursor m {:stream sref} :held)]
+                    cr (engine/handle-effect m (module/make-effect :stream/cursor {:stream sref}) {})
+                    cref (:value cr)
+                    m (:state cr)]
                 [cref m ring]))
     (fn [extract] (s/next-of extract)) "B"]])
 

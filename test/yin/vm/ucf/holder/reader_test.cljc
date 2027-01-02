@@ -213,7 +213,9 @@ real one) at the stream's current oldest.  [cursor-ref machine]."
   [handle]
   (let [m0 (s/new-machine)
         [sref m1] (engine/attach-resource m0 handle)
-        [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)]
+        cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m2 (:state cr)]
     [cref m2]))
 
 
@@ -227,7 +229,9 @@ time.  [cursor-ref machine]."
                        (s/let1 'v {:type :stream/next, :source (s/v 'c)}
                                {:type :stream/put, :target (s/v 'w), :val (s/v 'v)}))
         [sref m1] (engine/attach-resource m0 source)
-        [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)
+        cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m2 (:state cr)
         [wref m3] (engine/attach-resource m2 target)]
     [cref (vm/run (assoc m3 :store {'c cref, 'w wref} :yin.k/gate :running))]))
 
@@ -273,7 +277,8 @@ builder leaves, for selection among waiters sharing a cell.
         parked (vm/run (assoc loaded :yin.k/gate :running))
         entry (first (:wait-set parked))
         call (ffi/request-call-id entry)]
-    [(vm/run (engine/apply-ffi-sent parked call)) call]))
+    [(vm/run (engine/apply-ffi-outcome parked call
+                                       {:dao.stream/outcome :dao.stream/ok})) call]))
 
 
 (defn- install-entry
@@ -1019,12 +1024,12 @@ replaced by `child`."
 
   (let [h (ring 8)
         _ (stream/append! h "A")
-        [_cref parked] (gated-poll h)
+        [cref parked] (gated-poll h)
         ;; a close the driver's writer has not resolved yet, queued on
         ;; the same stream the poll reads
         with-close (assoc parked :yin.k/closes [{:stream-id (get-in parked
                                                                     [:resources
-                                                                     :k1
+                                                                     (:id cref)
                                                                      :stream-id])
                                                  :yin.k/issue 0}])
         [observe! calls] (counting-observe)
@@ -1248,7 +1253,12 @@ the group, exactly the one replay's first match selects")
                             (module/make-effect :stream/cursor {:stream xref})
                             {})
                       [yref m2] (engine/attach-resource (:state c2r) y)
-                      [cref m3] (engine/handle-cursor m2 {:stream yref} :ky)]
+                      cr (engine/handle-effect
+                           (dissoc m2 :yin.k/gate)
+                           (module/make-effect :stream/cursor {:stream yref})
+                           {})
+                      cref (:value cr)
+                      m3 (assoc (:state cr) :yin.k/gate :running)]
                   {:c1 (:value c1r) :c2 (:value c2r) :xref xref
                    :machine (assoc m3 :blocked? true
                                    :wait-set [{:reason :next

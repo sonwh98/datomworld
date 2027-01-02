@@ -437,13 +437,13 @@ Driver `apply-*` functions currently have **asymmetric** gate admission
 | `resume-continuation` | Proceeds | Proceeds | Refuses (`gate-refuse!`, `{:rule :gate-closed, :yin.k/gate mode, :effect :resume}`) |
 | `resume-from-run-queue` | Proceeds | Proceeds | No independent gate check (resumes queued entry if called directly) |
 | `apply-mint`, `apply-close`, `apply-observation` | **Permitted** | Permitted | Refuses (`{:yin.k/gate mode}`) |
-| `apply-link-cursor`, `apply-link-sent`, `apply-link-read`, `apply-put`, `apply-next`, `apply-ffi-sent`, `apply-ffi-outcome`, `apply-ffi-read` | **Refused** (`require-running!`, `{... :yin.k/gate nil}`) | Permitted | Refuses (`require-running!`, `{... :yin.k/gate mode}`) |
+| `apply-link-cursor`, `apply-link-sent`, `apply-link-read`, `apply-put`, `apply-next`, `apply-ffi-outcome`, `apply-ffi-read` | **Refused** (`require-running!`, `{... :yin.k/gate nil}`) | Permitted | Refuses (`require-running!`, `{... :yin.k/gate mode}`) |
 
 ### 9.3 Driver apply surface, addressing, and duplicate/stale semantics
 
-The current driver surface consists of **11** public `apply-*` functions
-in `yin.vm.engine` (dropping to **10** when slice 0C retires the redundant
-`apply-ffi-sent`, whose transition is `apply-ffi-outcome` with
+The current driver surface consists of **10** public `apply-*` functions
+in `yin.vm.engine` (the former `apply-ffi-sent` was retired in slice 0C;
+its transition is `apply-ffi-outcome` with
 `{:dao.stream/outcome :dao.stream/ok}`). None of them calls a stream
 handle (telemetry carve-out below).
 
@@ -457,7 +457,6 @@ handle (telemetry carve-out below).
 | `apply-link-read` | `require-running!` | `link-id` via `link-entry-slot` (`:link-response`) | `blocked` keeps waiting; foreign `ok` advances `:cursor`, passing over silently (no `:link-diagnostics` or `:link-skip` telemetry) when another live `:wait-set` entry awaits that `:yin.link/id`, and recording `:duplicate`/`:late`/`:unknown` skip diagnostics otherwise; own `ok` or terminal outcome settles/removes entry, after which duplicate/stale calls throw `"No such link entry"`. |
 | `apply-put` | `require-running!` | First-match whole-entry structural `=` via `wait-slot` (`:put`, non-FFI; no independent operation identity) | `full` keeps waiting; any other outcome (or invalid answer) removes that single matched slot and wakes it. Because addressing has no independent operation identity, if another structurally equal eligible entry remains in `:wait-set`, replaying `entry` consumes that next slot; replay refuses with `"No such wait entry"` only when no matching eligible entry remains. |
 | `apply-next` | `require-running!` | First-match whole-entry structural `=` via `wait-slot` (`:next`, non-FFI; no independent operation identity) | Also runs `refuse-unminted!`. `blocked` keeps waiting; any other outcome (or invalid answer) removes that single matched slot and wakes it (advancing cursor on `ok`/`gap`). If another structurally equal eligible entry remains in `:wait-set`, replaying `entry` consumes that next slot; replay refuses with `"No such wait entry"` only when no matching eligible entry remains. |
-| `apply-ffi-sent` *(retires in 0C)* | `require-running!` | `call-id` via `ffi-request-slot` (`:put` with `request-call-id`) | Wakes request writer with `:ok` and removes it; duplicate/stale calls throw `"No retained FFI request"`. |
 | `apply-ffi-outcome` | `require-running!` | `call-id` via `ffi-request-slot` (`:put` with `request-call-id`) | `full` keeps waiting; `ok` or any terminal/invalid outcome removes and wakes entry, so duplicate/stale calls throw `"No retained FFI request"`. |
 | `apply-ffi-read` | `require-running!` | `call-id` matching FFI response reader in `:wait-set` (acts on all readers sharing its cursor cell) | Refuses unknown `call-id` (`"No FFI response reader"`) or missing cell (`"No response cell"`). `blocked` keeps waiting. On `ok`, three transitions apply: (1) if the response names a live reader on the shared cell (`owner`), the cursor advances and `owner` is removed and woken (when another reader owns the response, the addressed `call-id` reader stays waiting); (2) if the response names a pending woken request writer in `:ready-queue`, the step stops without consuming the response or advancing the cursor; (3) an unmatched or malformed response advances the cursor and records an `:ffi-diagnostics`/`:ffi-skip` entry without removing any reader. `end`/`gap`/other (or invalid answer) removes and wakes every reader on the cell (advancing cursor on `gap`). Replay for a `call-id` throws `"No FFI response reader"` once its reader is gone. |
 
@@ -476,7 +475,7 @@ handle (telemetry carve-out below).
   `:exporting` and `:ended`, `advance-install` does not run the install
   child (returning `state` unchanged), direct `resume-continuation` refuses
   via `gate-refuse!` (`resume-from-run-queue` has no independent gate
-  check), and the 8 `require-running!` driver applies refuse via
+  check), and the 7 `require-running!` driver applies refuse via
   `require-running!` (while `apply-mint`/`apply-close`/`apply-observation`
   refuse closed gates directly).
 

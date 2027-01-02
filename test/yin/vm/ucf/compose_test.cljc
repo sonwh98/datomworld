@@ -18,6 +18,7 @@
                 :clj [[clojure.java.io :as io]])
             [yin.vm :as vm]
             [yin.vm.engine :as engine]
+            [yin.vm.module :as module]
             [yin.vm.ucf.authority :as authority]
             [yin.vm.ucf.compose :as compose]
             [yin.vm.ucf.rows-support :as s]))
@@ -108,7 +109,9 @@
                        (s/then {:type :stream/next, :source (s/v 'c)}
                                (s/lit :done)))
         [sref m1] (engine/attach-resource m0 source)
-        [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)]
+        cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m2 (:state cr)]
     (vm/run (assoc m2 :store {'c cref} :yin.k/gate :running))))
 
 

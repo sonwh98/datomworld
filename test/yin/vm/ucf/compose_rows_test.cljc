@@ -46,6 +46,7 @@
             [yin.vm :as vm]
             [yin.vm.semantic :as sr]
             [yin.vm.engine :as engine]
+            [yin.vm.module :as module]
             [yin.vm.ucf.authority :as authority]
             [yin.vm.ucf.authority.completion :as completion]
             [yin.vm.ucf.authority.grant :as grant]
@@ -286,7 +287,9 @@
                                                 :val (s/lit :side)}
                                                (s/lit :done)))))
         [sref m1] (engine/attach-resource m0 source)
-        [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)
+        cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m2 (:state cr)
         [wref m3] (engine/attach-resource m2 target)
         [xref m4] (engine/attach-resource m3 side)]
     (vm/run (assoc m4 :store {'c cref, 'w wref, 'x xref}

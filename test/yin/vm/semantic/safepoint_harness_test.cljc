@@ -453,8 +453,9 @@
         v (project ast)
         m (vm/run (load-program (machine) ast))
         cursor (fn [m]
-                 (let [[ref m] (engine/attach-resource m ring) [id m] (engine/gensym m "cursor")]
-                   (engine/handle-cursor m {:stream ref} id)))
+                 (let [[ref m] (engine/attach-resource m ring)
+                       r (engine/handle-effect m (module/make-effect :stream/cursor {:stream ref}) {})]
+                   [(:value r) (assoc (:state r) :value (:value m))]))
         [c1 m] (cursor m)
         [c2 m] (cursor m)
         closure (first (filter #(= :closure (first %)) v))
@@ -1027,7 +1028,9 @@
                        [(fn [h] (swap! n inc) (serve! h)) n]))
           m0 (load-program (machine) (s/app (s/v 'stream/poll!) (s/v 'c)))
           [sref m1] (engine/attach-resource m0 (s/ring 8))
-          [cref m2] (engine/handle-cursor m1 {:stream sref} :k1)
+          cr (engine/handle-effect m1 (module/make-effect :stream/cursor {:stream sref}) {})
+          cref (:value cr)
+          m2 (:state cr)
           held (vm/run (assoc m2 :store {'c cref} :yin.k/gate :running))]
       (is (= [:observe] (mapv :reason (:wait-set held))))
       (doseq [[label m status kind] [["a held :observe" held :yin.k/non-portable :reason-mismatch]]]
@@ -3281,9 +3284,13 @@
   []
   (let [src (s/ring 4) other (s/ring 4)
         [sref m] (engine/attach-resource (machine) src)
-        [cref m] (engine/handle-cursor m {:stream sref} :reader-cursor)
+        cr (engine/handle-effect m (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m (:state cr)
         [oref m] (engine/attach-resource m other)
-        [dref m] (engine/handle-cursor m {:stream oref} :beside-cursor)
+        dr (engine/handle-effect m (module/make-effect :stream/cursor {:stream oref}) {})
+        dref (:value dr)
+        m (:state dr)
         reader (vm/run (load-program (assoc m :store {'c cref 'd dref}) (s/then read-op read-op)))
         _ (stream/append! src "A")
         reader (vm/run reader)]
@@ -3833,7 +3840,9 @@
 (deftest completed-poll-observation-is-an-ordinary-read-outcome
   (let [m (machine)
         [sref m] (engine/attach-resource m (s/ring 4))
-        [cref m] (engine/handle-cursor m {:stream sref} :poll-cursor)
+        cr (engine/handle-effect m (module/make-effect :stream/cursor {:stream sref}) {})
+        cref (:value cr)
+        m (:state cr)
         m (vm/run (load-program (assoc m :store {'c cref} :yin.k/gate :running)
                                 (s/app (s/v 'stream/poll!) (s/v 'c))))
         e (first (:wait-set m))

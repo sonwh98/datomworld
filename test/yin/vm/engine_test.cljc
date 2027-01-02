@@ -34,6 +34,29 @@
                                   :capability-secret tu/secret} opts))))
 
 
+(def ^:private park-entry-fns
+  {:stream/put (fn [_s _e r] {:reason :put, :stream-id (:stream-id r)}),
+   :stream/next (fn [_s _e r]
+                  {:reason :next,
+                   :cursor-ref (:cursor-ref r),
+                   :stream-id (:stream-id r)})})
+
+
+(def ^:private effect-opts {:park-entry-fns park-entry-fns})
+
+
+(defn- make-stream-effect
+  [s m]
+  (let [r (engine/handle-effect s (module/make-effect :stream/make m) effect-opts)]
+    [(:value r) (:state r)]))
+
+
+(defn- cursor-effect
+  [s sref]
+  (let [r (engine/handle-effect s (module/make-effect :stream/cursor {:stream sref}) effect-opts)]
+    [(:value r) (:state r)]))
+
+
 ;; =============================================================================
 ;; Seals and owner tags are BLAKE3
 ;; =============================================================================
@@ -61,9 +84,9 @@
 ;; =============================================================================
 
 (deftest stream-make-uses-the-supplied-constructor-test
-  (testing "handle-make calls :make-stream and holds the handle in the
+  (testing ":stream/make calls :make-stream and holds the handle in the
             private resources table, answering a sealed reference"
-    (let [[ref s'] (engine/handle-make (state) {:capacity 4} :stream-0)]
+    (let [[ref s'] (make-stream-effect (state) {:capacity 4})]
       (is (= {:type :stream-ref, :id :stream-0} (dissoc ref :seal)))
       (is (string? (:seal ref)))
       (is (stream/writer? (get (:resources s') :stream-0)))
@@ -72,14 +95,13 @@
   (testing "A nil capacity takes the VM default, so both paths agree"
     (let [seen (atom nil)
           make (fn [c] (reset! seen c) (tu/make-stream c))
-          [_ _] (engine/handle-make (state {:make-stream make})
-                                    {:capacity nil}
-                                    :stream-0)]
+          [_ _] (make-stream-effect (state {:make-stream make})
+                                    {:capacity nil})]
       (is (= vm/default-stream-capacity @seen))))
   (testing "Without :make-stream the effect is unsupported and says so"
     (let [bare (vm/empty-state {:capability-secret tu/secret})]
       (is (nil? (:make-stream bare)))
-      (is (throws? (fn [] (engine/handle-make bare {:capacity 4} :stream-0))))))
+      (is (throws? (fn [] (make-stream-effect bare {:capacity 4}))))))
   (testing "Without a capability secret no reference is issued and no
             stream is created"
     (let [made (atom 0)
@@ -89,8 +111,7 @@
           before @made]
       (is (= :no-capability-secret
              (:reason (throws-ex-data
-                        #(engine/handle-make secretless {:capacity 4}
-                                             :stream-0)))))
+                        #(make-stream-effect secretless {:capacity 4})))))
       (is (= before @made)))))
 
 
@@ -99,11 +120,11 @@
 ;; =============================================================================
 
 (deftest cursor-entries-carry-an-opaque-cursor-test
-  (testing "handle-cursor mints against the stream rather than fabricating"
-    (let [[sref s0] (engine/handle-make (state) {:capacity 4} :stream-0)
-          [ref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
-          entry (get (:resources s1) :cursor-0)]
-      (is (= {:type :cursor-ref, :id :cursor-0} (dissoc ref :seal)))
+  (testing ":stream/cursor mints against the stream rather than fabricating"
+    (let [[sref s0] (make-stream-effect (state) {:capacity 4})
+          [ref s1] (cursor-effect s0 sref)
+          entry (get (:resources s1) :cursor-1)]
+      (is (= {:type :cursor-ref, :id :cursor-1} (dissoc ref :seal)))
       (is (string? (:seal ref)))
       (is (= :stream-0 (:stream-id entry)))
       (is (contains? entry :cursor))
@@ -123,41 +144,49 @@
                         :dao.stream/transport-error}))
           [sref s0] (engine/attach-resource (state) refusing)]
       (is (throws? (fn []
-                     (engine/handle-cursor s0 {:stream sref} :cursor-0)))))))
+                     (cursor-effect s0 sref)))))))
 
 
 (deftest next-advances-to-the-returned-successor-test
-  (let [[sref s0] (engine/handle-make (state) {:capacity 4} :stream-0)
-        [cursor-ref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
-        handle (get (:resources s1) :stream-0)]
+  (let [[sref s0] (make-stream-effect (state) {:capacity 4})
+        [cursor-ref s1] (cursor-effect s0 sref)
+        handle (get (:resources s1) :stream-0)
+        next-eff (module/make-effect :stream/next {:cursor cursor-ref})]
     (testing "An empty open stream parks the reader"
-      (let [r (engine/handle-next s1 {:cursor cursor-ref})]
-        (is (true? (:park r)))
-        (is (= :stream-0 (:stream-id r)))))
+      (let [r (engine/handle-effect s1 next-eff effect-opts)
+            entry (first (:wait-set (:state r)))]
+        (is (true? (:blocked? r)))
+        (is (= :yin/blocked (:value r)))
+        (is (= :next (:reason entry)))
+        (is (= :stream-0 (:stream-id entry)))
+        (is (= cursor-ref (:cursor-ref entry)))))
     (stream/append! handle :a)
     (testing "A value advances the cursor cell to the exact successor"
-      (let [before (get-in s1 [:resources :cursor-0 :cursor])
-            r (engine/handle-next s1 {:cursor cursor-ref})
-            after (get-in r [:state :resources :cursor-0 :cursor])]
+      (let [before (get-in s1 [:resources :cursor-1 :cursor])
+            r (engine/handle-effect s1 next-eff effect-opts)
+            after (get-in r [:state :resources :cursor-1 :cursor])]
+        (is (false? (:blocked? r)))
         (is (= :a (:value r)))
         (is (not= before after))))
     (testing "A closed and drained stream ends with nil, as v1 did"
-      (let [r (engine/handle-next s1 {:cursor cursor-ref})
+      (let [r (engine/handle-effect s1 next-eff effect-opts)
             s2 (:state r)]
         (stream/close! handle)
-        (is (nil? (:value (engine/handle-next s2 {:cursor cursor-ref}))))))))
+        (is (nil? (:value (engine/handle-effect s2 next-eff effect-opts))))))))
 
 
 (deftest gap-is-a-value-the-program-sees-test
   (testing "Eviction surfaces as :dao.stream/gap at the reader's cursor"
-    (let [[sref s0] (engine/handle-make (state) {:capacity 2} :stream-0)
-          [cursor-ref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
+    (let [[sref s0] (make-stream-effect (state) {:capacity 2})
+          [cursor-ref s1] (cursor-effect s0 sref)
           handle (get (:resources s1) :stream-0)]
       (dotimes [n 5] (stream/append! handle n))
-      (let [r (engine/handle-next s1 {:cursor cursor-ref})]
+      (let [r (engine/handle-effect s1
+                                    (module/make-effect :stream/next {:cursor cursor-ref})
+                                    effect-opts)]
         (is (= :dao.stream/gap (:value r)))
-        (is (not= (get-in s1 [:resources :cursor-0 :cursor])
-                  (get-in r [:state :resources :cursor-0 :cursor]))
+        (is (not= (get-in s1 [:resources :cursor-1 :cursor])
+                  (get-in r [:state :resources :cursor-1 :cursor]))
             "A gap advances to the recovery cursor")))))
 
 
@@ -166,18 +195,20 @@
 ;; =============================================================================
 
 (deftest put-is-total-over-append-outcomes-test
-  (let [[sref s0] (engine/handle-make (state) {:capacity 2} :stream-0)
-        effect {:effect :stream/put, :stream sref, :val 1}]
+  (let [[sref s0] (make-stream-effect (state) {:capacity 2})
+        effect (module/make-effect :stream/put {:stream sref, :val 1})]
     (testing "ok returns the appended value"
-      (is (= 1 (:value (engine/handle-put s0 effect)))))
+      (is (= 1 (:value (engine/handle-effect s0 effect effect-opts)))))
     (testing "closed is an error naming its outcome, as v1's throw was"
       (stream/close! (get (:resources s0) :stream-0))
-      (is (throws? (fn [] (engine/handle-put s0 effect)))))
+      (is (throws? (fn [] (engine/handle-effect s0 effect effect-opts)))))
     (testing "An unknown stream reference is refused as forged"
-      (let [forged (assoc effect :stream {:type :stream-ref, :id :nope})]
+      (let [forged (module/make-effect :stream/put
+                                       {:stream {:type :stream-ref, :id :nope},
+                                        :val 1})]
         (is (= :forged-resource-reference
                (:reason (throws-ex-data
-                          #(engine/handle-put s0 forged)))))))))
+                          #(engine/handle-effect s0 forged effect-opts)))))))))
 
 
 (deftest refused-append-answers-are-shaped-refusals-test
@@ -185,13 +216,16 @@
     (let [refusing (reify stream/IDaoStreamWriter
                      (append! [_ _] {:dao.stream/outcome :dao.stream/refused}))
           [sref s0] (engine/attach-resource (state) refusing)
-          r (engine/handle-put s0 {:effect :stream/put, :stream sref, :val 1})]
+          r (engine/handle-effect s0
+                                  (module/make-effect :stream/put {:stream sref, :val 1})
+                                  effect-opts)]
       (is (= {:status :refused
               :outcome :dao.stream/refused
               :stream-id :stream-0}
              (:value r))
           "the program reads the refusal as data, poll-link-response's shape")
-      (is (not (contains? r :park)) "a refusal parks nothing")))
+      (is (false? (:blocked? r)) "a refusal parks nothing")
+      (is (empty? (:wait-set (:state r))) "a refusal parks nothing")))
   (testing "an outcome outside this contract version is treated as refused"
     (let [quantum (reify stream/IDaoStreamWriter
                     (append!
@@ -199,7 +233,9 @@
                       {:dao.stream/outcome
                        :dao.stream/quantum-flux}))
           [sref s0] (engine/attach-resource (state) quantum)
-          r (engine/handle-put s0 {:effect :stream/put, :stream sref, :val 1})]
+          r (engine/handle-effect s0
+                                  (module/make-effect :stream/put {:stream sref, :val 1})
+                                  effect-opts)]
       (is (= {:status :refused
               :outcome :dao.stream/quantum-flux
               :stream-id :stream-0}
@@ -213,8 +249,10 @@
           [sref s0] (engine/attach-resource (state) defective)]
       (is (throws?
             (fn []
-              (engine/handle-put
-                s0 {:effect :stream/put, :stream sref, :val 1})))))))
+              (engine/handle-effect
+                s0
+                (module/make-effect :stream/put {:stream sref, :val 1})
+                effect-opts)))))))
 
 
 (defn- scripted-reader-handle
@@ -234,27 +272,31 @@
                       (state)
                       (scripted-reader-handle
                         {:dao.stream/outcome :dao.stream/refused}))
-          [cursor-ref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
-          r (engine/handle-next s1 {:cursor cursor-ref})]
+          [cursor-ref s1] (cursor-effect s0 sref)
+          r (engine/handle-effect s1
+                                  (module/make-effect :stream/next {:cursor cursor-ref})
+                                  effect-opts)]
       (is (= {:status :refused
               :outcome :dao.stream/refused
               :stream-id :stream-0
-              :cursor-id :cursor-0}
+              :cursor-id :cursor-1}
              (:value r))
           "the program reads the refusal as data")
-      (is (= ::at (get-in (:state r) [:resources :cursor-0 :cursor]))
+      (is (= ::at (get-in (:state r) [:resources :cursor-1 :cursor]))
           "a refused read never moves the cursor cell")))
   (testing "an outcome outside this contract version is treated as refused"
     (let [[sref s0] (engine/attach-resource
                       (state)
                       (scripted-reader-handle
                         {:dao.stream/outcome :dao.stream/quantum-flux}))
-          [cursor-ref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
-          r (engine/handle-next s1 {:cursor cursor-ref})]
+          [cursor-ref s1] (cursor-effect s0 sref)
+          r (engine/handle-effect s1
+                                  (module/make-effect :stream/next {:cursor cursor-ref})
+                                  effect-opts)]
       (is (= {:status :refused
               :outcome :dao.stream/quantum-flux
               :stream-id :stream-0
-              :cursor-id :cursor-0}
+              :cursor-id :cursor-1}
              (:value r))
           "an unrecognized outcome is a newer contract, not a defect")))
   (testing "the declared read defects still throw, as v1 did"
@@ -262,9 +304,12 @@
                       (state)
                       (scripted-reader-handle
                         {:dao.stream/outcome :dao.stream/cursor-mismatch}))
-          [cursor-ref s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)]
+          [cursor-ref s1] (cursor-effect s0 sref)]
       (is (throws? (fn []
-                     (engine/handle-next s1 {:cursor cursor-ref})))))))
+                     (engine/handle-effect
+                       s1
+                       (module/make-effect :stream/next {:cursor cursor-ref})
+                       effect-opts)))))))
 
 
 ;; =============================================================================
@@ -369,17 +414,15 @@
 
 (deftest wait-set-is-resolved-from-the-store-test
   (testing "A parked reader is woken by polling, and its cursor advances"
-    (let [[sref s0] (engine/handle-make (state) {:capacity 4} :stream-0)
-          [_ s1] (engine/handle-cursor s0
-                                       {:stream sref}
-                                       :cursor-0)
+    (let [[sref s0] (make-stream-effect (state) {:capacity 4})
+          [_ s1] (cursor-effect s0 sref)
           handle (get (:resources s1) :stream-0)
-          before (get-in s1 [:resources :cursor-0 :cursor])
+          before (get-in s1 [:resources :cursor-1 :cursor])
           parked (assoc s1
                         :blocked? true
                         :wait-set [{:reason :next,
                                     :cursor-ref {:type :cursor-ref,
-                                                 :id :cursor-0}}])]
+                                                 :id :cursor-1}}])]
       (is (= 1 (count (:wait-set (engine/check-wait-set parked))))
           "Nothing to read: it stays parked")
       (stream/append! handle :v)
@@ -387,27 +430,25 @@
             entry (first (:ready-queue woken))]
         (is (empty? (:wait-set woken)))
         (is (= :v (:value entry)))
-        (is (= {:cursor-0 {:stream-id :stream-0,
+        (is (= {:cursor-1 {:stream-id :stream-0,
                            :cursor (:cursor entry)}}
                (:resource-updates entry)))
         (is (not= before (:cursor entry)))))))
 
 
 (defn- cursor-waiter
-  "A parked reader on :cursor-0, distinguishable by its continuation."
+  "A parked reader on :cursor-1, distinguishable by its continuation."
   [k]
   {:reason :next,
-   :cursor-ref {:type :cursor-ref, :id :cursor-0},
+   :cursor-ref {:type :cursor-ref, :id :cursor-1},
    :k k,
    :env {}})
 
 
 (deftest waiters-sharing-a-cursor-read-distinct-values-test
   (testing "Each waiter polls from its predecessor's successor"
-    (let [[sref s0] (engine/handle-make (state) {:capacity 4} :stream-0)
-          [_ s1] (engine/handle-cursor s0
-                                       {:stream sref}
-                                       :cursor-0)
+    (let [[sref s0] (make-stream-effect (state) {:capacity 4})
+          [_ s1] (cursor-effect s0 sref)
           handle (get (:resources s1) :stream-0)]
       (stream/append! handle :a)
       (stream/append! handle :b)
@@ -423,16 +464,14 @@
             "The second waiter holds its own successor")
         (is (= (:cursor (second tasks))
                (get-in (:resource-updates (second tasks))
-                       [:cursor-0 :cursor])))))))
+                       [:cursor-1 :cursor])))))))
 
 
 (deftest retained-waiter-re-resolves-its-cursor-test
   (testing "A waiter that stayed parked polls from the cursor another waiter
             advanced, not from the value that waiter consumed"
-    (let [[sref s0] (engine/handle-make (state) {:capacity 4} :stream-0)
-          [_ s1] (engine/handle-cursor s0
-                                       {:stream sref}
-                                       :cursor-0)
+    (let [[sref s0] (make-stream-effect (state) {:capacity 4})
+          [_ s1] (cursor-effect s0 sref)
           handle (get (:resources s1) :stream-0)
           parked (assoc s1
                         :blocked? true
@@ -500,7 +539,7 @@
                       (state)
                       (scripted-reader-handle
                         {:dao.stream/outcome :dao.stream/refused}))
-          [_ s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
+          [_ s1] (cursor-effect s0 sref)
           parked (assoc s1
                         :blocked? true
                         :wait-set [(assoc (cursor-waiter :k1)
@@ -513,7 +552,7 @@
       (is (= {:status :refused
               :outcome :dao.stream/refused
               :stream-id :stream-0
-              :cursor-id :cursor-0}
+              :cursor-id :cursor-1}
              (:value entry))
           "make-woken-run-queue-entries shapes the refusal")
       (let [out (engine/resume-from-run-queue
@@ -536,7 +575,7 @@
                       (state)
                       (scripted-reader-handle
                         {:dao.stream/outcome :dao.stream/quantum-flux}))
-          [_ s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
+          [_ s1] (cursor-effect s0 sref)
           parked (assoc s1
                         :blocked? true
                         :wait-set [(assoc (cursor-waiter :k1)
@@ -549,7 +588,7 @@
       (is (= {:status :refused
               :outcome :dao.stream/quantum-flux
               :stream-id :stream-0
-              :cursor-id :cursor-0}
+              :cursor-id :cursor-1}
              (:value entry))
           "make-woken-run-queue-entries shapes the refusal handle-next
            returns immediately")
@@ -601,7 +640,7 @@
                       (state)
                       (scripted-reader-handle
                         {:dao.stream/outcome :dao.stream/transport-error}))
-          [_ s1] (engine/handle-cursor s0 {:stream sref} :cursor-0)
+          [_ s1] (cursor-effect s0 sref)
           parked (assoc s1
                         :blocked? true
                         :wait-set [(assoc (cursor-waiter :k1)
@@ -611,7 +650,7 @@
       (is (= :dao.stream/transport-error (:status entry)))
       (is (= {:outcome :dao.stream/transport-error,
               :stream-id :stream-0,
-              :cursor-id :cursor-0}
+              :cursor-id :cursor-1}
              (throws-ex-data
                (fn []
                  (engine/resume-from-run-queue
@@ -663,10 +702,8 @@
 
 
 (deftest scheduler-round-test
-  (let [[sref s0] (engine/handle-make (state) {:capacity 4} :stream-0)
-        [_ s1] (engine/handle-cursor s0
-                                     {:stream sref}
-                                     :cursor-0)
+  (let [[sref s0] (make-stream-effect (state) {:capacity 4})
+        [_ s1] (cursor-effect s0 sref)
         handle (get (:resources s1) :stream-0)
         parked (assoc s1 :blocked? true :wait-set [(cursor-waiter :k1)])
         restore-fn (fn [base entry val]
@@ -855,13 +892,10 @@
                     (engine/resume-from-run-queue v (fn [base _entry _val] base)))]
     (testing "A blocked exit emits :blocked exactly once"
       (let [sink (tu/new-memory-log)
-            [sref s0] (engine/handle-make (state {:telemetry {:stream sink}})
-                                          {:capacity 4}
-                                          :stream-0)
-            [_ s1] (engine/handle-cursor s0
-                                         {:stream sref}
-                                         :cursor-0)
+            [sref s0] (make-stream-effect (state) {:capacity 4})
+            [_ s1] (cursor-effect s0 sref)
             parked (assoc s1
+                          :telemetry {:stream sink}
                           :blocked? true
                           :wait-set [(cursor-waiter :k1)])
             out (engine/run-loop parked
